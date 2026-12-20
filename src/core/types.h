@@ -10,21 +10,23 @@
 #define FL_TAU 6.28318530717958647692f
 #define FL_HALF_PI 1.57079632679489661923f
 
-#define MAP_W 128
-#define MAP_H 128
+/* Maximum map grid dimensions: 256x256 (~900m x 900m massive multi-district worlds!) */
+#define MAP_W 256
+#define MAP_H 256
 #define MAP_CELLS (MAP_W * MAP_H)
 
-/* 1 tile = 3.5 meters -> 128x128 = 448m x 448m huge 6-zone battlefield! */
+/* 1 tile = 3.5 meters -> 256x256 = 896m x 896m sprawling theater! */
 #define TILE_METERS 3.5f
 
 #define MAX_FB_W 960
 #define MAX_FB_H 540
 
 #define MAX_NPCS 512
-#define MAX_OBJECTIVES 3
+#define MAX_OBJECTIVES 5
 #define MAX_PARTICLES 512
 #define MAX_TRACERS 128
-#define MAX_PROPS 512
+#define MAX_PROPS 1024
+#define MAX_VEHICLES 12
 
 #define FIXED_DT (1.0f / 60.0f)
 #define AUDIO_SAMPLE_RATE 22050
@@ -38,14 +40,12 @@ static inline uint32_t fl_rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     return ((uint32_t)a << 24) | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 
-/* Fast integer color scale (shade 0..256) */
 static inline uint32_t fl_shade(uint32_t c, uint32_t shade) {
     uint32_t rb = (((c & 0x00FF00FFu) * shade) >> 8) & 0x00FF00FFu;
     uint32_t g  = (((c & 0x0000FF00u) * shade) >> 8) & 0x0000FF00u;
     return 0xFF000000u | rb | g;
 }
 
-/* Fast integer lerp between c0 and c1 by t (0..256) */
 static inline uint32_t fl_lerp_rgb(uint32_t c0, uint32_t c1, uint32_t t) {
     uint32_t inv = 256u - t;
     uint32_t rb = ((((c0 & 0x00FF00FFu) * inv) + ((c1 & 0x00FF00FFu) * t)) >> 8) & 0x00FF00FFu;
@@ -71,7 +71,6 @@ static inline float fl_wrap_angle(float a) {
     return a;
 }
 
-/* Deterministic fast PRNG (xorshift32) */
 typedef struct {
     uint32_t state;
 } Rng;

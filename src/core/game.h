@@ -47,8 +47,21 @@ typedef struct {
 #define MAX_EXPLOSIONS 16
 #define MAX_SHELLS     4
 #define MAX_DECALS     48
-#define MAX_CRATES     32
+#define MAX_CRATES     48
 #define MAX_HELMETS    16
+
+typedef struct {
+    bool  active;
+    bool  occupied;
+    float x, y, z;
+    float yaw;
+    float speed;       /* forward/reverse velocity (-6.5 .. +15.0 tiles/sec!) */
+    float steer_vis;   /* smoothed steering angle (-0.6 .. +0.6) */
+    float wheel_spin;
+    float hp;
+    float mg_cd;
+    float mg_flash_t;
+} Vehicle;
 
 typedef enum {
     RARITY_COMMON = 0,
@@ -167,8 +180,10 @@ typedef struct {
     float flash_t;
     float switch_t;
 
-    int   selected_spawn; /* 0=HQ, 1=Rail, 2=Square, 3=Forward Squad */
+    int   selected_spawn; /* 0=HQ, 1..3=Sector/Forward Squad */
     bool  grenade_warn;
+    int   vehicle_idx;    /* -1 = on foot, >=0 = driving motorized WWII Scout Jeep! */
+    float veh_look_yaw;   /* smooth free head-turn inside open-top Jeep */
 
     int   score;
     char  score_popup[48];
@@ -217,6 +232,8 @@ typedef struct GameState {
     LootCrate      crates[MAX_CRATES];
     FlyingHelmet   helmets[MAX_HELMETS];
     int            helmet_cursor;
+    Vehicle        vehicles[MAX_VEHICLES];
+    int            vehicle_count;
     uint32_t       map_rev;
 
     /* Game Mode Specific Live State (Battle Royale Storm, TDM Score, Wave Survival) */

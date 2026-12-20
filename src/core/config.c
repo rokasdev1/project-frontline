@@ -4,27 +4,38 @@
 #include <string.h>
 #include <ctype.h>
 
+const char *config_map_name(MapId id) {
+    switch (id) {
+        case MAP_CITADEL:    return "OPERATION CITADEL (450M)";
+        case MAP_METROPOLIS: return "IRON METROPOLIS (900M CITY)";
+        case MAP_ARDENNES:   return "ARDENNES WOODS (900M FOREST)";
+        case MAP_SUNSCORCH:  return "SUNSCORCH HARBOR (900M DESERT)";
+        default:             return "OPERATION CITADEL (450M)";
+    }
+}
+
 void config_set_defaults(BattleConfig *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     snprintf(cfg->battle_id, sizeof(cfg->battle_id), "warsaw_1939_001");
-    snprintf(cfg->map, sizeof(cfg->map), "warsaw");
+    snprintf(cfg->map, sizeof(cfg->map), "citadel");
+    cfg->map_id = MAP_METROPOLIS; /* Launch straight onto the massive 900m city by default (all 4 selectable!) */
     cfg->seed = 19390901u;
     cfg->player_side = SIDE_ATTACKER;
     cfg->mode = MODE_CONQUEST;
 
     snprintf(cfg->attacker.country, sizeof(cfg->attacker.country), "GER");
-    cfg->attacker.manpower = 120;
-    cfg->attacker.organisation = 80;
+    cfg->attacker.manpower = 260;
+    cfg->attacker.organisation = 85;
     cfg->attacker.equipment = 85;
     cfg->attacker.experience = 45;
     cfg->attacker.supply = 90;
 
     snprintf(cfg->defender.country, sizeof(cfg->defender.country), "POL");
-    cfg->defender.manpower = 110;
-    cfg->defender.organisation = 85;
-    cfg->defender.equipment = 72;
+    cfg->defender.manpower = 240;
+    cfg->defender.organisation = 88;
+    cfg->defender.equipment = 74;
     cfg->defender.experience = 48;
-    cfg->defender.supply = 70;
+    cfg->defender.supply = 75;
 
     cfg->weather = WEATHER_CLEAR;
     cfg->time_of_day = TIME_MORNING;
@@ -34,7 +45,7 @@ void config_set_defaults(BattleConfig *cfg) {
     cfg->benchmark_mode = false;
     cfg->benchmark_duration = 30.0f;
     cfg->headless_mode = false;
-    cfg->res_preset = 1; /* 640x360 default: crisp GTA3/retro 3D clarity */
+    cfg->res_preset = 1;
     snprintf(cfg->result_path, sizeof(cfg->result_path), "battle_result.json");
 }
 
@@ -44,7 +55,7 @@ void settings_set_defaults(UserSettings *s) {
     s->audio_volume = 0.50f;
     s->music_volume = 0.50f;
     s->fov_deg = 78.0f;
-    s->res_preset = 1; /* 800x450 crisp GTA 3 default */
+    s->res_preset = 1;
     s->smooth_textures = true;
     s->show_minimap = true;
     s->show_fps = false;
@@ -58,7 +69,6 @@ void config_res_dims(int preset, int *out_w, int *out_h) {
     }
 }
 
-/* Minimal, zero-dependency JSON field extractor scoped by optional object key */
 static const char *find_key_in_span(const char *start, const char *end, const char *key) {
     char pat[80];
     snprintf(pat, sizeof(pat), "\"%s\"", key);
@@ -143,33 +153,29 @@ bool config_load_json(BattleConfig *cfg, const char *path) {
     if (!f) return false;
     fseek(f, 0, SEEK_END);
     long sz = ftell(f);
-    if (sz <= 0 || sz > 1024 * 1024) {
-        fclose(f);
-        return false;
-    }
+    if (sz <= 0 || sz > 1024 * 1024) { fclose(f); return false; }
     fseek(f, 0, SEEK_SET);
     char *buf = (char *)malloc((size_t)sz + 1);
-    if (!buf) {
-        fclose(f);
-        return false;
-    }
+    if (!buf) { fclose(f); return false; }
     size_t rd = fread(buf, 1, (size_t)sz, f);
     fclose(f);
     buf[rd] = '\0';
 
     const char *end = buf + rd;
     extract_string(buf, end, "battle_id", cfg->battle_id, sizeof(cfg->battle_id));
-    extract_string(buf, end, "map", cfg->map, sizeof(cfg->map));
+    if (extract_string(buf, end, "map", cfg->map, sizeof(cfg->map))) {
+        if (strcmp(cfg->map, "metropolis") == 0) cfg->map_id = MAP_METROPOLIS;
+        else if (strcmp(cfg->map, "ardennes") == 0 || strcmp(cfg->map, "forest") == 0) cfg->map_id = MAP_ARDENNES;
+        else if (strcmp(cfg->map, "sunscorch") == 0 || strcmp(cfg->map, "desert") == 0) cfg->map_id = MAP_SUNSCORCH;
+        else cfg->map_id = MAP_CITADEL;
+    }
 
     int seed_i = 0;
-    if (extract_int(buf, end, "seed", &seed_i)) {
-        cfg->seed = (uint32_t)seed_i;
-    }
+    if (extract_int(buf, end, "seed", &seed_i)) cfg->seed = (uint32_t)seed_i;
 
     char tmp[32];
     if (extract_string(buf, end, "player_side", tmp, sizeof(tmp))) {
-        if (strcmp(tmp, "defender") == 0) cfg->player_side = SIDE_DEFENDER;
-        else cfg->player_side = SIDE_ATTACKER;
+        cfg->player_side = (strcmp(tmp, "defender") == 0) ? SIDE_DEFENDER : SIDE_ATTACKER;
     }
     if (extract_string(buf, end, "weather", tmp, sizeof(tmp))) {
         if (strcmp(tmp, "overcast") == 0) cfg->weather = WEATHER_OVERCAST;
@@ -186,12 +192,8 @@ bool config_load_json(BattleConfig *cfg, const char *path) {
     cfg->fortification = fl_clampi(cfg->fortification, 0, 5);
 
     const char *os = NULL, *oe = NULL;
-    if (find_object_span(buf, end, "attacker", &os, &oe)) {
-        parse_force_block(os, oe, &cfg->attacker);
-    }
-    if (find_object_span(buf, end, "defender", &os, &oe)) {
-        parse_force_block(os, oe, &cfg->defender);
-    }
+    if (find_object_span(buf, end, "attacker", &os, &oe)) parse_force_block(os, oe, &cfg->attacker);
+    if (find_object_span(buf, end, "defender", &os, &oe)) parse_force_block(os, oe, &cfg->defender);
 
     free(buf);
     return true;
@@ -245,6 +247,12 @@ bool config_parse_cli(BattleConfig *cfg, int argc, char **argv) {
             config_load_json(cfg, cfg->config_path);
         } else if (strcmp(a, "--result") == 0 && i + 1 < argc) {
             snprintf(cfg->result_path, sizeof(cfg->result_path), "%s", argv[++i]);
+        } else if (strcmp(a, "--map") == 0 && i + 1 < argc) {
+            const char *m = argv[++i];
+            if (strcmp(m, "metropolis") == 0 || strcmp(m, "city") == 0) cfg->map_id = MAP_METROPOLIS;
+            else if (strcmp(m, "ardennes") == 0 || strcmp(m, "forest") == 0) cfg->map_id = MAP_ARDENNES;
+            else if (strcmp(m, "sunscorch") == 0 || strcmp(m, "desert") == 0) cfg->map_id = MAP_SUNSCORCH;
+            else cfg->map_id = MAP_CITADEL;
         } else if (strcmp(a, "--seed") == 0 && i + 1 < argc) {
             cfg->seed = (uint32_t)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(a, "--side") == 0 && i + 1 < argc) {
@@ -270,14 +278,15 @@ bool config_parse_cli(BattleConfig *cfg, int argc, char **argv) {
             else if (strcmp(r, "640") == 0 || strcmp(r, "high") == 0) cfg->res_preset = 2;
             else cfg->res_preset = 1;
         } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
-            printf("PROJECT FRONTLINE — Warsaw 1939 Ultra-Compact Tactical FPS\n"
+            printf("PROJECT FRONTLINE — Ultra-Compact WWII Tactical FPS\n"
                    "Usage: frontline [options]\n"
+                   "  --map citadel|metropolis|ardennes|sunscorch\n"
                    "  --config <path.json>     Load HOI4-compatible battle config\n"
                    "  --result <path.json>     Output battle result JSON path\n"
                    "  --seed <uint>            Deterministic random seed\n"
                    "  --side attacker|defender Choose player side\n"
                    "  --npc-count <N>          Override active NPC count (2..512)\n"
-                   "  --res low|med|high       Internal resolution (320|480|640)\n"
+                   "  --res low|med|high       Internal resolution (640|800|960)\n"
                    "  --benchmark              Run deterministic headless benchmark\n"
                    "  --duration <sec>         Benchmark duration in seconds\n"
                    "  --screenshot <dir>       Render showcase screenshots (PPM)\n");

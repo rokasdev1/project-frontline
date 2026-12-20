@@ -26,15 +26,14 @@ int run_benchmark(const BattleConfig *cfg, double startup_ms) {
     if (total_frames < 60) total_frames = 60;
     if (total_frames > 18000) total_frames = 18000;
 
-    double *frame_ms  = (double *)malloc((size_t)total_frames * sizeof(double));
-    double *sim_ms    = (double *)malloc((size_t)total_frames * sizeof(double));
-    double *rnd_ms    = (double *)malloc((size_t)total_frames * sizeof(double));
-    double *aud_ms    = (double *)malloc((size_t)total_frames * sizeof(double));
+    double *frame_ms = (double *)malloc((size_t)total_frames * sizeof(double));
+    double *sim_ms   = (double *)malloc((size_t)total_frames * sizeof(double));
+    double *rnd_ms   = (double *)malloc((size_t)total_frames * sizeof(double));
+    double *aud_ms   = (double *)malloc((size_t)total_frames * sizeof(double));
     int16_t audio_tmp[368 * 2];
 
-    /* Place player overlooking central Operation Citadel Iron Viaduct */
-    g->player.x = 63.5f;
-    g->player.y = 84.5f;
+    g->player.x = (float)g->map.width * 0.5f;
+    g->player.y = (float)g->map.height * 0.5f + 22.0f;
     g->player.yaw = -FL_HALF_PI;
 
     PlatformInput in;
@@ -61,10 +60,7 @@ int run_benchmark(const BattleConfig *cfg, double startup_ms) {
         double ms_a = (t3 - t2) * 1000.0;
         double ms_t = (t3 - t0) * 1000.0;
 
-        sim_ms[f] = ms_s;
-        rnd_ms[f] = ms_r;
-        aud_ms[f] = ms_a;
-        frame_ms[f] = ms_t;
+        sim_ms[f] = ms_s; rnd_ms[f] = ms_r; aud_ms[f] = ms_a; frame_ms[f] = ms_t;
         sum_sim += ms_s; sum_rnd += ms_r; sum_aud += ms_a; sum_frame += ms_t;
 
         if ((f & 63) == 0) {
@@ -81,7 +77,8 @@ int run_benchmark(const BattleConfig *cfg, double startup_ms) {
     double p99_ms  = frame_ms[(int)(total_frames * 0.99)];
     double max_ms  = frame_ms[total_frames - 1];
 
-    printf("=== PROJECT FRONTLINE BENCHMARK (OPERATION CITADEL 128x128) ===\n");
+    printf("=== PROJECT FRONTLINE BENCHMARK (%s, %dx%d) ===\n",
+           config_map_name(g->map.id), g->map.width, g->map.height);
     printf("Platform       : %s\n", platform_os_name());
     printf("Resolution     : %dx%d\n", fb_w, fb_h);
     printf("Seed           : %u\n", cfg->seed);
@@ -115,7 +112,9 @@ int run_screenshot_tour(const BattleConfig *cfg) {
     Renderer  *r = (Renderer *)calloc(1, sizeof(Renderer));
     if (!g || !r) { free(g); free(r); return 1; }
 
-    game_init(g, cfg);
+    BattleConfig c = *cfg;
+    c.map_id = MAP_METROPOLIS;
+    game_init(g, &c);
     int fb_w, fb_h;
     config_res_dims(cfg->res_preset, &fb_w, &fb_h);
     renderer_init(r, fb_w, fb_h);
@@ -124,87 +123,74 @@ int run_screenshot_tour(const BattleConfig *cfg) {
     PlatformInput in;
     memset(&in, 0, sizeof(in));
 
-    /* 1. Main Menu (4-Mode Selector over Operation Citadel Iron Viaduct Vista) */
+    /* 1. Main Menu (4-Map + 4-Mode Selector over Grand Canal & Cathedral Vista!) */
     g->screen = SCREEN_MAIN_MENU;
     g->battle_time = 1.2f;
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/01_main_menu.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/01_main_menu_4maps.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* Simulate 8 seconds of live battle */
+    /* 2. IRON METROPOLIS (256x256 City): Grand Canal Bridge, Gothic Cathedral & Parked Scout Jeep! */
     g->screen = SCREEN_PLAYING;
-    g->settings.show_fps = true;
-    g->fps_smooth = 240.0f;
-    for (int f = 0; f < 480; f++) {
-        game_step_simulation(g, &in, FIXED_DT);
-    }
-
-    /* 2. Opened Legendary Fortnite Loot Chest + Blue Shield + Gold Rifle on Airfield! */
-    g->player.x = 63.5f; g->player.y = 75.5f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.02f;
-    g->player.pos_z = map_floor_height(map_at(&g->map, 63, 75));
-    g->player.eye_z = g->player.pos_z + 0.60f;
-    g->crates[0].active = true; g->crates[0].opened = true; g->crates[0].rarity = RARITY_LEGENDARY;
-    g->crates[0].x = 63.5f; g->crates[0].y = 70.5f;
-    g->crates[0].z = map_floor_height(map_at(&g->map, 63, 70));
-    g->crates[0].open_anim = 0.95f; g->crates[0].beam_t = 3.2f;
-    g->player.weapon = WEAP_RIFLE; g->player.weapon_rarity[WEAP_RIFLE] = RARITY_LEGENDARY;
-    g->player.shield = 100.0f;
-    g->player.loot_anim_t = 2.6f; g->player.loot_rarity = RARITY_LEGENDARY;
-    snprintf(g->player.loot_title, sizeof(g->player.loot_title), "LEGENDARY KARABINER 98K");
-    snprintf(g->player.loot_sub, sizeof(g->player.loot_sub), "+100 SHIELD  DMG +54%%  FULL AMMO");
+    g->settings.show_fps = true; g->fps_smooth = 380.0f;
+    for (int f = 0; f < 180; f++) game_step_simulation(g, &in, FIXED_DT);
+    g->player.x = 128.5f; g->player.y = 128.5f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.05f;
+    g->player.pos_z = map_floor_height(map_at(&g->map, 128, 128)); g->player.eye_z = g->player.pos_z + 0.60f;
+    g->vehicles[0].x = 124.5f; g->vehicles[0].y = 122.5f; g->vehicles[0].yaw = -0.55f;
+    g->vehicles[0].z = map_floor_height(map_at(&g->map, 124, 122));
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/02_loot_chest_viaduct.ppm", cfg->screenshot_path);
-    renderer_save_ppm(r, out);
-    g->player.loot_anim_t = 0.0f;
-
-    /* 3. Elevated Iron Viaduct Overpass Firefight + Sculpted Soldiers + Spinning Minigun! */
-    g->player.x = 62.5f; g->player.y = 66.5f; g->player.yaw = -FL_HALF_PI + 0.14f; g->player.pitch = -0.02f;
-    g->player.pos_z = map_floor_height(map_at(&g->map, 62, 66));
-    g->player.eye_z = g->player.pos_z + 0.60f;
-    g->player.weapon = WEAP_MINIGUN; g->player.weapon_rarity[WEAP_MINIGUN] = RARITY_EPIC;
-    g->player.flash_t = 0.04f; g->player.minigun_spin_ang = 0.45f;
-    /* Place a sculpted friendly & enemy soldier right in view on the viaduct */
-    int s0 = npc_spawn(&g->npcs, SIDE_DEFENDER, 64.5f, 61.5f, FL_HALF_PI - 0.3f, WEAP_RIFLE, 0, 1);
-    if (s0 >= 0) g->npcs.z[s0] = map_floor_height(map_at(&g->map, 64, 61));
-    int s1 = npc_spawn(&g->npcs, SIDE_ATTACKER, 60.5f, 62.0f, -FL_HALF_PI + 0.2f, WEAP_SMG, 0, 1);
-    if (s1 >= 0) g->npcs.z[s1] = map_floor_height(map_at(&g->map, 60, 62));
-    game_trigger_explosion(g, 66.5f, 60.0f, 0.95f, 4.6f, 100.0f, true);
-    g->explosions[0].age = 0.14f;
-    renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/03_elevated_viaduct_combat.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/02_metropolis_canal_jeep.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* 4. Grand Limestone Citadel Fortress Courtyard + Elevated Ramparts + MP 38 SMG! */
-    g->player.x = 63.5f; g->player.y = 35.5f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.06f;
-    g->player.pos_z = map_floor_height(map_at(&g->map, 63, 35));
-    g->player.eye_z = g->player.pos_z + 0.60f;
-    g->player.weapon = WEAP_SMG; g->player.weapon_rarity[WEAP_SMG] = RARITY_RARE; g->player.flash_t = 0.0f;
+    /* 3. DRIVING THE MOTORIZED WWII SCOUT JEEP at 95 KM/H firing Hood .30 Cal MG down Grand Avenue! */
+    g->player.vehicle_idx = 0;
+    g->vehicles[0].occupied = true;
+    g->vehicles[0].x = 128.5f; g->vehicles[0].y = 148.0f; g->vehicles[0].yaw = -FL_HALF_PI;
+    g->vehicles[0].speed = 12.6f; g->vehicles[0].steer_vis = 0.22f; g->vehicles[0].mg_flash_t = 0.04f;
+    g->vehicles[0].z = map_floor_height(map_at(&g->map, 128, 148));
+    g->player.x = 128.5f; g->player.y = 148.0f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.02f;
+    g->player.pos_z = g->vehicles[0].z; g->player.eye_z = g->vehicles[0].z + 0.80f;
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/04_citadel_fortress.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/03_driving_scout_jeep.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* 5. Battle Royale Mode with Glowing 3D Shrinking Crimson Storm Wall! */
-    g->cfg.mode = MODE_BATTLE_ROYALE;
+    /* 4. ARDENNES WOODS (256x256 Deep Forest): Muddy Pine Road into Crossroads Village & Chapel! */
+    g->cfg.map_id = MAP_ARDENNES;
     game_start_battle(g);
     g->screen = SCREEN_PLAYING;
-    g->storm_cx = 63.5f; g->storm_cy = 63.5f; g->storm_r = 22.0f;
-    g->player.x = 63.5f; g->player.y = 75.5f; g->player.yaw = -FL_HALF_PI + 0.48f; g->player.pitch = 0.04f;
-    g->player.pos_z = map_floor_height(map_at(&g->map, 63, 75));
-    g->player.eye_z = g->player.pos_z + 0.60f;
-    g->player.weapon = WEAP_PISTOL; g->player.shield = 75.0f;
+    for (int f = 0; f < 180; f++) game_step_simulation(g, &in, FIXED_DT);
+    g->player.x = 128.5f; g->player.y = 175.5f; g->player.yaw = -FL_HALF_PI - 0.14f; g->player.pitch = 0.04f;
+    g->player.pos_z = map_floor_height(map_at(&g->map, 128, 175)); g->player.eye_z = g->player.pos_z + 0.60f;
+    g->player.weapon = WEAP_SMG; g->player.weapon_rarity[WEAP_SMG] = RARITY_RARE; g->player.shield = 75.0f;
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/05_battle_royale_storm.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/04_ardennes_deep_forest.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* 6. Cinematic Rolled Death Camera + Dramatic Death Screen! */
-    g->player.kills = 7; g->player.headshots = 3; g->player.score = 1450;
-    game_damage_player_ex(g, 250.0f, 68.5f, 64.5f, 0.9f, "POLISH SHARPSHOOTER");
-    for (int f = 0; f < 45; f++) game_step_simulation(g, &in, FIXED_DT);
+    /* 5. SUNSCORCH HARBOR (256x256 Desert): Turquoise Palm Oasis, Terracotta Kasbah & Bazaar! */
+    g->cfg.map_id = MAP_SUNSCORCH;
+    game_start_battle(g);
+    g->screen = SCREEN_PLAYING;
+    for (int f = 0; f < 180; f++) game_step_simulation(g, &in, FIXED_DT);
+    g->player.x = 128.5f; g->player.y = 154.5f; g->player.yaw = -FL_HALF_PI + 0.10f; g->player.pitch = 0.04f;
+    g->player.pos_z = map_floor_height(map_at(&g->map, 128, 154)); g->player.eye_z = g->player.pos_z + 0.60f;
+    g->player.weapon = WEAP_RIFLE; g->player.weapon_rarity[WEAP_RIFLE] = RARITY_LEGENDARY; g->player.shield = 100.0f;
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/06_cinematic_death_screen.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/05_sunscorch_desert_oasis.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    printf("Saved 6 Operation Citadel showcase screenshots to %s\n", cfg->screenshot_path);
+    /* 6. OPERATION CITADEL (128x128 Original Map Preserved + Parked Jeep on Boulevard!) */
+    g->cfg.map_id = MAP_CITADEL;
+    game_start_battle(g);
+    g->screen = SCREEN_PLAYING;
+    for (int f = 0; f < 180; f++) game_step_simulation(g, &in, FIXED_DT);
+    g->player.x = 63.5f; g->player.y = 77.5f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.04f;
+    g->player.pos_z = map_floor_height(map_at(&g->map, 63, 77)); g->player.eye_z = g->player.pos_z + 0.60f;
+    g->player.weapon = WEAP_MINIGUN; g->player.weapon_rarity[WEAP_MINIGUN] = RARITY_EPIC;
+    renderer_draw_frame(r, g);
+    snprintf(out, sizeof(out), "%s/06_citadel_preserved.ppm", cfg->screenshot_path);
+    renderer_save_ppm(r, out);
+
+    printf("Saved 6 multi-map & Scout Jeep showcase screenshots to %s\n", cfg->screenshot_path);
     game_shutdown(g);
     free(g); free(r);
     return 0;

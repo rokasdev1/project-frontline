@@ -5,7 +5,8 @@
 #include "map.h"
 #include "weapon.h"
 
-#define SPATIAL_DIM 32
+/* 64x64 spatial hash grid (4x4 tiles per cell covering full 256x256 massive worlds!) */
+#define SPATIAL_DIM 64
 #define SPATIAL_CELLS (SPATIAL_DIM * SPATIAL_DIM)
 
 typedef enum {
@@ -18,9 +19,8 @@ typedef enum {
     AI_DEAD
 } NpcState;
 
-/* Structure-of-Arrays fixed-capacity pool for cache-friendly 512+ NPC simulation */
 typedef struct {
-    int count; /* high-water mark */
+    int count;
 
     uint8_t active[MAX_NPCS];
     uint8_t side[MAX_NPCS];
@@ -30,13 +30,13 @@ typedef struct {
     uint8_t squad[MAX_NPCS];
     uint8_t target_obj[MAX_NPCS];
     uint8_t crouching[MAX_NPCS];
-    uint8_t helmet_off[MAX_NPCS]; /* popped off by a crisp headshot! */
+    uint8_t helmet_off[MAX_NPCS];
 
-    int16_t target_id[MAX_NPCS]; /* -1=none, -2=player, >=0=npc index */
+    int16_t target_id[MAX_NPCS];
 
     float x[MAX_NPCS];
     float y[MAX_NPCS];
-    float z[MAX_NPCS];           /* smooth walkable elevation height! */
+    float z[MAX_NPCS];
     float vx[MAX_NPCS];
     float vy[MAX_NPCS];
     float yaw[MAX_NPCS];
@@ -53,7 +53,6 @@ typedef struct {
     float dead_t[MAX_NPCS];
     float step_t[MAX_NPCS];
 
-    /* Intrusive spatial hash grid (4x4 tiles per cell) */
     int16_t grid_head[SPATIAL_CELLS];
     int16_t grid_next[MAX_NPCS];
 } NpcPool;
@@ -66,7 +65,6 @@ int  npc_spawn(NpcPool *pool, Side side, float x, float y, float yaw,
 void npc_rebuild_spatial(NpcPool *pool);
 void npc_update_all(struct GameState *g, float dt);
 
-/* Fast ray-vs-NPC hitscan test using spatial proximity */
 int  npc_raycast_hit(const NpcPool *pool, float x0, float y0, float dx, float dy,
                      float max_dist, Side ignore_side, int ignore_idx,
                      float *out_dist, bool *out_headshot, float aim_pitch);

@@ -27,10 +27,12 @@ typedef enum {
     SFX_HELMET_PING,
     SFX_LOOT_OPEN,
     SFX_LOOT_LEGENDARY,
+    SFX_VEHICLE_HORN,
+    SFX_VEHICLE_IMPACT,
     SFX_COUNT
 } SfxId;
 
-#define AUDIO_MAX_VOICES 24
+#define AUDIO_MAX_VOICES 28
 #define AUDIO_CMD_RING   64
 
 typedef struct {
@@ -72,7 +74,13 @@ typedef struct {
     uint32_t   amb_rng;
     float      amb_lp;
 
-    /* Zero-RAM real-time streaming IMA-ADPCM music decoder state */
+    /* Real-time zero-RAM WWII 4-cylinder Jeep engine synthesizer */
+    bool       engine_active;
+    float      engine_rpm;      /* 0.0 (idle) .. 1.0 (full throttle) */
+    float      engine_phase;
+    float      engine_lp;
+
+    /* Streaming IMA-ADPCM music decoder */
     uint32_t   bgm_sample_idx;
     int32_t    bgm_pred;
     int32_t    bgm_step_idx;
@@ -91,11 +99,11 @@ void audio_shutdown(AudioEngine *ae);
 void audio_set_listener(AudioEngine *ae, float x, float y, float yaw);
 void audio_set_volume(AudioEngine *ae, float vol);
 void audio_set_music_volume(AudioEngine *ae, float vol);
+void audio_set_engine(AudioEngine *ae, bool active, float rpm_norm);
 
 void audio_play_2d(AudioEngine *ae, SfxId id, float gain, float pitch, uint8_t priority);
 void audio_play_3d(AudioEngine *ae, SfxId id, float wx, float wy, float gain, uint8_t priority);
 
-/* Called from platform audio callback thread (or benchmark harness) */
 void audio_mix(AudioEngine *ae, int16_t *out_stereo, int num_frames);
 
 #endif /* FRONTLINE_AUDIO_H */

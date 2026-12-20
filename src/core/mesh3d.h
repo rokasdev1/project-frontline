@@ -45,4 +45,10 @@ void mesh3d_draw_explosion(const View3D *v, const Explosion *ex);
 /* Draw higher-poly 3D first-person weapon viewmodel with rarity finish (Common/Rare/Epic/Legendary) */
 void mesh3d_draw_viewmodel(const View3D *v, const GameState *g, uint32_t ambient_shade);
 
+/* Draw 3D Motorized WWII Scout Jeep in world space */
+void mesh3d_draw_vehicle(const View3D *v, const Vehicle *veh, uint32_t ambient_shade);
+
+/* Draw 3D First-Person Open-Top Scout Jeep Cockpit (hood, rotating steering wheel, pintle MG) */
+void mesh3d_draw_vehicle_cockpit(const View3D *v, const GameState *g, const Vehicle *veh, uint32_t ambient_shade);
+
 #endif /* FRONTLINE_MESH3D_H */

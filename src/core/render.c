@@ -152,23 +152,37 @@ static void apply_camera_roll_inplace(Renderer *r, float angle_rad) {
 /* ============================================================================
    1. SKYBOX, FLOOR & INDOOR CEILING PASS
    ============================================================================ */
-static void get_atmosphere(const BattleConfig *cfg, uint32_t *sky_top, uint32_t *sky_hor, uint32_t *fog_col) {
+static void get_atmosphere(const GameState *g, uint32_t *sky_top, uint32_t *sky_hor, uint32_t *fog_col) {
+    const BattleConfig *cfg = &g->cfg;
+    if (g->map.id == MAP_SUNSCORCH) {
+        /* Sun-drenched Mediterranean / Sahara Desert sky + warm golden sand horizon! */
+        *sky_top = fl_rgb(44, 118, 198);
+        *sky_hor = fl_rgb(232, 212, 164);
+        *fog_col = fl_rgb(208, 186, 144);
+        return;
+    }
+    if (g->map.id == MAP_ARDENNES) {
+        /* Cool misty Ardennes pine forest sky + woodland autumn mist! */
+        *sky_top = fl_rgb(76, 102, 124);
+        *sky_hor = fl_rgb(168, 178, 168);
+        *fog_col = fl_rgb(138, 148, 138);
+        return;
+    }
+    if (g->map.id == MAP_METROPOLIS) {
+        /* Crisp dramatic European Grand Metropolis sky + slate horizon! */
+        *sky_top = fl_rgb(78, 110, 148);
+        *sky_hor = fl_rgb(188, 184, 174);
+        *fog_col = fl_rgb(156, 154, 146);
+        return;
+    }
     if (cfg->time_of_day == TIME_DAWN) {
-        *sky_top = fl_rgb(76, 86, 108);
-        *sky_hor = fl_rgb(184, 152, 128);
-        *fog_col = fl_rgb(156, 138, 124);
+        *sky_top = fl_rgb(76, 86, 108); *sky_hor = fl_rgb(184, 152, 128); *fog_col = fl_rgb(156, 138, 124);
     } else if (cfg->time_of_day == TIME_DUSK) {
-        *sky_top = fl_rgb(54, 58, 76);
-        *sky_hor = fl_rgb(162, 114, 88);
-        *fog_col = fl_rgb(124, 98, 84);
+        *sky_top = fl_rgb(54, 58, 76); *sky_hor = fl_rgb(162, 114, 88); *fog_col = fl_rgb(124, 98, 84);
     } else if (cfg->weather == WEATHER_OVERCAST || cfg->weather == WEATHER_SMOKE) {
-        *sky_top = fl_rgb(92, 96, 100);
-        *sky_hor = fl_rgb(154, 150, 140);
-        *fog_col = fl_rgb(136, 132, 124);
+        *sky_top = fl_rgb(92, 96, 100); *sky_hor = fl_rgb(154, 150, 140); *fog_col = fl_rgb(136, 132, 124);
     } else {
-        *sky_top = fl_rgb(86, 118, 152);
-        *sky_hor = fl_rgb(192, 184, 162);
-        *fog_col = fl_rgb(162, 156, 142);
+        *sky_top = fl_rgb(86, 118, 152); *sky_hor = fl_rgb(192, 184, 162); *fog_col = fl_rgb(162, 156, 142);
     }
 }
 
@@ -178,7 +192,7 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
                                 int horizon_y, float proj_scale, uint32_t fog_col) {
     int W = r->width, H = r->height;
     uint32_t sky_top, sky_hor, dummy;
-    get_atmosphere(&g->cfg, &sky_top, &sky_hor, &dummy);
+    get_atmosphere(g, &sky_top, &sky_hor, &dummy);
 
     memset(r->zbuf, 0xFF, (size_t)(W * H) * sizeof(uint16_t));
 
@@ -189,15 +203,34 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
     float sun_rel = fl_wrap_angle(-0.95f - cam_yaw);
     int sun_sx = (int)((float)W * (0.5f + sun_rel * 0.65f));
     int sun_sy = horizon_y - (int)((float)H * 0.24f);
-    for (int x = 0; x < W; x++) {
-        float u = yaw_norm + ((float)x * inv_w) * 0.25f;
-        int rh = (int)(9.0f + 8.0f * sinf(floorf(u * 42.0f) * 2.3f) + 5.0f * cosf(floorf(u * 96.0f) * 1.7f));
-        if (((int)floorf(u * 64.0f) & 15) == 7) rh += 11;
-        roof_h_col[x] = rh;
-        cloud_col[x]  = sinf(u * 38.0f) * cosf(u * 17.0f) + 0.35f * sinf(u * 71.0f);
+    uint32_t skyline_col = fl_lerp_rgb(fl_rgb(78, 84, 92), fog_col, 138);
+    if (g->map.id == MAP_ARDENNES) {
+        skyline_col = fl_lerp_rgb(fl_rgb(36, 56, 42), fog_col, 118);
+        for (int x = 0; x < W; x++) {
+            float u = yaw_norm + ((float)x * inv_w) * 0.25f;
+            float ridge = 14.0f + 9.0f * sinf(u * 26.0f) + 6.0f * cosf(u * 54.0f);
+            float pines = 3.5f * fabsf(sinf(u * 380.0f));
+            roof_h_col[x] = (int)(ridge + pines);
+            cloud_col[x]  = sinf(u * 38.0f) * cosf(u * 17.0f) + 0.35f * sinf(u * 71.0f);
+        }
+    } else if (g->map.id == MAP_SUNSCORCH) {
+        skyline_col = fl_lerp_rgb(fl_rgb(148, 96, 64), fog_col, 108);
+        for (int x = 0; x < W; x++) {
+            float u = yaw_norm + ((float)x * inv_w) * 0.25f;
+            float mesa = 8.0f + 11.0f * fl_clampf(sinf(u * 30.0f) * 1.8f, 0.0f, 1.0f)
+                              + 7.0f  * fl_clampf(cosf(u * 66.0f) * 1.9f, 0.0f, 1.0f);
+            roof_h_col[x] = (int)mesa;
+            cloud_col[x]  = sinf(u * 28.0f) * cosf(u * 13.0f);
+        }
+    } else {
+        for (int x = 0; x < W; x++) {
+            float u = yaw_norm + ((float)x * inv_w) * 0.25f;
+            int rh = (int)(9.0f + 8.0f * sinf(floorf(u * 42.0f) * 2.3f) + 5.0f * cosf(floorf(u * 96.0f) * 1.7f));
+            if (((int)floorf(u * 64.0f) & 15) == 7) rh += 11;
+            roof_h_col[x] = rh;
+            cloud_col[x]  = sinf(u * 38.0f) * cosf(u * 17.0f) + 0.35f * sinf(u * 71.0f);
+        }
     }
-
-    uint32_t skyline_col   = fl_lerp_rgb(fl_rgb(78, 84, 92), fog_col, 138);
     uint32_t cloud_col_rgb = fl_rgb(224, 218, 206);
     uint32_t sun_halo_col  = fl_rgb(255, 232, 178);
     uint32_t sun_core_col  = fl_rgb(255, 248, 224);
@@ -269,6 +302,7 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
         uint16_t *zrow = &r->zbuf[y * W];
         bool smooth = g->settings.smooth_textures && (row_dist < 14.0f);
 
+        int water_shift = (int)(g->battle_time * 14.0f) & TEX_MASK;
         for (int x = 0; x < W; x++) {
             int cx = fx >> 16;
             int cy = fy >> 16;
@@ -277,15 +311,21 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
 
             uint32_t col;
             uint32_t light = 220;
-            if ((unsigned)cx < MAP_W && (unsigned)cy < MAP_H) {
+            if ((unsigned)cx < (unsigned)g->map.width && (unsigned)cy < (unsigned)g->map.height) {
                 const MapCell *mc = &g->map.cells[cy * MAP_W + cx];
-                if (smooth) {
+                if (mc->flags & CELL_FLAG_WATER) {
+                    int wtx = (tx + water_shift) & TEX_MASK;
+                    int wty = (ty + (water_shift >> 1)) & TEX_MASK;
+                    col = g->assets.textures[mc->floor_tex][wty * TEX_SIZE + wtx];
+                    light = 248;
+                } else if (smooth) {
                     col = sample_tex_bilinear(g->assets.textures[mc->floor_tex],
                                               (fx & 0xFFFF) << 7, (fy & 0xFFFF) << 7);
+                    light = mc->light;
                 } else {
                     col = g->assets.textures[mc->floor_tex][ty * TEX_SIZE + tx];
+                    light = mc->light;
                 }
-                light = mc->light;
                 if (mc->flags & CELL_FLAG_RAIL_NS) {
                     if ((tx >= 28 && tx <= 31) || (tx >= 96 && tx <= 99)) col = fl_rgb(154, 158, 166);
                     else if (tx == 27 || tx == 100) col = fl_rgb(54, 52, 50);
@@ -527,7 +567,7 @@ static void draw_walls(Renderer *r, const GameState *g,
             else           { dist = sdy; sdy += ddy; my += stepy; side = 1; }
 
             if (dist > MAX_RAY_DIST) break;
-            if ((unsigned)mx >= MAP_W || (unsigned)my >= MAP_H) break;
+            if (!map_in_world(&g->map, mx, my)) break;
 
             const MapCell *mc = &g->map.cells[my * MAP_W + mx];
             float fh = map_floor_height(mc);
@@ -759,30 +799,31 @@ static void draw_tracers_and_particles(Renderer *r, const GameState *g,
    5. TACTICAL MINIMAP & ZERO-CLUTTER MILITARY HUD
    ============================================================================ */
 static void draw_minimap(Renderer *r, const GameState *g) {
-    int size = (r->width >= 480) ? 84 : 62;
+    int size = (r->width >= 480) ? 90 : 64;
     int ox = r->width - size - 6;
     int oy = 24;
+    int mw = g->map.width, mh = g->map.height;
     ui_rect_alpha(r, ox - 2, oy - 2, size + 4, size + 4, fl_rgb(16, 18, 16), 210);
     ui_box_border(r, ox - 2, oy - 2, size + 4, size + 4, fl_rgb(132, 126, 102));
 
     for (int py = 0; py < size; py++) {
-        int my = (py * MAP_H) / size;
+        int my = (py * mh) / size;
         for (int px = 0; px < size; px++) {
-            int mx = (px * MAP_W) / size;
+            int mx = (px * mw) / size;
             const MapCell *mc = &g->map.cells[my * MAP_W + mx];
             uint32_t col;
-            if (mc->kind == CELL_SOLID || mc->kind == CELL_WINDOW) col = fl_rgb(66, 62, 56);
+            if (mc->flags & CELL_FLAG_WATER) col = fl_rgb(38, 108, 148);
+            else if (mc->kind == CELL_SOLID || mc->kind == CELL_WINDOW) col = fl_rgb(66, 62, 56);
             else if (mc->kind == CELL_LOW_COVER) col = fl_rgb(122, 110, 84);
-            else if (mc->floor_h_q > 0) col = fl_rgb(84, 88, 72); /* Highlight elevated bridges & bunkers! */
+            else if (mc->floor_h_q > 0) col = fl_rgb(88, 92, 74);
             else if (mc->flags & CELL_FLAG_INDOOR) col = fl_rgb(44, 42, 38);
-            else col = fl_rgb(28, 30, 28);
+            else col = (g->map.id == MAP_SUNSCORCH) ? fl_rgb(68, 56, 36) :
+                       ((g->map.id == MAP_ARDENNES) ? fl_rgb(26, 38, 26) : fl_rgb(28, 30, 28));
 
-            /* Battle Royale shrinking crimson storm zone shading on minimap! */
             if (g->cfg.mode == MODE_BATTLE_ROYALE) {
-                float dx = (float)mx - g->storm_cx;
-                float dy = (float)my - g->storm_cy;
+                float dx = (float)mx - g->storm_cx, dy = (float)my - g->storm_cy;
                 float d = sqrtf(dx * dx + dy * dy);
-                if (fabsf(d - g->storm_r) < 1.8f) col = fl_rgb(255, 68, 92);
+                if (fabsf(d - g->storm_r) < 2.2f) col = fl_rgb(255, 68, 92);
                 else if (d > g->storm_r) col = fl_lerp_rgb(col, fl_rgb(156, 20, 44), 115);
             }
             r->fb[(oy + py) * r->width + (ox + px)] = col;
@@ -792,19 +833,28 @@ static void draw_minimap(Renderer *r, const GameState *g) {
     /* Unopened Golden Loot Chests on minimap */
     for (int i = 0; i < MAX_CRATES; i++) {
         if (!g->crates[i].active || g->crates[i].opened) continue;
-        int mx = ox + (int)(g->crates[i].x * (float)size / (float)MAP_W);
-        int my = oy + (int)(g->crates[i].y * (float)size / (float)MAP_H);
+        int mx = ox + (int)(g->crates[i].x * (float)size / (float)mw);
+        int my = oy + (int)(g->crates[i].y * (float)size / (float)mh);
         if (mx > ox && mx < ox + size - 1 && my > oy && my < oy + size - 1) {
             r->fb[my * r->width + mx] = fl_rgb(255, 214, 62);
-            r->fb[my * r->width + mx + 1] = fl_rgb(255, 214, 62);
         }
     }
 
-    /* Objectives (Conquest) */
+    /* Bright Cyan Motorized Scout Jeeps on minimap! */
+    for (int i = 0; i < g->vehicle_count; i++) {
+        if (!g->vehicles[i].active) continue;
+        int mx = ox + (int)(g->vehicles[i].x * (float)size / (float)mw);
+        int my = oy + (int)(g->vehicles[i].y * (float)size / (float)mh);
+        if (mx > ox + 1 && mx < ox + size - 2 && my > oy + 1 && my < oy + size - 2) {
+            ui_rect(r, mx - 1, my - 1, 3, 3, fl_rgb(76, 224, 255));
+        }
+    }
+
+    /* Objectives */
     if (g->cfg.mode == MODE_CONQUEST) {
-        for (int i = 0; i < MAX_OBJECTIVES; i++) {
-            int mx = ox + (int)(g->map.objectives[i].x * (float)size / (float)MAP_W);
-            int my = oy + (int)(g->map.objectives[i].y * (float)size / (float)MAP_H);
+        for (int i = 0; i < g->map.obj_count; i++) {
+            int mx = ox + (int)(g->map.objectives[i].x * (float)size / (float)mw);
+            int my = oy + (int)(g->map.objectives[i].y * (float)size / (float)mh);
             uint32_t oc = (g->map.objectives[i].owner == g->cfg.player_side)
                               ? fl_rgb(142, 212, 134) : fl_rgb(224, 96, 82);
             ui_rect(r, mx - 2, my - 2, 5, 5, oc);
@@ -814,16 +864,15 @@ static void draw_minimap(Renderer *r, const GameState *g) {
     /* NPCs */
     for (int i = 0; i < g->npcs.count; i++) {
         if (!g->npcs.active[i] || g->npcs.state[i] == AI_DEAD) continue;
-        int mx = ox + (int)(g->npcs.x[i] * (float)size / (float)MAP_W);
-        int my = oy + (int)(g->npcs.y[i] * (float)size / (float)MAP_H);
+        int mx = ox + (int)(g->npcs.x[i] * (float)size / (float)mw);
+        int my = oy + (int)(g->npcs.y[i] * (float)size / (float)mh);
         if (mx < ox || mx >= ox + size || my < oy || my >= oy + size) continue;
         bool friendly = (g->cfg.mode != MODE_BATTLE_ROYALE) && (g->npcs.side[i] == (uint8_t)g->cfg.player_side);
         r->fb[my * r->width + mx] = friendly ? fl_rgb(134, 206, 134) : fl_rgb(226, 86, 76);
     }
 
-    /* Player arrow */
-    int px = ox + (int)(g->player.x * (float)size / (float)MAP_W);
-    int py = oy + (int)(g->player.y * (float)size / (float)MAP_H);
+    int px = ox + (int)(g->player.x * (float)size / (float)mw);
+    int py = oy + (int)(g->player.y * (float)size / (float)mh);
     ui_rect(r, px - 1, py - 1, 3, 3, fl_rgb(252, 232, 124));
     int lx = px + (int)(cosf(g->player.yaw) * 4.5f);
     int ly = py + (int)(sinf(g->player.yaw) * 4.5f);
@@ -905,17 +954,30 @@ static void draw_hud(Renderer *r, const GameState *g) {
             ui_text_centered(r, cy + 44, 1, fl_rgb(255, 236, 148), "! GRENADE !");
         }
 
-        /* Show crisp [E] OPEN LOOT CHEST prompt when standing beside an unopened golden chest */
-        bool near_chest = false;
-        for (int i = 0; i < MAX_CRATES; i++) {
-            if (!g->crates[i].active || g->crates[i].opened) continue;
-            float dx = g->crates[i].x - pl->x, dy = g->crates[i].y - pl->y;
-            if (dx * dx + dy * dy < 3.2f * 3.2f) { near_chest = true; break; }
-        }
-        if (near_chest) {
-            ui_rect_alpha(r, cx - 76, cy + 56, 152, 16, fl_rgb(26, 22, 12), 215);
-            ui_box_border(r, cx - 76, cy + 56, 152, 16, fl_rgb(255, 206, 62));
-            ui_text_centered(r, cy + 60, 1, fl_rgb(255, 232, 128), "[E] OPEN LOOT CHEST");
+        /* Show crisp [E] OPEN LOOT CHEST or [E] DRIVE SCOUT JEEP prompt */
+        if (pl->vehicle_idx < 0) {
+            bool near_chest = false, near_jeep = false;
+            for (int i = 0; i < MAX_CRATES; i++) {
+                if (!g->crates[i].active || g->crates[i].opened) continue;
+                float dx = g->crates[i].x - pl->x, dy = g->crates[i].y - pl->y;
+                if (dx * dx + dy * dy < 3.2f * 3.2f) { near_chest = true; break; }
+            }
+            if (!near_chest) {
+                for (int i = 0; i < g->vehicle_count; i++) {
+                    if (!g->vehicles[i].active || g->vehicles[i].occupied) continue;
+                    float dx = g->vehicles[i].x - pl->x, dy = g->vehicles[i].y - pl->y;
+                    if (dx * dx + dy * dy < 3.8f * 3.8f) { near_jeep = true; break; }
+                }
+            }
+            if (near_chest) {
+                ui_rect_alpha(r, cx - 76, cy + 56, 152, 16, fl_rgb(26, 22, 12), 215);
+                ui_box_border(r, cx - 76, cy + 56, 152, 16, fl_rgb(255, 206, 62));
+                ui_text_centered(r, cy + 60, 1, fl_rgb(255, 232, 128), "[E] OPEN LOOT CHEST");
+            } else if (near_jeep) {
+                ui_rect_alpha(r, cx - 80, cy + 56, 160, 16, fl_rgb(14, 24, 28), 215);
+                ui_box_border(r, cx - 80, cy + 56, 160, 16, fl_rgb(76, 224, 255));
+                ui_text_centered(r, cy + 60, 1, fl_rgb(172, 242, 255), "[E] DRIVE SCOUT JEEP");
+            }
         }
     }
 
@@ -954,7 +1016,7 @@ static void draw_hud(Renderer *r, const GameState *g) {
             }
         }
         if (g->cfg.mode == MODE_CONQUEST) {
-            for (int o = 0; o < MAX_OBJECTIVES; o++) {
+            for (int o = 0; o < g->map.obj_count; o++) {
                 float oang = atan2f(g->map.objectives[o].y - pl->y, g->map.objectives[o].x - pl->x);
                 float rel = fl_wrap_angle(oang - pl->yaw);
                 if (fabsf(rel) < 1.15f) {
@@ -993,12 +1055,12 @@ static void draw_hud(Renderer *r, const GameState *g) {
                  g->wave_num, e_rem, f_rem);
         ui_text_centered(r, 6, 1, gold_col, buf);
     } else {
-        int obj_w = 64;
-        int obj_start_x = (W - (obj_w * 3 + 12)) / 2;
-        const char *obj_labels[3] = {"I AIRFLD", "II VIADT", "III CITD"};
-        for (int i = 0; i < MAX_OBJECTIVES; i++) {
+        int oc = g->map.obj_count;
+        int obj_w = (W >= 640) ? 74 : ((oc >= 5) ? 58 : 64);
+        int obj_start_x = (W - (obj_w * oc + (oc - 1) * 5)) / 2;
+        for (int i = 0; i < oc; i++) {
             const Objective *ob = &g->map.objectives[i];
-            int bx = obj_start_x + i * (obj_w + 6);
+            int bx = obj_start_x + i * (obj_w + 5);
             bool fr = (ob->owner == g->cfg.player_side);
             ui_rect(r, bx, 3, obj_w, 14, fl_rgb(32, 34, 30));
             float norm = (ob->capture + 1.0f) * 0.5f;
@@ -1006,12 +1068,14 @@ static void draw_hud(Renderer *r, const GameState *g) {
             int fw = (int)(norm * (float)(obj_w - 2));
             ui_rect(r, bx + 1, 13, fw, 3, fr ? fr_col : gold_col);
             ui_box_border(r, bx, 3, obj_w, 14, fr ? fr_col : en_col);
-            ui_text(r, bx + 4, 5, 1, txt_col, obj_labels[i]);
+            char lbl[16];
+            snprintf(lbl, sizeof(lbl), (W >= 640) ? "%d %.8s" : "%d %.6s", i + 1, ob->name);
+            ui_text(r, bx + 4, 5, 1, txt_col, lbl);
         }
         snprintf(buf, sizeof(buf), "%s:%d+%d", g->cfg.attacker.country, g->attacker_alive, g->attacker_manpower_rem);
         ui_text(r, 6, 6, 1, (g->cfg.player_side == SIDE_ATTACKER) ? fr_col : en_col, buf);
         snprintf(buf, sizeof(buf), "%s:%d+%d", g->cfg.defender.country, g->defender_alive, g->defender_manpower_rem);
-        ui_text(r, W - 78, 6, 1, (g->cfg.player_side == SIDE_DEFENDER) ? fr_col : en_col, buf);
+        ui_text(r, W - 82, 6, 1, (g->cfg.player_side == SIDE_DEFENDER) ? fr_col : en_col, buf);
     }
 
     if (g->settings.show_minimap) draw_minimap(r, g);
@@ -1063,34 +1127,54 @@ static void draw_hud(Renderer *r, const GameState *g) {
         snprintf(buf, sizeof(buf), "SCORE:%d  KILLS:%d  [TAB]", pl->score, pl->kills);
         ui_text_shadow(r, 142, H - 22, 1, gold_col, buf);
 
-        uint8_t wrar = pl->weapon_rarity[pl->weapon];
-        uint32_t rar_col = game_rarity_color(wrar);
-        int br_w = (sc == 2) ? 196 : 164;
-        int br_h = (sc == 2) ? 56  : 46;
-        int br_x = W - br_w - 6;
-        int br_y = H - br_h - 6;
-        ui_rect_alpha(r, br_x, br_y, br_w, br_h, bg_col, 218);
-        ui_box_border(r, br_x, br_y, br_w, br_h, (wrar > 0) ? rar_col : bdr_col);
-        if (wrar > 0) ui_rect(r, br_x, br_y, br_w, 2, rar_col);
-
-        const char *wname = weapon_name_for_side(pl->weapon, g->cfg.player_side);
-        snprintf(buf, sizeof(buf), "%s", wname);
-        ui_text(r, br_x + 6, br_y + 5, 1, (wrar > 0) ? rar_col : gold_col, buf);
-        snprintf(buf, sizeof(buf), "G:%d", pl->grenades);
-        ui_text(r, br_x + br_w - 28, br_y + 5, 1, fl_rgb(162, 224, 144), buf);
-
-        if (pl->reload_t > 0.0f) {
-            ui_text(r, br_x + 6, br_y + 18, 1, fl_rgb(246, 206, 98), "RELOADING...");
+        if (pl->vehicle_idx >= 0 && pl->vehicle_idx < g->vehicle_count) {
+            /* Crisp Motorized Scout Jeep Speedometer & Controls Panel! */
+            const Vehicle *veh = &g->vehicles[pl->vehicle_idx];
+            int kmh = (int)(fabsf(veh->speed) * 7.6f + 0.5f);
+            int br_w = (sc == 2) ? 210 : 176;
+            int br_h = (sc == 2) ? 56  : 46;
+            int br_x = W - br_w - 6;
+            int br_y = H - br_h - 6;
+            ui_rect_alpha(r, br_x, br_y, br_w, br_h, bg_col, 222);
+            ui_box_border(r, br_x, br_y, br_w, br_h, fl_rgb(76, 224, 255));
+            ui_rect(r, br_x, br_y, br_w, 2, fl_rgb(76, 224, 255));
+            ui_text(r, br_x + 6, br_y + 5, 1, fl_rgb(138, 232, 255), "SCOUT JEEP  .30 MG READY");
+            snprintf(buf, sizeof(buf), "%3d KM/H", kmh);
+            ui_text(r, br_x + 6, br_y + 16, sc, gold_col, buf);
+            int sw = (int)(fl_clampf(fabsf(veh->speed) / 15.0f, 0.0f, 1.0f) * (float)(br_w - 12));
+            ui_rect(r, br_x + 6, br_y + br_h - 17, br_w - 12, 4, fl_rgb(32, 38, 42));
+            if (sw > 0) ui_rect(r, br_x + 6, br_y + br_h - 17, sw, 4, fl_rgb(76, 224, 255));
+            ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(168, 174, 158), "WASD DRIVE  LMB MG  Q HORN  E EXIT");
         } else {
-            snprintf(buf, sizeof(buf), "%3d / %-3d", pl->ammo_mag[pl->weapon], pl->ammo_res[pl->weapon]);
-            ui_text(r, br_x + 6, br_y + 16, sc, txt_col, buf);
+            uint8_t wrar = pl->weapon_rarity[pl->weapon];
+            uint32_t rar_col = game_rarity_color(wrar);
+            int br_w = (sc == 2) ? 196 : 164;
+            int br_h = (sc == 2) ? 56  : 46;
+            int br_x = W - br_w - 6;
+            int br_y = H - br_h - 6;
+            ui_rect_alpha(r, br_x, br_y, br_w, br_h, bg_col, 218);
+            ui_box_border(r, br_x, br_y, br_w, br_h, (wrar > 0) ? rar_col : bdr_col);
+            if (wrar > 0) ui_rect(r, br_x, br_y, br_w, 2, rar_col);
+
+            const char *wname = weapon_name_for_side(pl->weapon, g->cfg.player_side);
+            snprintf(buf, sizeof(buf), "%s", wname);
+            ui_text(r, br_x + 6, br_y + 5, 1, (wrar > 0) ? rar_col : gold_col, buf);
+            snprintf(buf, sizeof(buf), "G:%d", pl->grenades);
+            ui_text(r, br_x + br_w - 28, br_y + 5, 1, fl_rgb(162, 224, 144), buf);
+
+            if (pl->reload_t > 0.0f) {
+                ui_text(r, br_x + 6, br_y + 18, 1, fl_rgb(246, 206, 98), "RELOADING...");
+            } else {
+                snprintf(buf, sizeof(buf), "%3d / %-3d", pl->ammo_mag[pl->weapon], pl->ammo_res[pl->weapon]);
+                ui_text(r, br_x + 6, br_y + 16, sc, txt_col, buf);
+            }
+            if (wrar > 0) {
+                const char *rname = game_rarity_name(wrar);
+                int rw = (int)strlen(rname) * 6;
+                ui_text(r, br_x + br_w - rw - 6, br_y + 21, 1, rar_col, rname);
+            }
+            ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(154, 150, 134), "1:RFL 2:SMG 3:PST 4:MINI");
         }
-        if (wrar > 0) {
-            const char *rname = game_rarity_name(wrar);
-            int rw = (int)strlen(rname) * 6;
-            ui_text(r, br_x + br_w - rw - 6, br_y + 21, 1, rar_col, rname);
-        }
-        ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(154, 150, 134), "1:RFL 2:SMG 3:PST 4:MINI");
     }
 
     /* TAB Scoreboard */
@@ -1129,13 +1213,13 @@ static void draw_hud(Renderer *r, const GameState *g) {
         ui_text(r, sx + 14, y, 1, (g->cfg.player_side == SIDE_DEFENDER) ? fr_col : en_col, buf); y += 18;
 
         ui_rect(r, sx + 10, y - 5, sw - 20, 1, fl_rgb(76, 74, 62));
-        ui_text(r, sx + 14, y, 1, gold_col, "CITADEL SECTORS"); y += 12;
-        for (int i = 0; i < MAX_OBJECTIVES; i++) {
+        ui_text(r, sx + 14, y, 1, gold_col, "BATTLEFIELD SECTORS"); y += 12;
+        for (int i = 0; i < g->map.obj_count; i++) {
             const Objective *ob = &g->map.objectives[i];
             const char *own = (ob->owner == SIDE_ATTACKER) ? g->cfg.attacker.country : g->cfg.defender.country;
             snprintf(buf, sizeof(buf), "%d. %-22s  [%s]", i + 1, ob->name, own);
             ui_text(r, sx + 14, y, 1, (ob->owner == g->cfg.player_side) ? fr_col : en_col, buf);
-            y += 11;
+            y += 10;
         }
     }
 
@@ -1213,28 +1297,30 @@ static void draw_menu_overlay(Renderer *r, const GameState *g) {
     ui_rect_alpha(r, 0, 0, W, H, bg, (g->screen == SCREEN_MAIN_MENU) ? 142 : 196);
 
     if (g->screen == SCREEN_MAIN_MENU) {
-        ui_text_centered(r, H / 7, sc + 1, gold, "PROJECT FRONTLINE");
-        ui_text_centered(r, H / 7 + (sc + 1) * 9 + 4, 1, txt,
-                         "OPERATION CITADEL -- 6-ZONE MULTI-ELEVATION ENGINE");
+        ui_text_centered(r, H / 8, sc + 1, gold, "PROJECT FRONTLINE");
+        ui_text_centered(r, H / 8 + (sc + 1) * 9 + 4, 1, txt,
+                         "4 MASSIVE MAPS -- 48 AI TEXTURES -- DRIVABLE SCOUT JEEPS");
 
-        int pw = 248, ph = 112;
-        int px = (W - pw) / 2, py = H / 2 - 22;
+        int pw = 296, ph = 136;
+        int px = (W - pw) / 2, py = H / 2 - 34;
         ui_rect_alpha(r, px, py, pw, ph, bg, 228);
         ui_box_border(r, px, py, pw, ph, bdr);
 
-        char mode_line[48];
+        char map_line[56], mode_line[48];
+        snprintf(map_line,  sizeof(map_line),  "< MAP: %s >", config_map_name(g->cfg.map_id));
         snprintf(mode_line, sizeof(mode_line), "< MODE: %s >", game_mode_name(g->cfg.mode));
-        const char *items[4] = {"BEGIN BATTLE", mode_line, "SETTINGS", "QUIT"};
-        for (int i = 0; i < 4; i++) {
+        const char *items[5] = {"BEGIN BATTLE", map_line, mode_line, "SETTINGS", "QUIT"};
+        for (int i = 0; i < 5; i++) {
             int iy = py + 12 + i * 24;
             if (g->menu_sel == i) {
                 ui_rect(r, px + 10, iy - 4, pw - 20, 16, fl_rgb(56, 62, 48));
                 ui_box_border(r, px + 10, iy - 4, pw - 20, 16, gold);
             }
-            ui_text_centered(r, iy, 1, (g->menu_sel == i) ? hi : ((i == 1) ? gold : txt), items[i]);
+            uint32_t col = (g->menu_sel == i) ? hi : ((i == 1 || i == 2) ? gold : txt);
+            ui_text_centered(r, iy, 1, col, items[i]);
         }
         ui_text_centered(r, H - 18, 1, dim,
-                         "WASD MOVE  SHIFT CROUCH  SPACE JUMP  E LOOT CHEST  1-4 WEAPONS  G GRENADE  TAB SCORES");
+                         "WASD MOVE  E DRIVE JEEP / LOOT CHEST  SHIFT CROUCH  SPACE JUMP  1-4 WEAPONS  TAB SCORES");
     } else if (g->screen == SCREEN_PAUSED) {
         int pw = 180, ph = 112;
         int px = (W - pw) / 2, py = (H - ph) / 2;
@@ -1323,10 +1409,16 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
     }
 
     if (g->screen == SCREEN_MAIN_MENU) {
-        /* Sweeping scenic vista overlooking the Elevated Iron Viaduct & Limestone Citadel! */
-        cam_x = 63.5f;
-        cam_y = 82.0f;
-        cam_z = 1.15f;
+        /* Bespoke sweeping live-preview vista camera for each of the 4 playable maps! */
+        if (g->map.id == MAP_METROPOLIS) {
+            cam_x = 128.5f; cam_y = 132.0f; cam_z = 1.65f; /* Overlooking Grand Canal Bridge & Gothic Cathedral! */
+        } else if (g->map.id == MAP_ARDENNES) {
+            cam_x = 128.5f; cam_y = 158.0f; cam_z = 1.35f; /* Looking north into Crossroads Village & Pine Forest! */
+        } else if (g->map.id == MAP_SUNSCORCH) {
+            cam_x = 128.5f; cam_y = 160.0f; cam_z = 1.45f; /* Looking across Turquoise Palm Oasis & Kasbah! */
+        } else {
+            cam_x = 63.5f;  cam_y = 82.0f;  cam_z = 1.15f; /* Operation Citadel Iron Viaduct Vista! */
+        }
         cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.26f;
         cam_pitch = 0.04f;
     }
@@ -1343,7 +1435,7 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
     float proj_scale = ((float)r->width * 0.45f) / fov;
 
     uint32_t sky_t, sky_h, fog_col;
-    get_atmosphere(&g->cfg, &sky_t, &sky_h, &fog_col);
+    get_atmosphere(g, &sky_t, &sky_h, &fog_col);
 
     DynLight dlights[8];
     int dlight_count = gather_dyn_lights(g, dlights, 8);
@@ -1381,6 +1473,15 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
         if (!g->crates[i].active) continue;
         const MapCell *mc = map_at(&g->map, (int)g->crates[i].x, (int)g->crates[i].y);
         mesh3d_draw_loot_crate(&v3d, &g->crates[i], mc->light);
+    }
+
+    /* 3C. Parked 3D Motorized WWII Scout Jeeps in world space */
+    for (int i = 0; i < g->vehicle_count; i++) {
+        const Vehicle *veh = &g->vehicles[i];
+        if (!veh->active) continue;
+        if (g->screen == SCREEN_PLAYING && g->player.vehicle_idx == i) continue; /* drawn as 1P cockpit! */
+        const MapCell *mc = map_at(&g->map, (int)veh->x, (int)veh->y);
+        mesh3d_draw_vehicle(&v3d, veh, mc->light);
     }
 
     /* 4. Sculpted 3D Humanoid WWII Soldiers (elevation-aware + pop-off helmets!) */
@@ -1438,14 +1539,24 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
         apply_camera_roll_inplace(r, g->player.death_roll);
     }
 
-    /* 6. True 3D Weapon Viewmodel & HUD or Menus */
+    /* 6. True 3D Weapon Viewmodel OR Open-Top Scout Jeep Cockpit + HUD/Menus */
     const MapCell *pmc = map_at(&g->map, (int)g->player.x, (int)g->player.y);
     uint32_t vm_shade = (g->player.flash_t > 0.0f) ? 256u : (uint32_t)fl_clampi(pmc->light + 24, 150, 256);
     if (g->screen == SCREEN_PLAYING) {
-        mesh3d_draw_viewmodel(&v3d, g, vm_shade);
+        if (g->player.vehicle_idx >= 0 && g->player.vehicle_idx < g->vehicle_count) {
+            mesh3d_draw_vehicle_cockpit(&v3d, g, &g->vehicles[g->player.vehicle_idx], vm_shade);
+        } else {
+            mesh3d_draw_viewmodel(&v3d, g, vm_shade);
+        }
         draw_hud(r, g);
     } else {
-        if (g->screen == SCREEN_PAUSED) mesh3d_draw_viewmodel(&v3d, g, vm_shade);
+        if (g->screen == SCREEN_PAUSED) {
+            if (g->player.vehicle_idx >= 0 && g->player.vehicle_idx < g->vehicle_count) {
+                mesh3d_draw_vehicle_cockpit(&v3d, g, &g->vehicles[g->player.vehicle_idx], vm_shade);
+            } else {
+                mesh3d_draw_viewmodel(&v3d, g, vm_shade);
+            }
+        }
         draw_menu_overlay(r, g);
     }
 }

@@ -18,34 +18,75 @@ enum {
     CELL_FLAG_COVER_SPOT = 1 << 1,
     CELL_FLAG_DAMAGED    = 1 << 2,
     CELL_FLAG_RAIL_NS    = 1 << 3,
-    CELL_FLAG_RAIL_EW    = 1 << 4
+    CELL_FLAG_RAIL_EW    = 1 << 4,
+    CELL_FLAG_WATER      = 1 << 5
 };
 
-/* Procedural texture IDs */
+/* 48 Bespoke Nano Banana 3 Textures (3 x 4x4 sheets, 97.5 KB compressed!) */
 typedef enum {
+    /* Sheet 1 (0..15): European Citadel & Urban */
     TEX_BRICK_RED = 0,
-    TEX_PLASTER_OCHRE,
-    TEX_PLASTER_CREAM,
-    TEX_BRICK_DAMAGED,
-    TEX_SHOPFRONT,
-    TEX_TENEMENT_WIN,
-    TEX_LIMESTONE,
-    TEX_LIMESTONE_WIN,
-    TEX_RAIL_DEPOT,
-    TEX_WOOD_DOOR,
-    TEX_SANDBAG,
-    TEX_BARRICADE,
-    TEX_RUBBLE,
-    TEX_VEHICLE_STEEL,
-    TEX_TRAM_SIDE,
-    TEX_COBBLE,
-    TEX_SIDEWALK,
-    TEX_RAIL_GRAVEL,
-    TEX_WOOD_FLOOR,
-    TEX_MARBLE_FLOOR,
-    TEX_PLASTER_CEIL,
-    TEX_DIRT_CRATER,
-    TEX_COUNT
+    TEX_PLASTER_OCHRE = 1,
+    TEX_LIMESTONE = 2,
+    TEX_SHOPFRONT = 3,
+    TEX_TENEMENT_WIN = 4,
+    TEX_LIMESTONE_WIN = 5,
+    TEX_RAIL_DEPOT = 6,
+    TEX_PLASTER_CREAM = 7,
+    TEX_SANDBAG = 8,
+    TEX_WOOD_DOOR = 9,
+    TEX_VEHICLE_STEEL = 10,
+    TEX_TRAM_SIDE = 11,
+    TEX_COBBLE = 12,
+    TEX_SIDEWALK = 13,
+    TEX_RAIL_GRAVEL = 14,
+    TEX_WOOD_FLOOR = 15,
+
+    /* Sheet 2 (16..31): Ardennes Forest, River, Bunkers & Asphalt */
+    TEX_FOREST_FLOOR = 16,
+    TEX_MUD_ROAD = 17,
+    TEX_PINE_BARK = 18,
+    TEX_LOG_WALL = 19,
+    TEX_HALF_TIMBER = 20,
+    TEX_CHAPEL_STONE = 21,
+    TEX_BRIDGE_STONE = 22,
+    TEX_RIVER_WATER = 23,
+    TEX_TRENCH_WOOD = 24,
+    TEX_BUNKER_CONC = 25,
+    TEX_HEDGEROW = 26,
+    TEX_CABIN_FLOOR = 27,
+    TEX_SLATE_ROOF = 28,
+    TEX_CLIFF_ROCK = 29,
+    TEX_CHAPEL_WIN = 30,
+    TEX_ASPHALT = 31,
+
+    /* Sheet 3 (32..47): Sunscorch Desert, Oasis Harbor & Grand Metropolis */
+    TEX_DESERT_SAND = 32,
+    TEX_SANDSTONE = 33,
+    TEX_CANYON_ROCK = 34,
+    TEX_KASBAH_PLASTER = 35,
+    TEX_ARAB_DOOR = 36,
+    TEX_BAZAAR_SHOP = 37,
+    TEX_DESERT_PARAPET = 38,
+    TEX_OASIS_WATER = 39,
+    TEX_MARBLE_FACADE = 40,
+    TEX_CATHEDRAL_WIN = 41,
+    TEX_ARTDECO_STATION = 42,
+    TEX_HARBOR_PIER = 43,
+    TEX_CARGO_HULL = 44,
+    TEX_DESERT_CRACKED = 45,
+    TEX_TRAVERTINE = 46,
+    TEX_SCORCH_RUBBLE = 47,
+
+    TEX_COUNT = 48,
+
+    /* Legacy semantic aliases mapped directly to dedicated Nano Banana 3 textures */
+    TEX_BRICK_DAMAGED = TEX_SCORCH_RUBBLE,
+    TEX_BARRICADE     = TEX_TRENCH_WOOD,
+    TEX_RUBBLE        = TEX_SCORCH_RUBBLE,
+    TEX_MARBLE_FLOOR  = TEX_TRAVERTINE,
+    TEX_PLASTER_CEIL  = TEX_BUNKER_CONC,
+    TEX_DIRT_CRATER   = TEX_SCORCH_RUBBLE
 } TexId;
 
 typedef enum {
@@ -58,6 +99,7 @@ typedef enum {
     PROP_FLAG_GER,
     PROP_SANDBAG_PROP,
     PROP_BARREL,
+    PROP_PALM,
     PROP_COUNT
 } PropKind;
 
@@ -66,11 +108,11 @@ typedef struct {
     uint8_t wall_tex;
     uint8_t upper_tex;
     uint8_t floor_tex;
-    uint8_t height_q;   /* ceiling/wall top height in 1/32 units (32 = 1.0 story) */
-    uint8_t floor_h_q;  /* walkable floor elevation in 1/32 units (0=street, 24=0.75 elevated!) */
+    uint8_t height_q;   /* wall top height in 1/32 units (32 = 1.0 story) */
+    uint8_t floor_h_q;  /* walkable elevation height in 1/32 units */
     uint8_t flags;
     uint8_t light;      /* 0..255 ambient occlusion / indoor light */
-    uint8_t district;   /* 0=Airfield, 1=BunkerHill, 2=Foundry, 3=Viaduct, 4=OldTown, 5=Citadel */
+    uint8_t district;
 } MapCell;
 
 typedef struct {
@@ -90,10 +132,15 @@ typedef struct {
     int   defender_count;
 } Objective;
 
-/* 5 precomputed BFS flow fields: 0..2 = objectives, 3 = attacker base, 4 = defender base */
-#define FLOW_COUNT 5
+/* 7 precomputed BFS flow fields: 0..4 = objectives, 5 = attacker base, 6 = defender base */
+#define FLOW_COUNT 7
 
 typedef struct {
+    MapId     id;
+    int       width;
+    int       height;
+    int       obj_count; /* 3 on Operation Citadel, 5 on massive 256x256 maps! */
+
     MapCell   cells[MAP_CELLS];
     uint16_t  flow_dist[FLOW_COUNT][MAP_CELLS];
     int8_t    flow_dx[FLOW_COUNT][MAP_CELLS];
@@ -103,20 +150,26 @@ typedef struct {
     MapProp   props[MAX_PROPS];
     int       prop_count;
 
-    Vec2      attacker_spawns[6];
+    Vec2      attacker_spawns[8];
     int       attacker_spawn_count;
-    Vec2      defender_spawns[6];
+    Vec2      defender_spawns[8];
     int       defender_spawn_count;
 
     /* Cover spot lookup list for fast AI cover queries */
-    uint16_t  cover_tiles[3072];
+    uint32_t  cover_tiles[6144];
     int       cover_tile_count;
 
-    /* Fortnite-style Loot Chest candidate spawns across all 6 map zones */
-    Vec2      chest_spawns[32];
+    /* Fortnite-style Loot Chest candidate spawns */
+    Vec2      chest_spawns[48];
     int       chest_spawn_count;
+
+    /* Motorized WWII Scout Jeep spawn positions & headings */
+    Vec2      vehicle_spawns[MAX_VEHICLES];
+    float     vehicle_yaws[MAX_VEHICLES];
+    int       vehicle_spawn_count;
 } GameMap;
 
+void map_build(GameMap *m, MapId map_id, uint32_t seed, int fortification);
 void map_build_warsaw(GameMap *m, uint32_t seed, int fortification);
 void map_build_flow_fields(GameMap *m);
 
@@ -124,15 +177,20 @@ static inline bool map_in_bounds(int x, int y) {
     return (unsigned)x < MAP_W && (unsigned)y < MAP_H;
 }
 
+static inline bool map_in_world(const GameMap *m, int x, int y) {
+    return (unsigned)x < (unsigned)m->width && (unsigned)y < (unsigned)m->height;
+}
+
 static inline const MapCell *map_at(const GameMap *m, int x, int y) {
-    if (!map_in_bounds(x, y)) return &m->cells[0];
+    if (!map_in_world(m, x, y)) return &m->cells[0];
     return &m->cells[y * MAP_W + x];
 }
 
 static inline bool map_is_walkable(const GameMap *m, int x, int y) {
-    if (!map_in_bounds(x, y)) return false;
-    uint8_t k = m->cells[y * MAP_W + x].kind;
-    return (k == CELL_OPEN || k == CELL_DOORWAY);
+    if (!map_in_world(m, x, y)) return false;
+    const MapCell *c = &m->cells[y * MAP_W + x];
+    if (c->flags & CELL_FLAG_WATER) return false;
+    return (c->kind == CELL_OPEN || c->kind == CELL_DOORWAY);
 }
 
 static inline float map_cell_height(const MapCell *c) {
@@ -143,21 +201,16 @@ static inline float map_floor_height(const MapCell *c) {
     return (float)c->floor_h_q * (1.0f / 32.0f);
 }
 
-/* Circle-vs-grid collision resolution; if jump_z > 0.24f, allows vaulting over low sandbags/barricades */
 bool map_resolve_circle_z(const GameMap *m, float *x, float *y, float radius, float jump_z);
 static inline bool map_resolve_circle(const GameMap *m, float *x, float *y, float radius) {
     return map_resolve_circle_z(m, x, y, radius, 0.0f);
 }
 
-/* Fast DDA line-of-sight & bullet raycast.
-   If ignore_low_cover is true, rays above waist height pass over CELL_LOW_COVER and through CELL_WINDOW. */
 bool map_raycast(const GameMap *m, float x0, float y0, float x1, float y1,
                  bool bullet_mode, float *hit_dist, float *hit_x, float *hit_y, uint8_t *hit_kind);
 
-/* Sample flow direction toward target_idx (0..4) */
 void map_sample_flow(const GameMap *m, int target_idx, float x, float y, float *out_dx, float *out_dy);
 
-/* Find best nearby cover tile facing away from threat (tx, ty) */
 bool map_find_cover(const GameMap *m, float x, float y, float threat_x, float threat_y,
                     float max_dist, float *out_x, float *out_y);
 

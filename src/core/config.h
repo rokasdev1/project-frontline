@@ -13,16 +13,25 @@ typedef struct {
 } ForceConfig;
 
 typedef enum {
-    MODE_CONQUEST = 0,       /* 3 Capture Points across Airfield -> Iron Viaduct -> Citadel */
-    MODE_BATTLE_ROYALE = 1,  /* 48-Player FFA + Shrinking 3D Storm Ring + Loot Chests */
-    MODE_TDM = 2,            /* 24v24 Team Deathmatch (First to 50 Kills) */
-    MODE_LAST_STAND = 3,     /* Escalating Wave Survival Defense */
+    MODE_CONQUEST = 0,
+    MODE_BATTLE_ROYALE = 1,
+    MODE_TDM = 2,
+    MODE_LAST_STAND = 3,
     MODE_COUNT = 4
 } GameMode;
+
+typedef enum {
+    MAP_CITADEL = 0,     /* Original 6-Zone Operation Citadel (128x128) */
+    MAP_METROPOLIS = 1,  /* Massive Full European City (256x256, ~900m x 900m) */
+    MAP_ARDENNES = 2,    /* Massive Deep Pine Forest, Ridges & River (256x256, ~900m) */
+    MAP_SUNSCORCH = 3,   /* Massive Desert Canyon, Oasis Kasbah & Harbor (256x256, ~900m) */
+    MAP_COUNT = 4
+} MapId;
 
 typedef struct {
     char        battle_id[64];
     char        map[32];
+    MapId       map_id;
     uint32_t    seed;
     Side        player_side;
     GameMode    mode;
@@ -32,8 +41,7 @@ typedef struct {
     TimeOfDay   time_of_day;
     int         fortification;
 
-    /* Runtime / CLI options */
-    int         npc_override;      /* >0 forces specific active NPC count */
+    int         npc_override;
     bool        benchmark_mode;
     float       benchmark_duration;
     bool        headless_mode;
@@ -41,7 +49,7 @@ typedef struct {
     char        result_path[256];
     char        screenshot_path[256];
     int         screenshot_frames;
-    int         res_preset;        /* 0=320x180, 1=480x270, 2=640x360 */
+    int         res_preset;
 } BattleConfig;
 
 typedef struct {
@@ -62,13 +70,13 @@ typedef struct {
 } BattleResult;
 
 typedef struct {
-    float mouse_sensitivity;  /* 0.2 .. 3.0, default 1.0 */
+    float mouse_sensitivity;
     bool  invert_y;
-    float audio_volume;       /* 0.0 .. 1.0, default 0.50 (SFX master) */
-    float music_volume;       /* 0.0 .. 1.0, default 0.50 (BG Music) */
-    float fov_deg;            /* 60 .. 105 degrees, default 78 */
-    int   res_preset;         /* 0=640x360, 1=800x450, 2=960x540 */
-    bool  smooth_textures;    /* GTA 3 bilinear texture filtering toggle */
+    float audio_volume;
+    float music_volume;
+    float fov_deg;
+    int   res_preset;
+    bool  smooth_textures;
     bool  show_minimap;
     bool  show_fps;
 } UserSettings;
@@ -79,5 +87,6 @@ bool config_load_json(BattleConfig *cfg, const char *path);
 bool config_save_result_json(const BattleResult *res, const char *path);
 bool config_parse_cli(BattleConfig *cfg, int argc, char **argv);
 void config_res_dims(int preset, int *out_w, int *out_h);
+const char *config_map_name(MapId id);
 
 #endif /* FRONTLINE_CONFIG_H */

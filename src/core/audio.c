@@ -36,9 +36,7 @@ static float bgm_decode_next(AudioEngine *ae) {
     return (float)ae->bgm_pred * (1.0f / 32768.0f);
 }
 
-static float synth_noise(Rng *r) {
-    return rng_f01(r) * 2.0f - 1.0f;
-}
+static float synth_noise(Rng *r) { return rng_f01(r) * 2.0f - 1.0f; }
 
 static int16_t f_to_s16(float v) {
     if (v > 1.0f) v = 1.0f;
@@ -46,31 +44,46 @@ static int16_t f_to_s16(float v) {
     return (int16_t)(v * 32000.0f);
 }
 
-static void gen_gunshot(int16_t *dst, int len, Rng *r, float punch_hz, float crack_decay,
-                        float tail_decay, float lp_alpha) {
-    float lp = 0.0f, lp2 = 0.0f;
-    float phase = 0.0f;
+/* Rich multi-layered cinematic WWII gunshot DSP synthesizer:
+   transient breech snap + sub-bass chest thump + mechanical bolt clack + multi-tap canyon echo! */
+static void gen_gunshot_pro(int16_t *dst, int len, Rng *r, float punch_hz, float sub_hz,
+                            float crack_decay, float tail_decay, float lp_alpha, float clack_gain) {
+    float lp1 = 0.0f, lp2 = 0.0f, hp = 0.0f, prev_n = 0.0f;
+    float ph1 = 0.0f, ph2 = 0.0f;
     for (int i = 0; i < len; i++) {
         float t = (float)i / (float)AUDIO_SAMPLE_RATE;
         float n = synth_noise(r);
-        /* Sharp muzzle crack + low-mid chest punch + urban canyon tail */
+        /* Crisp high-pass supersonic muzzle blast transient */
+        hp = 0.72f * (hp + n - prev_n);
+        prev_n = n;
+
+        float env_snap  = expf(-t * (crack_decay * 1.65f));
         float env_crack = expf(-t * crack_decay);
         float env_tail  = expf(-t * tail_decay);
-        float env_punch = expf(-t * 36.0f);
-        float f_now = punch_hz * (0.45f + 0.55f * expf(-t * 28.0f));
-        phase += FL_TAU * f_now / (float)AUDIO_SAMPLE_RATE;
-        float punch = sinf(phase) * env_punch * 0.65f;
+        float env_punch = expf(-t * 32.0f);
+        float env_sub   = expf(-t * 16.0f);
 
-        lp += (n - lp) * lp_alpha;
-        lp2 += (lp - lp2) * 0.14f;
-        /* Street echo slapback around 95ms */
+        float f1 = punch_hz * (0.38f + 0.62f * expf(-t * 34.0f));
+        float f2 = sub_hz   * (0.48f + 0.52f * expf(-t * 18.0f));
+        ph1 += FL_TAU * f1 / (float)AUDIO_SAMPLE_RATE;
+        ph2 += FL_TAU * f2 / (float)AUDIO_SAMPLE_RATE;
+
+        float punch = sinf(ph1) * env_punch * 0.78f + sinf(ph2) * env_sub * 0.52f;
+        float mech  = (sinf(FL_TAU * 1950.0f * t) * 0.5f + sinf(FL_TAU * 3120.0f * t) * 0.3f) * expf(-t * 95.0f) * clack_gain;
+
+        lp1 += (n - lp1) * lp_alpha;
+        lp2 += (lp1 - lp2) * 0.13f;
+
+        /* Dual-tap street / valley reverberation tail (72ms + 165ms) */
         float echo = 0.0f;
-        if (i > 2100) echo = ((float)dst[i - 2100] / 32000.0f) * 0.24f;
+        if (i > 1580) echo += ((float)dst[i - 1580] / 32000.0f) * 0.24f;
+        if (i > 3640) echo += ((float)dst[i - 3640] / 32000.0f) * 0.15f;
 
-        float s = n * env_crack * 0.85f + lp * env_tail * 0.55f + lp2 * env_tail * 0.35f + punch + echo;
-        /* Soft saturation for punchy retro presence */
-        s = s / (1.0f + fabsf(s) * 0.55f);
-        dst[i] = f_to_s16(s * 1.15f);
+        float s = hp * env_snap * 0.95f + n * env_crack * 0.72f + lp1 * env_tail * 0.58f +
+                  lp2 * env_tail * 0.45f + punch + mech + echo;
+        /* Warm analog-style saturation */
+        s = tanhf(s * 1.25f);
+        dst[i] = f_to_s16(s * 0.96f);
     }
 }
 
@@ -81,31 +94,32 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
     ae->ambient_enabled = true;
     ae->amb_rng = seed ^ 0xA0D10u;
 
-    /* Fixed sample lengths at 22050 Hz -> ultra-compact ~330 KB total for ALL 19 sounds! */
     static const int LENS[SFX_COUNT] = {
-        [SFX_RIFLE]          = 11025, /* 0.50s */
-        [SFX_SMG]            = 5512,  /* 0.25s */
-        [SFX_PISTOL]         = 6615,  /* 0.30s */
-        [SFX_MINIGUN]        = 4410,  /* 0.20s rapid rotary cannon bark + electric whir */
-        [SFX_RELOAD]         = 8820,  /* 0.40s */
+        [SFX_RIFLE]          = 13230, /* 0.60s authoritative rifle boom + valley tail */
+        [SFX_SMG]            = 6615,  /* 0.30s punchy SMG bark + bolt clack */
+        [SFX_PISTOL]         = 7717,  /* 0.35s snappy sidearm crack */
+        [SFX_MINIGUN]        = 4850,  /* 0.22s throaty rotary cannon + motor whine */
+        [SFX_RELOAD]         = 9922,  /* 0.45s crisp steel mag release & slam */
         [SFX_FOOTSTEP]       = 2800,  /* 0.13s */
-        [SFX_IMPACT]         = 4410,  /* 0.20s */
-        [SFX_DISTANT_GUN]    = 11025, /* 0.50s */
-        [SFX_DISTANT_ARTY]   = 28000, /* 1.27s */
+        [SFX_IMPACT]         = 4850,  /* 0.22s stone chip + ricochet */
+        [SFX_DISTANT_GUN]    = 13230, /* 0.60s */
+        [SFX_DISTANT_ARTY]   = 30870, /* 1.40s deep rolling artillery thunder */
         [SFX_HIT_CONFIRM]    = 2205,  /* 0.10s */
-        [SFX_PLAYER_HURT]    = 6615,  /* 0.30s visceral bullet-hit flesh/vest thud + crack */
-        [SFX_OBJ_CAPTURE]    = 15435, /* 0.70s */
+        [SFX_PLAYER_HURT]    = 6615,  /* 0.30s visceral hit thud + sting */
+        [SFX_OBJ_CAPTURE]    = 17640, /* 0.80s */
         [SFX_UI_CLICK]       = 1400,  /* 0.06s */
-        [SFX_EXPLOSION]      = 26460, /* 1.20s */
+        [SFX_EXPLOSION]      = 33075, /* 1.50s seismic detonation + shockwave + debris */
         [SFX_SHELL_WHISTLE]  = 19845, /* 0.90s */
-        [SFX_GRENADE_BOUNCE] = 2205,  /* 0.10s */
-        [SFX_BOLT_CYCLE]     = 7717,  /* 0.35s */
+        [SFX_GRENADE_BOUNCE] = 2400,  /* 0.11s */
+        [SFX_BOLT_CYCLE]     = 8158,  /* 0.37s */
         [SFX_KILL_CHIME]     = 3307,  /* 0.15s */
-        [SFX_MELEE_SWIPE]    = 4410,  /* 0.20s bayonet slash */
-        [SFX_BULLET_WHIZ]    = 3307,  /* 0.15s stereo supersonic bullet snap/whiz */
-        [SFX_HELMET_PING]    = 4410,  /* 0.20s crisp hollow steel helmet headshot DING! */
-        [SFX_LOOT_OPEN]      = 11025, /* 0.50s loot chest creak + shimmering chime */
-        [SFX_LOOT_LEGENDARY] = 17640  /* 0.80s epic/legendary golden fanfare chord! */
+        [SFX_MELEE_SWIPE]    = 4410,  /* 0.20s */
+        [SFX_BULLET_WHIZ]    = 3600,  /* 0.16s */
+        [SFX_HELMET_PING]    = 5292,  /* 0.24s resonant hollow steel DING! */
+        [SFX_LOOT_OPEN]      = 12127, /* 0.55s */
+        [SFX_LOOT_LEGENDARY] = 19845, /* 0.90s */
+        [SFX_VEHICLE_HORN]   = 11025, /* 0.50s vintage WWII dual-tone Jeep horn! */
+        [SFX_VEHICLE_IMPACT] = 8820   /* 0.40s heavy metallic crunch & thud */
     };
 
     size_t total_samples = 0;
@@ -124,76 +138,73 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
     Rng r;
     rng_seed(&r, seed ^ 0x5F5F1939u);
 
-    /* Rifle (Kar98k/wz.29): authoritative sharp crack & urban tail */
-    gen_gunshot(ae->sfx[SFX_RIFLE].samples, LENS[SFX_RIFLE], &r, 155.0f, 38.0f, 7.5f, 0.35f);
-    /* SMG (MP38/Mors): tight staccato mechanical bark */
-    gen_gunshot(ae->sfx[SFX_SMG].samples, LENS[SFX_SMG], &r, 210.0f, 58.0f, 16.0f, 0.45f);
-    /* Pistol: crisp snappy crack */
-    gen_gunshot(ae->sfx[SFX_PISTOL].samples, LENS[SFX_PISTOL], &r, 260.0f, 52.0f, 13.0f, 0.40f);
-    /* Minigun: tight heavy rotary cannon bark + electric motor harmonic whir! */
+    /* Upgraded High-Impact Pro Weapon Sounds */
+    gen_gunshot_pro(ae->sfx[SFX_RIFLE].samples,       LENS[SFX_RIFLE],       &r, 150.0f, 68.0f, 34.0f, 6.2f, 0.34f, 0.45f);
+    gen_gunshot_pro(ae->sfx[SFX_SMG].samples,         LENS[SFX_SMG],         &r, 215.0f, 92.0f, 54.0f, 14.5f, 0.44f, 0.65f);
+    gen_gunshot_pro(ae->sfx[SFX_PISTOL].samples,      LENS[SFX_PISTOL],      &r, 265.0f, 108.0f, 48.0f, 11.5f, 0.38f, 0.50f);
+    gen_gunshot_pro(ae->sfx[SFX_DISTANT_GUN].samples, LENS[SFX_DISTANT_GUN], &r, 105.0f, 56.0f, 14.0f, 4.8f, 0.09f, 0.0f);
+
+    /* Minigun: deep rotary cannon bark + twin electric motor whine */
     {
         int16_t *d = ae->sfx[SFX_MINIGUN].samples;
         int n = LENS[SFX_MINIGUN];
-        gen_gunshot(d, n, &r, 175.0f, 68.0f, 20.0f, 0.42f);
+        gen_gunshot_pro(d, n, &r, 172.0f, 76.0f, 62.0f, 18.0f, 0.42f, 0.55f);
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
             float base = (float)d[i] / 32000.0f;
-            float whir = (sinf(FL_TAU * 310.0f * t) * 0.22f + sinf(FL_TAU * 620.0f * t) * 0.14f) * expf(-t * 9.5f);
-            float s = base * 0.92f + whir;
-            d[i] = f_to_s16(s / (1.0f + fabsf(s) * 0.35f));
+            float whir = (sinf(FL_TAU * 315.0f * t) * 0.24f + sinf(FL_TAU * 630.0f * t) * 0.14f) * expf(-t * 9.0f);
+            d[i] = f_to_s16(tanhf((base * 0.95f + whir) * 1.1f));
         }
     }
-    /* Distant gunfire: muffled low-pass echo */
-    gen_gunshot(ae->sfx[SFX_DISTANT_GUN].samples, LENS[SFX_DISTANT_GUN], &r, 110.0f, 16.0f, 5.5f, 0.10f);
 
-    /* Reload: two metallic clicks (bolt/mag out + slam in) */
+    /* Reload: crisp steel magazine click + lock slam */
     {
         int16_t *d = ae->sfx[SFX_RELOAD].samples;
         int n = LENS[SFX_RELOAD];
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
             float s = 0.0f;
-            if (t < 0.12f) {
-                float e = expf(-t * 48.0f);
-                s += (sinf(t * FL_TAU * 1120.0f) * 0.45f + synth_noise(&r) * 0.55f) * e;
+            if (t < 0.14f) {
+                float e = expf(-t * 46.0f);
+                s += (sinf(t * FL_TAU * 1180.0f) * 0.48f + synth_noise(&r) * 0.55f) * e;
             }
-            if (t > 0.20f) {
-                float dt = t - 0.20f;
-                float e = expf(-dt * 42.0f);
-                s += (sinf(dt * FL_TAU * 840.0f) * 0.5f + sinf(dt * FL_TAU * 2150.0f) * 0.3f + synth_noise(&r) * 0.4f) * e;
+            if (t > 0.22f) {
+                float dt = t - 0.22f;
+                float e = expf(-dt * 38.0f);
+                s += (sinf(dt * FL_TAU * 780.0f) * 0.55f + sinf(dt * FL_TAU * 2240.0f) * 0.35f + synth_noise(&r) * 0.42f) * e;
             }
-            d[i] = f_to_s16(s * 0.72f);
+            d[i] = f_to_s16(s * 0.80f);
         }
     }
 
-    /* Footstep: gritty stone boot scuff */
+    /* Footstep: weighty boot impact + grit scuff */
     {
         int16_t *d = ae->sfx[SFX_FOOTSTEP].samples;
         int n = LENS[SFX_FOOTSTEP];
         float lp = 0.0f;
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
-            float env = sinf(FL_PI * fl_clampf(t / 0.11f, 0.0f, 1.0f)) * expf(-t * 18.0f);
+            float env = sinf(FL_PI * fl_clampf(t / 0.11f, 0.0f, 1.0f)) * expf(-t * 17.0f);
             float wn = synth_noise(&r);
-            lp += (wn - lp) * 0.22f;
-            float thud = sinf(t * FL_TAU * 92.0f) * expf(-t * 32.0f) * 0.5f;
-            d[i] = f_to_s16((lp * 0.75f + thud) * env * 0.75f);
+            lp += (wn - lp) * 0.24f;
+            float thud = sinf(t * FL_TAU * 88.0f) * expf(-t * 30.0f) * 0.60f;
+            d[i] = f_to_s16((lp * 0.78f + thud) * env * 0.82f);
         }
     }
 
-    /* Bullet impact on brick/stone + slight ricochet whine */
+    /* Bullet impact + metallic ricochet zing */
     {
         int16_t *d = ae->sfx[SFX_IMPACT].samples;
         int n = LENS[SFX_IMPACT];
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
-            float chip = synth_noise(&r) * expf(-t * 45.0f) * 0.8f;
-            float ping = sinf(FL_TAU * (1850.0f - t * 3200.0f) * t) * expf(-t * 24.0f) * 0.32f;
-            d[i] = f_to_s16((chip + ping) * 0.85f);
+            float chip = synth_noise(&r) * expf(-t * 44.0f) * 0.85f;
+            float ping = sinf(FL_TAU * (2150.0f - t * 3800.0f) * t) * expf(-t * 20.0f) * 0.38f;
+            d[i] = f_to_s16((chip + ping) * 0.88f);
         }
     }
 
-    /* Distant artillery boom */
+    /* Distant rolling artillery thunder */
     {
         int16_t *d = ae->sfx[SFX_DISTANT_ARTY].samples;
         int n = LENS[SFX_DISTANT_ARTY];
@@ -201,26 +212,26 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
             float wn = synth_noise(&r);
-            lp1 += (wn - lp1) * 0.035f;
-            lp2 += (lp1 - lp2) * 0.045f;
-            float boom = sinf(FL_TAU * (54.0f - t * 18.0f) * t) * expf(-t * 2.8f) * 0.55f;
-            float env = (t < 0.03f ? t / 0.03f : 1.0f) * expf(-t * 2.1f);
-            d[i] = f_to_s16((lp2 * 4.2f + boom) * env * 0.95f);
+            lp1 += (wn - lp1) * 0.032f;
+            lp2 += (lp1 - lp2) * 0.042f;
+            float boom = sinf(FL_TAU * (52.0f - t * 18.0f) * t) * expf(-t * 2.4f) * 0.65f;
+            float env = (t < 0.025f ? t / 0.025f : 1.0f) * expf(-t * 1.85f);
+            d[i] = f_to_s16(tanhf((lp2 * 4.5f + boom) * env * 1.15f));
         }
     }
 
-    /* Hit confirm: crisp subtle muffled thump */
+    /* Hit confirm */
     {
         int16_t *d = ae->sfx[SFX_HIT_CONFIRM].samples;
         int n = LENS[SFX_HIT_CONFIRM];
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
-            float s = (sinf(FL_TAU * 380.0f * t) * 0.6f + synth_noise(&r) * 0.35f) * expf(-t * 48.0f);
-            d[i] = f_to_s16(s * 0.65f);
+            float s = (sinf(FL_TAU * 420.0f * t) * 0.62f + synth_noise(&r) * 0.35f) * expf(-t * 48.0f);
+            d[i] = f_to_s16(s * 0.72f);
         }
     }
 
-    /* Player hurt (getting shot): sharp supersonic bullet snap + heavy body/vest thud + brief sting! */
+    /* Player hurt: punchy supersonic impact snap + heavy chest thump */
     {
         int16_t *d = ae->sfx[SFX_PLAYER_HURT].samples;
         int n = LENS[SFX_PLAYER_HURT];
@@ -229,35 +240,27 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
             float wn = synth_noise(&r);
             lp += (wn - lp) * 0.24f;
-            /* Instant sharp bullet-impact snap in first 18ms */
-            float snap = wn * expf(-t * 95.0f) * 1.15f;
-            /* Heavy chest/vest impact punch sweeping 190Hz -> 55Hz */
-            float thud_f = 55.0f + 135.0f * expf(-t * 26.0f);
+            float snap = wn * expf(-t * 95.0f) * 1.2f;
+            float thud_f = 52.0f + 140.0f * expf(-t * 25.0f);
             ph += FL_TAU * thud_f / (float)AUDIO_SAMPLE_RATE;
-            float thud = sinf(ph) * expf(-t * 14.0f) * 1.05f;
-            /* Wet cloth/armor rip mid-band crunch */
-            float crunch = lp * expf(-t * 20.0f) * 0.85f;
-            /* Subtle high impact sting so it cuts cleanly through gunfire & rock BGM */
-            float sting = sinf(FL_TAU * 920.0f * t) * expf(-t * 34.0f) * 0.26f;
-            float s = snap + thud + crunch + sting;
-            s = s / (1.0f + fabsf(s) * 0.38f);
-            d[i] = f_to_s16(s * 1.15f);
+            float thud = sinf(ph) * expf(-t * 13.0f) * 1.1f;
+            float crunch = lp * expf(-t * 19.0f) * 0.90f;
+            float sting = sinf(FL_TAU * 940.0f * t) * expf(-t * 32.0f) * 0.28f;
+            d[i] = f_to_s16(tanhf((snap + thud + crunch + sting) * 0.95f));
         }
     }
 
-    /* Objective captured: restrained WWII brass/radio two-note signal */
+    /* Objective captured: brass WWII radio fanfare */
     {
         int16_t *d = ae->sfx[SFX_OBJ_CAPTURE].samples;
         int n = LENS[SFX_OBJ_CAPTURE];
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
-            float f = (t < 0.24f) ? 392.0f : 523.25f; /* G4 -> C5 */
-            float lt = (t < 0.24f) ? t : (t - 0.24f);
-            float env = (lt < 0.015f ? lt / 0.015f : 1.0f) * expf(-lt * 4.5f);
-            float brass = sinf(FL_TAU * f * t) * 0.55f +
-                          sinf(FL_TAU * f * 2.0f * t) * 0.28f +
-                          sinf(FL_TAU * f * 3.0f * t) * 0.12f;
-            d[i] = f_to_s16(brass * env * 0.65f);
+            float f = (t < 0.22f) ? 392.0f : ((t < 0.44f) ? 493.88f : 587.33f);
+            float lt = (t < 0.22f) ? t : ((t < 0.44f) ? t - 0.22f : t - 0.44f);
+            float env = (lt < 0.015f ? lt / 0.015f : 1.0f) * expf(-lt * 4.2f);
+            float brass = sinf(FL_TAU * f * t) * 0.55f + sinf(FL_TAU * f * 2.0f * t) * 0.28f + sinf(FL_TAU * f * 3.0f * t) * 0.14f;
+            d[i] = f_to_s16(brass * env * 0.72f);
         }
     }
 
@@ -267,12 +270,12 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
         int n = LENS[SFX_UI_CLICK];
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
-            float s = (sinf(FL_TAU * 920.0f * t) * 0.5f + synth_noise(&r) * 0.4f) * expf(-t * 85.0f);
-            d[i] = f_to_s16(s * 0.5f);
+            float s = (sinf(FL_TAU * 980.0f * t) * 0.5f + synth_noise(&r) * 0.4f) * expf(-t * 85.0f);
+            d[i] = f_to_s16(s * 0.55f);
         }
     }
 
-    /* Explosion: sharp detonation crack + deep sub-bass punch + cascading brick rubble */
+    /* CINEMA-GRADE EXPLOSION: huge sub-bass drop + shockwave transient + roaring fire + falling debris! */
     {
         int16_t *d = ae->sfx[SFX_EXPLOSION].samples;
         int n = LENS[SFX_EXPLOSION];
@@ -280,80 +283,75 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
             float wn = synth_noise(&r);
-            lp1 += (wn - lp1) * 0.11f;
-            lp2 += (lp1 - lp2) * 0.06f;
-            float sub_f = 92.0f * expf(-t * 5.2f) + 28.0f;
+            lp1 += (wn - lp1) * 0.10f;
+            lp2 += (lp1 - lp2) * 0.055f;
+            float sub_f = 104.0f * expf(-t * 5.8f) + 22.0f;
             ph += FL_TAU * sub_f / (float)AUDIO_SAMPLE_RATE;
-            float sub = sinf(ph) * expf(-t * 3.4f) * 0.95f;
-            float crack = wn * expf(-t * 28.0f) * 1.15f;
-            float roar  = (lp1 * 0.85f + lp2 * 2.4f) * expf(-t * 2.4f);
-            /* Secondary falling masonry debris crackles after 0.25s */
-            float debris = (t > 0.22f && (rng_u32(&r) & 15u) == 0) ? wn * expf(-(t - 0.22f) * 3.5f) * 0.55f : 0.0f;
-            float s = crack + sub + roar + debris;
-            s = s / (1.0f + fabsf(s) * 0.42f);
-            d[i] = f_to_s16(s * 1.18f);
+            float sub = sinf(ph) * expf(-t * 2.8f) * 1.15f;
+            float crack = wn * expf(-t * 26.0f) * 1.35f;
+            float roar  = (lp1 * 0.95f + lp2 * 2.8f) * expf(-t * 1.95f);
+            float debris = (t > 0.24f && (rng_u32(&r) & 11u) == 0) ? wn * expf(-(t - 0.24f) * 2.8f) * 0.65f : 0.0f;
+            float echo = (i > 4200) ? ((float)d[i - 4200] / 32000.0f) * 0.22f : 0.0f;
+            d[i] = f_to_s16(tanhf((crack + sub + roar + debris + echo) * 1.05f));
         }
     }
 
-    /* Incoming artillery/mortar shell whistle (descending pitch + air rush) */
+    /* Shell whistle */
     {
         int16_t *d = ae->sfx[SFX_SHELL_WHISTLE].samples;
         int n = LENS[SFX_SHELL_WHISTLE];
         float ph = 0.0f, lp = 0.0f;
         for (int i = 0; i < n; i++) {
             float u = (float)i / (float)n;
-            float freq = 1480.0f - u * 960.0f;
+            float freq = 1520.0f - u * 1020.0f;
             ph += FL_TAU * freq / (float)AUDIO_SAMPLE_RATE;
             lp += (synth_noise(&r) - lp) * 0.18f;
             float env = sinf(u * FL_PI) * (0.35f + 0.65f * u);
-            float s = (sinf(ph) * 0.52f + sinf(ph * 2.01f) * 0.14f + lp * 0.38f) * env;
-            d[i] = f_to_s16(s * 0.72f);
+            d[i] = f_to_s16((sinf(ph) * 0.54f + sinf(ph * 2.01f) * 0.15f + lp * 0.38f) * env * 0.76f);
         }
     }
 
-    /* Grenade metallic bounce on cobblestones */
+    /* Grenade bounce */
     {
         int16_t *d = ae->sfx[SFX_GRENADE_BOUNCE].samples;
         int n = LENS[SFX_GRENADE_BOUNCE];
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
-            float ring = (sinf(FL_TAU * 1680.0f * t) * 0.45f + sinf(FL_TAU * 2940.0f * t) * 0.30f) * expf(-t * 48.0f);
-            float tap  = synth_noise(&r) * expf(-t * 95.0f) * 0.55f;
-            d[i] = f_to_s16((ring + tap) * 0.75f);
+            float ring = (sinf(FL_TAU * 1680.0f * t) * 0.48f + sinf(FL_TAU * 2940.0f * t) * 0.32f) * expf(-t * 44.0f);
+            float tap  = synth_noise(&r) * expf(-t * 90.0f) * 0.58f;
+            d[i] = f_to_s16((ring + tap) * 0.80f);
         }
     }
 
-    /* Bolt-action rifle cycle (pull back + push forward lock) */
+    /* Bolt cycle */
     {
         int16_t *d = ae->sfx[SFX_BOLT_CYCLE].samples;
         int n = LENS[SFX_BOLT_CYCLE];
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
             float s = 0.0f;
-            if (t < 0.11f) {
-                s += (sinf(FL_TAU * 1420.0f * t) * 0.4f + synth_noise(&r) * 0.5f) * expf(-t * 55.0f);
+            if (t < 0.12f) s += (sinf(FL_TAU * 1450.0f * t) * 0.45f + synth_noise(&r) * 0.52f) * expf(-t * 52.0f);
+            if (t > 0.17f) {
+                float dt = t - 0.17f;
+                s += (sinf(FL_TAU * 1100.0f * dt) * 0.48f + sinf(FL_TAU * 2420.0f * dt) * 0.28f + synth_noise(&r) * 0.45f) * expf(-dt * 45.0f);
             }
-            if (t > 0.16f) {
-                float dt = t - 0.16f;
-                s += (sinf(FL_TAU * 1080.0f * dt) * 0.45f + sinf(FL_TAU * 2380.0f * dt) * 0.25f + synth_noise(&r) * 0.45f) * expf(-dt * 48.0f);
-            }
-            d[i] = f_to_s16(s * 0.58f);
+            d[i] = f_to_s16(s * 0.64f);
         }
     }
 
-    /* Crisp kill confirmation ping (subtle metallic helmet ding + thump) */
+    /* Kill chime */
     {
         int16_t *d = ae->sfx[SFX_KILL_CHIME].samples;
         int n = LENS[SFX_KILL_CHIME];
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
-            float ding = (sinf(FL_TAU * 1320.0f * t) * 0.45f + sinf(FL_TAU * 1980.0f * t) * 0.35f) * expf(-t * 28.0f);
+            float ding = (sinf(FL_TAU * 1320.0f * t) * 0.48f + sinf(FL_TAU * 1980.0f * t) * 0.38f) * expf(-t * 26.0f);
             float thmp = sinf(FL_TAU * 240.0f * t) * expf(-t * 42.0f) * 0.45f;
-            d[i] = f_to_s16((ding + thmp) * 0.72f);
+            d[i] = f_to_s16((ding + thmp) * 0.78f);
         }
     }
 
-    /* Melee bayonet swipe */
+    /* Melee swipe */
     {
         int16_t *d = ae->sfx[SFX_MELEE_SWIPE].samples;
         int n = LENS[SFX_MELEE_SWIPE];
@@ -362,12 +360,12 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
             float u = (float)i / (float)n;
             lp += (synth_noise(&r) - lp) * (0.12f + 0.35f * sinf(u * FL_PI));
-            float steel_s = sinf(FL_TAU * (1600.0f - u * 900.0f) * t) * 0.25f;
-            d[i] = f_to_s16((lp * 0.9f + steel_s) * sinf(u * FL_PI) * 0.85f);
+            float steel_s = sinf(FL_TAU * (1650.0f - u * 950.0f) * t) * 0.28f;
+            d[i] = f_to_s16((lp * 0.92f + steel_s) * sinf(u * FL_PI) * 0.88f);
         }
     }
 
-    /* Supersonic bullet snap + Doppler air whiz past ear! */
+    /* Supersonic bullet whip-crack & Doppler whiz */
     {
         int16_t *d = ae->sfx[SFX_BULLET_WHIZ].samples;
         int n = LENS[SFX_BULLET_WHIZ];
@@ -376,55 +374,86 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
             float u = (float)i / (float)n;
             float wn = synth_noise(&r);
-            lp += (wn - lp) * 0.30f;
-            float crack = wn * expf(-t * 140.0f) * 1.15f;
-            float wf = 2400.0f - u * 1650.0f;
+            lp += (wn - lp) * 0.28f;
+            float crack = wn * expf(-t * 145.0f) * 1.25f;
+            float wf = 2600.0f - u * 1850.0f;
             ph += FL_TAU * wf / (float)AUDIO_SAMPLE_RATE;
-            float whiz = (sinf(ph) * 0.35f + (wn - lp) * 0.65f) * sinf(u * FL_PI) * 0.65f;
-            d[i] = f_to_s16((crack + whiz) * 0.92f);
+            float whiz = (sinf(ph) * 0.38f + (wn - lp) * 0.68f) * sinf(u * FL_PI) * 0.70f;
+            d[i] = f_to_s16(tanhf((crack + whiz) * 0.95f));
         }
     }
 
-    /* Headshot steel helmet POP/DING! (hollow ringing M35/wz.31 steel impact) */
+    /* Headshot hollow steel helmet DING! */
     {
         int16_t *d = ae->sfx[SFX_HELMET_PING].samples;
         int n = LENS[SFX_HELMET_PING];
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
-            float ring = sinf(FL_TAU * 1840.0f * t) * 0.55f +
-                         sinf(FL_TAU * 2790.0f * t) * 0.35f +
-                         sinf(FL_TAU * 4120.0f * t) * 0.22f;
-            float hit  = synth_noise(&r) * expf(-t * 95.0f) * 0.75f;
-            d[i] = f_to_s16((ring * expf(-t * 14.5f) + hit) * 0.95f);
+            float ring = sinf(FL_TAU * 1860.0f * t) * 0.58f +
+                         sinf(FL_TAU * 2820.0f * t) * 0.38f +
+                         sinf(FL_TAU * 4240.0f * t) * 0.24f;
+            float hit  = synth_noise(&r) * expf(-t * 95.0f) * 0.80f;
+            d[i] = f_to_s16(tanhf((ring * expf(-t * 12.5f) + hit) * 1.05f));
         }
     }
 
-    /* Fortnite-style Loot Chest Open: wooden latch pop + ascending crystal shimmer */
+    /* Loot Open */
     {
         int16_t *d = ae->sfx[SFX_LOOT_OPEN].samples;
         int n = LENS[SFX_LOOT_OPEN];
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
-            float pop = synth_noise(&r) * expf(-t * 60.0f) * 0.5f;
+            float pop = synth_noise(&r) * expf(-t * 60.0f) * 0.55f;
             float f1 = (t < 0.14f) ? 523.25f : ((t < 0.28f) ? 659.25f : 783.99f);
-            float sh = (sinf(FL_TAU * f1 * t) * 0.5f + sinf(FL_TAU * f1 * 2.0f * t) * 0.28f) * expf(-t * 3.8f);
-            d[i] = f_to_s16((pop + sh) * 0.85f);
+            float sh = (sinf(FL_TAU * f1 * t) * 0.52f + sinf(FL_TAU * f1 * 2.0f * t) * 0.30f) * expf(-t * 3.5f);
+            d[i] = f_to_s16((pop + sh) * 0.88f);
         }
     }
 
-    /* Epic / Legendary Loot Fanfare: triumphant shimmering golden major-9th chord! */
+    /* Epic / Legendary Fanfare */
     {
         int16_t *d = ae->sfx[SFX_LOOT_LEGENDARY].samples;
         int n = LENS[SFX_LOOT_LEGENDARY];
         for (int i = 0; i < n; i++) {
             float t = (float)i / (float)AUDIO_SAMPLE_RATE;
-            float env = (t < 0.025f ? t / 0.025f : 1.0f) * expf(-t * 2.6f);
-            float chord = sinf(FL_TAU * 523.25f * t) * 0.30f +
-                          sinf(FL_TAU * 659.25f * t) * 0.26f +
-                          sinf(FL_TAU * 783.99f * t) * 0.26f +
-                          sinf(FL_TAU * 1046.5f * t) * 0.22f +
-                          sinf(FL_TAU * 1174.6f * t) * 0.16f * (t > 0.12f ? 1.0f : 0.0f);
-            d[i] = f_to_s16(chord * env * 0.92f);
+            float env = (t < 0.025f ? t / 0.025f : 1.0f) * expf(-t * 2.4f);
+            float chord = sinf(FL_TAU * 523.25f * t) * 0.32f +
+                          sinf(FL_TAU * 659.25f * t) * 0.28f +
+                          sinf(FL_TAU * 783.99f * t) * 0.28f +
+                          sinf(FL_TAU * 1046.5f * t) * 0.24f +
+                          sinf(FL_TAU * 1174.6f * t) * 0.18f * (t > 0.10f ? 1.0f : 0.0f);
+            d[i] = f_to_s16(chord * env * 0.94f);
+        }
+    }
+
+    /* Vintage Dual-Tone WWII Jeep Horn (340Hz + 425Hz brass reed honk!) */
+    {
+        int16_t *d = ae->sfx[SFX_VEHICLE_HORN].samples;
+        int n = LENS[SFX_VEHICLE_HORN];
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float u = (float)i / (float)n;
+            float env = (u < 0.06f ? u / 0.06f : (u > 0.85f ? (1.0f - u) / 0.15f : 1.0f));
+            float h1 = tanhf(sinf(FL_TAU * 340.0f * t) * 2.4f) * 0.45f;
+            float h2 = tanhf(sinf(FL_TAU * 425.0f * t) * 2.4f) * 0.42f;
+            d[i] = f_to_s16((h1 + h2) * env * 0.62f);
+        }
+    }
+
+    /* Heavy Vehicle Impact / Roadkill Crunch */
+    {
+        int16_t *d = ae->sfx[SFX_VEHICLE_IMPACT].samples;
+        int n = LENS[SFX_VEHICLE_IMPACT];
+        float lp = 0.0f, ph = 0.0f;
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float wn = synth_noise(&r);
+            lp += (wn - lp) * 0.18f;
+            float f = 140.0f * expf(-t * 14.0f) + 42.0f;
+            ph += FL_TAU * f / (float)AUDIO_SAMPLE_RATE;
+            float s = sinf(ph) * expf(-t * 10.0f) * 0.95f + lp * expf(-t * 14.0f) * 0.85f +
+                      sinf(FL_TAU * 680.0f * t) * expf(-t * 28.0f) * 0.35f;
+            d[i] = f_to_s16(tanhf(s * 1.15f));
         }
     }
 }
@@ -448,11 +477,16 @@ void audio_set_music_volume(AudioEngine *ae, float vol) {
     ae->music_volume = fl_clampf(vol, 0.0f, 1.0f);
 }
 
+void audio_set_engine(AudioEngine *ae, bool active, float rpm_norm) {
+    ae->engine_active = active;
+    ae->engine_rpm = fl_clampf(rpm_norm, 0.0f, 1.0f);
+}
+
 static void push_cmd(AudioEngine *ae, SfxId id, float gl, float gr, float rate, uint8_t prio) {
     if (!ae->sample_arena) return;
     uint32_t w = ae->cmd_write;
     uint32_t next = (w + 1) & (AUDIO_CMD_RING - 1);
-    if (next == ae->cmd_read) return; /* full: drop gracefully */
+    if (next == ae->cmd_read) return;
     ae->cmd_ring[w].sfx_id = (uint8_t)id;
     ae->cmd_ring[w].priority = prio;
     ae->cmd_ring[w].gain_l = gl;
@@ -469,27 +503,24 @@ void audio_play_3d(AudioEngine *ae, SfxId id, float wx, float wy, float gain, ui
     float dx = wx - ae->listener_x;
     float dy = wy - ae->listener_y;
     float d2 = dx * dx + dy * dy;
-    if (d2 > 44.0f * 44.0f) return; /* out of earshot */
+    if (d2 > 54.0f * 54.0f) return;
 
     float d = sqrtf(d2);
-    /* If gunfire is far away, automatically substitute low-passed distant gunfire for atmosphere */
-    if ((id == SFX_RIFLE || id == SFX_SMG || id == SFX_PISTOL) && d > 18.0f) {
+    if ((id == SFX_RIFLE || id == SFX_SMG || id == SFX_PISTOL) && d > 20.0f) {
         id = SFX_DISTANT_GUN;
         gain *= 0.65f;
     }
 
-    float atten = 1.0f / (1.0f + d * 0.14f + d2 * 0.0045f);
+    float atten = 1.0f / (1.0f + d * 0.13f + d2 * 0.0035f);
     float eff = gain * atten;
     if (eff < 0.025f) return;
 
-    /* Stereo pan using listener right vector (-sin(yaw), cos(yaw)) */
     float rx = -sinf(ae->listener_yaw);
     float ry =  cosf(ae->listener_yaw);
     float pan = (d > 0.2f) ? fl_clampf((dx * rx + dy * ry) / d, -1.0f, 1.0f) : 0.0f;
     float gl = eff * (0.72f - 0.35f * pan);
     float gr = eff * (0.72f + 0.35f * pan);
 
-    /* Slight deterministic pitch jitter so firefights sound rich */
     ae->amb_rng ^= ae->amb_rng << 13;
     ae->amb_rng ^= ae->amb_rng >> 17;
     ae->amb_rng ^= ae->amb_rng << 5;
@@ -512,9 +543,7 @@ static void drain_cmds(AudioEngine *ae) {
                 lowest_i = i;
             }
         }
-        if (slot < 0 && lowest_i >= 0 && c.priority >= lowest_p) {
-            slot = lowest_i;
-        }
+        if (slot < 0 && lowest_i >= 0 && c.priority >= lowest_p) slot = lowest_i;
         if (slot >= 0) {
             ae->voices[slot].active = true;
             ae->voices[slot].sfx_id = c.sfx_id;
@@ -542,7 +571,6 @@ void audio_mix(AudioEngine *ae, int16_t *out_stereo, int num_frames) {
         float mix_l = 0.0f;
         float mix_r = 0.0f;
 
-        /* Streaming 4-bit IMA-ADPCM background battle rock music (independent volume!) */
         if (mvol > 0.001f) {
             ae->bgm_frac += bgm_step;
             while (ae->bgm_frac >= 1.0f) {
@@ -551,22 +579,35 @@ void audio_mix(AudioEngine *ae, int16_t *out_stereo, int num_frames) {
                 ae->bgm_curr_s = bgm_decode_next(ae);
             }
             float raw_bgm = ae->bgm_prev_s + (ae->bgm_curr_s - ae->bgm_prev_s) * ae->bgm_frac;
-            ae->bgm_lp += (raw_bgm - ae->bgm_lp) * 0.68f; /* smooth anti-aliasing warmth */
-            float bm = ae->bgm_lp * mvol * 0.62f;
+            ae->bgm_lp += (raw_bgm - ae->bgm_lp) * 0.68f;
+            float bm = ae->bgm_lp * mvol * 0.60f;
             mix_l += bm;
             mix_r += bm;
         }
 
-        /* Subtle urban wind / distant siege hum */
         if (ae->ambient_enabled && master > 0.001f) {
             uint32_t x = ae->amb_rng;
             x ^= x << 13; x ^= x >> 17; x ^= x << 5;
             ae->amb_rng = x;
             float wn = ((float)(int32_t)x * (1.0f / 2147483648.0f));
             ae->amb_lp += (wn - ae->amb_lp) * 0.008f;
-            float amb = ae->amb_lp * 0.09f * master;
+            float amb = ae->amb_lp * 0.08f * master;
             mix_l += amb;
             mix_r += amb;
+        }
+
+        /* Live throaty 4-cylinder WWII Jeep Engine synth (idle chug -> full-throttle roar!) */
+        if (ae->engine_active && master > 0.001f) {
+            float hz = 34.0f + ae->engine_rpm * 76.0f;
+            ae->engine_phase += FL_TAU * hz / (float)AUDIO_SAMPLE_RATE;
+            if (ae->engine_phase > FL_TAU) ae->engine_phase -= FL_TAU;
+            float p = ae->engine_phase;
+            float raw_e = sinf(p) * 0.55f + sinf(p * 2.0f) * 0.32f + sinf(p * 3.0f) * 0.18f +
+                          tanhf(sinf(p * 0.5f) * 2.2f) * 0.25f;
+            ae->engine_lp += (raw_e - ae->engine_lp) * (0.14f + ae->engine_rpm * 0.22f);
+            float egain = (0.16f + ae->engine_rpm * 0.22f) * master;
+            mix_l += ae->engine_lp * egain;
+            mix_r += ae->engine_lp * egain;
         }
 
         for (int v = 0; v < AUDIO_MAX_VOICES; v++) {
@@ -587,9 +628,9 @@ void audio_mix(AudioEngine *ae, int16_t *out_stereo, int num_frames) {
             vc->pos += vc->rate;
         }
 
-        /* Soft rational limiter: never clips even with loud guitar BGM + 24 SFX + explosions */
-        mix_l = mix_l / (1.0f + fabsf(mix_l) * 0.45f);
-        mix_r = mix_r / (1.0f + fabsf(mix_r) * 0.45f);
+        /* Warm bus saturation prevents harsh digital clipping during massive firefights */
+        mix_l = tanhf(mix_l * 0.92f);
+        mix_r = tanhf(mix_r * 0.92f);
 
         out_stereo[f * 2 + 0] = f_to_s16(mix_l);
         out_stereo[f * 2 + 1] = f_to_s16(mix_r);

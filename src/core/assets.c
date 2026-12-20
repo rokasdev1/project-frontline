@@ -13,12 +13,11 @@ static inline uint32_t rgb565_to_argb(uint16_t c) {
     return fl_rgb(r, g, b);
 }
 
-/* Unpack a 4-bit per-tile RGB565 Nano Banana 3 atlas tile (64x64) with smooth 2x bilinear upscale to 128x128 */
-static void unpack_atlas_tile(uint32_t *dst, int tile_idx, uint32_t shade, bool scorch_center) {
+/* Unpack a 4-bit per-tile RGB565 Nano Banana 3 atlas tile (64x64) with crisp 2x bilinear upscale to 128x128 */
+static void unpack_atlas_tile(uint32_t *dst, int tile_idx) {
     uint32_t pal[16];
     for (int i = 0; i < 16; i++) {
-        uint32_t c = rgb565_to_argb(ATLAS_PAL[tile_idx][i]);
-        pal[i] = (shade == 256u) ? c : fl_shade(c, shade);
+        pal[i] = rgb565_to_argb(ATLAS_PAL[tile_idx][i]);
     }
     const uint8_t *idx = ATLAS_IDX[tile_idx];
     uint32_t tmp[64 * 64];
@@ -42,46 +41,18 @@ static void unpack_atlas_tile(uint32_t *dst, int tile_idx, uint32_t shade, bool 
             uint32_t c11 = tmp[y1 * 64 + x1];
             uint32_t top = fx ? fl_lerp_rgb(c00, c10, fx) : c00;
             uint32_t bot = fx ? fl_lerp_rgb(c01, c11, fx) : c01;
-            uint32_t col = fy ? fl_lerp_rgb(top, bot, fy) : top;
-
-            if (scorch_center) {
-                int dx = x - 64, dy = y - 64;
-                int d2 = dx * dx + dy * dy;
-                if (d2 < 3200) {
-                    uint32_t sc = (uint32_t)(72 + (d2 * 184) / 3200);
-                    col = fl_shade(col, sc);
-                }
-            }
-            dst[y * TEX_SIZE + x] = col;
+            dst[y * TEX_SIZE + x] = fy ? fl_lerp_rgb(top, bot, fy) : top;
         }
     }
 }
 
 void assets_generate(AssetPack *a, uint32_t seed) {
     (void)seed;
-    /* Unpack all 16 Nano Banana 3 studio textures (32.5 KB compressed -> 22 rich 128x128 surfaces!) */
-    unpack_atlas_tile(a->textures[TEX_BRICK_RED],     0, 256, false); /* Red brickwork */
-    unpack_atlas_tile(a->textures[TEX_PLASTER_OCHRE], 1, 256, false); /* Sunlit ochre plaster + cornice */
-    unpack_atlas_tile(a->textures[TEX_PLASTER_CREAM], 7, 256, false); /* Poured WWII bunker concrete */
-    unpack_atlas_tile(a->textures[TEX_BRICK_DAMAGED], 0, 192, true);  /* Scorched damaged brickwork */
-    unpack_atlas_tile(a->textures[TEX_SHOPFRONT],     3, 256, false); /* Corrugated steel hangar siding */
-    unpack_atlas_tile(a->textures[TEX_TENEMENT_WIN],  4, 256, false); /* Twin arched shuttered windows */
-    unpack_atlas_tile(a->textures[TEX_LIMESTONE],     2, 256, false); /* Dressed limestone fortress blocks */
-    unpack_atlas_tile(a->textures[TEX_LIMESTONE_WIN], 5, 256, false); /* Gothic arched citadel windows */
-    unpack_atlas_tile(a->textures[TEX_RAIL_DEPOT],    6, 256, false); /* Industrial red-brick factory window */
-    unpack_atlas_tile(a->textures[TEX_WOOD_DOOR],     9, 256, false); /* Nailed X-brace pine crate/wood */
-    unpack_atlas_tile(a->textures[TEX_SANDBAG],       8, 256, false); /* Stacked woven burlap sandbags */
-    unpack_atlas_tile(a->textures[TEX_BARRICADE],     9, 210, false); /* Heavy timber barricade */
-    unpack_atlas_tile(a->textures[TEX_RUBBLE],       14, 200, false); /* Crushed earth/rubble */
-    unpack_atlas_tile(a->textures[TEX_VEHICLE_STEEL],10, 256, false); /* Dark riveted armor steel */
-    unpack_atlas_tile(a->textures[TEX_TRAM_SIDE],    11, 256, false); /* Vintage cream & crimson tramcar */
-    unpack_atlas_tile(a->textures[TEX_COBBLE],       12, 256, false); /* Fan-pattern European cobblestones */
-    unpack_atlas_tile(a->textures[TEX_SIDEWALK],     13, 256, false); /* Cracked stone flagstones / concrete */
-    unpack_atlas_tile(a->textures[TEX_RAIL_GRAVEL],  14, 256, false); /* Autumn dirt, gravel & leaves */
-    unpack_atlas_tile(a->textures[TEX_WOOD_FLOOR],   15, 256, false); /* Herringbone indoor parquet floor */
-    unpack_atlas_tile(a->textures[TEX_MARBLE_FLOOR],  2, 248, false); /* Grand citadel dressed stone floor */
-    unpack_atlas_tile(a->textures[TEX_PLASTER_CEIL],  7, 188, false); /* Bunker / hall concrete ceiling */
-    unpack_atlas_tile(a->textures[TEX_DIRT_CRATER],  14, 152, true);  /* Charred blast crater earth */
+    /* Unpack ALL 48 unique Nano Banana 3 studio textures (97.5 KB compressed -> 48 rich 128x128 PBR surfaces!) */
+    int n = (TEX_COUNT < ATLAS_TILE_COUNT) ? TEX_COUNT : ATLAS_TILE_COUNT;
+    for (int i = 0; i < n; i++) {
+        unpack_atlas_tile(a->textures[i], i);
+    }
 }
 
 /* ============================================================================

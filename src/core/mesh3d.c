@@ -670,6 +670,20 @@ void mesh3d_draw_prop(const View3D *v, const MapProp *pr, float wz, uint32_t amb
             break;
         }
 
+        case PROP_PALM:
+            /* Sun-baked Mediterranean / Sahara Oasis Palm Tree! */
+            draw_ground_shadow(v, pr->x, pr->y, wz, 0.52f * s);
+            draw_entity_cyl(v, pr->x, pr->y, wz, wz + 0.90f * s, 0.12f * s, 0.08f * s, 0.1f, fl_rgb(122, 92, 58), ambient_shade, 0, tz_c, false);
+            draw_entity_cyl(v, pr->x + 0.06f, pr->y, wz + 0.85f * s, wz + 1.75f * s, 0.08f * s, 0.06f * s, 0.3f, fl_rgb(138, 106, 68), ambient_shade, 0, tz_c, false);
+            for (int f = 0; f < 6; f++) {
+                float a = (float)f * (FL_TAU / 6.0f) + pr->x * 0.7f;
+                draw_entity_limb(v, pr->x + 0.06f, pr->y, wz, a,
+                                 0.0f, 0.0f, 1.72f * s, 0.065f * s,
+                                 0.65f * s, 0.0f, 1.48f * s, 0.020f * s,
+                                 (f & 1) ? fl_rgb(66, 128, 54) : fl_rgb(84, 146, 62), ambient_shade, 0, tz_c, false);
+            }
+            break;
+
         case PROP_FLAG_POL:
         case PROP_FLAG_GER: {
             float wv = sinf(v->time * 4.5f + pr->x) * 0.05f;
@@ -1086,5 +1100,133 @@ void mesh3d_draw_viewmodel(const View3D *v, const GameState *g, uint32_t ambient
         vm_tube(v, &rig, -0.22f, -0.22f, -0.08f, 0.042f, -0.056f, -0.075f, 0.07f, 0.028f, 8, 0.0f, sleeve, 0.1f, false);
 
         if (pl->flash_t > 0.0f) vm_muzzle_flash(v, &rig, 0.0f, 0.006f, 0.54f, 0.105f, spin * 2.5f);
+    }
+}
+
+/* ============================================================================
+   5. 3D MOTORIZED WWII SCOUT JEEP (WORLD MESH + FIRST-PERSON COCKPIT!)
+   ============================================================================ */
+void mesh3d_draw_vehicle(const View3D *v, const Vehicle *veh, uint32_t ambient_shade) {
+    if (!veh->active) return;
+    float dx = veh->x - v->cam_x, dy = veh->y - v->cam_y;
+    float dist2 = dx * dx + dy * dy;
+    if (dist2 > (M3D_MAX_DIST + 12.0f) * (M3D_MAX_DIST + 12.0f)) return;
+    float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
+    if (tz_c <= 0.35f || tz_c > M3D_MAX_DIST + 12.0f) return;
+
+    uint32_t olive    = fl_rgb(86, 102, 70);
+    uint32_t olive_dk = fl_rgb(58, 70, 48);
+    uint32_t tire     = fl_rgb(28, 30, 32);
+    uint32_t rim      = fl_rgb(112, 118, 92);
+    uint32_t seat     = fl_rgb(138, 114, 78);
+    uint32_t steel    = fl_rgb(56, 60, 64);
+    uint32_t lamp     = fl_rgb(255, 242, 178);
+    uint32_t star     = fl_rgb(232, 232, 224);
+
+    draw_ground_shadow(v, veh->x, veh->y, veh->z, 0.92f);
+
+    /* Main Jeep lower tub + sloped hood + front grille & steel bumper */
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw, -0.05f, 0.0f, 0.34f, 0.92f, 0.48f, 0.16f, 0.0f, olive, ambient_shade, 0, tz_c);
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.52f, 0.0f, 0.54f, 0.38f, 0.36f, 0.12f, 0.0f, olive, ambient_shade, 0, tz_c);
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.90f, 0.0f, 0.45f, 0.04f, 0.42f, 0.14f, 0.0f, olive_dk, ambient_shade, 0, tz_c);
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.98f, 0.0f, 0.25f, 0.06f, 0.52f, 0.05f, 0.0f, steel, ambient_shade, 0, tz_c);
+    /* Glowing twin round headlights + white hood star */
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.92f, -0.28f, 0.50f, 0.04f, 0.07f, 0.07f, 0.0f, lamp, 256, 0, tz_c);
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.92f,  0.28f, 0.50f, 0.04f, 0.07f, 0.07f, 0.0f, lamp, 256, 0, tz_c);
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.52f,  0.00f, 0.67f, 0.14f, 0.14f, 0.01f, 0.0f, star, ambient_shade, 0, tz_c);
+
+    /* Open-air steel windshield frame + canvas seats + rear cargo/spare wheel */
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.14f, -0.44f, 0.78f, 0.03f, 0.03f, 0.22f, -0.22f, olive_dk, ambient_shade, 0, tz_c);
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.14f,  0.44f, 0.78f, 0.03f, 0.03f, 0.22f, -0.22f, olive_dk, ambient_shade, 0, tz_c);
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.08f,  0.00f, 0.98f, 0.03f, 0.46f, 0.03f,  0.0f,  olive_dk, ambient_shade, 0, tz_c);
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw, -0.35f,  0.00f, 0.54f, 0.14f, 0.42f, 0.18f,  0.0f,  seat, ambient_shade, 0, tz_c);
+    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw, -0.98f,  0.00f, 0.46f, 0.09f, 0.20f, 0.20f,  0.0f,  tire, ambient_shade, 0, tz_c);
+    /* Mounted hood .30 cal MG */
+    draw_entity_limb(v, veh->x, veh->y, veh->z, veh->yaw, 0.24f, 0.22f, 0.64f, 0.025f, 0.92f, 0.22f, 0.68f, 0.015f, steel, ambient_shade, 0, tz_c, true);
+
+    /* 4 Chunky Off-Road Rubber Tires + Olive Hubcaps */
+    const float wx_off[4] = { 0.62f,  0.62f, -0.60f, -0.60f };
+    const float wy_off[4] = {-0.50f,  0.50f, -0.50f,  0.50f };
+    for (int w = 0; w < 4; w++) {
+        draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw, wx_off[w], wy_off[w], 0.22f, 0.22f, 0.10f, 0.22f, 0.0f, tire, ambient_shade, 0, tz_c);
+        draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw, wx_off[w], wy_off[w] * 1.08f, 0.22f, 0.10f, 0.04f, 0.10f, 0.0f, rim, ambient_shade, 0, tz_c);
+    }
+}
+
+void mesh3d_draw_vehicle_cockpit(const View3D *v, const GameState *g, const Vehicle *veh, uint32_t ambient_shade) {
+    if (!g->player.alive) return;
+    int total = v->w * v->h;
+    for (int i = 0; i < total; i++) {
+        if (v->zbuf[i] < 80) v->zbuf[i] = 80;
+    }
+
+    /* Slight suspension bounce & head-turn parallax relative to Jeep frame */
+    float bounce = sinf(g->player.bob_phase) * 0.008f * g->player.bob_amp;
+    VmRig rig = {
+        .ox = 0.0f, .oy = -0.18f - bounce, .oz = 0.42f,
+        .cp = cosf(-g->player.pitch * 0.45f), .sp = sinf(-g->player.pitch * 0.45f),
+        .cy = cosf(-g->player.veh_look_yaw * 0.85f), .sy = sinf(-g->player.veh_look_yaw * 0.85f),
+        .fov_x = (float)v->w * 0.62f,
+        .fov_y = (float)v->h * 1.08f,
+        .ambient = ambient_shade
+    };
+
+    uint32_t olive    = fl_rgb(86, 102, 70);
+    uint32_t olive_lt = fl_rgb(108, 126, 88);
+    uint32_t olive_dk = fl_rgb(52, 64, 44);
+    uint32_t steel    = fl_rgb(56, 62, 68);
+    uint32_t wheel_c  = fl_rgb(30, 32, 34);
+    uint32_t skin     = fl_rgb(204, 160, 128);
+    uint32_t sleeve   = (g->cfg.player_side == SIDE_ATTACKER) ? fl_rgb(88, 104, 88) : fl_rgb(136, 124, 76);
+
+    /* 1. Olive-Drab Sloped Jeep Hood & Side Fenders extending out front */
+    vm_taper(v, &rig, 0.0f, -0.02f, 0.16f, 0.34f, 0.05f, 0.0f, -0.03f, 0.72f, 0.25f, 0.04f, olive, 0.4f);
+    vm_taper(v, &rig, -0.34f, -0.04f, 0.22f, 0.09f, 0.03f, -0.30f, -0.05f, 0.68f, 0.08f, 0.03f, olive_lt, 0.4f);
+    vm_taper(v, &rig,  0.34f, -0.04f, 0.22f, 0.09f, 0.03f,  0.30f, -0.05f, 0.68f, 0.08f, 0.03f, olive_lt, 0.4f);
+
+    /* 2. Open-Air Windshield Steel Frame Pillars (far edges -> 100% clear view!) */
+    vm_tube(v, &rig, -0.36f, -0.02f, 0.18f, 0.014f, -0.38f, 0.28f, 0.16f, 0.014f, 6, 0.0f, olive_dk, 0.6f, false);
+    vm_tube(v, &rig,  0.36f, -0.02f, 0.18f, 0.014f,  0.38f, 0.28f, 0.16f, 0.014f, 6, 0.0f, olive_dk, 0.6f, false);
+    vm_tube(v, &rig, -0.38f,  0.28f, 0.16f, 0.014f,  0.38f, 0.28f, 0.16f, 0.014f, 6, 0.0f, olive_dk, 0.6f, false);
+
+    /* 3. Dashboard Panel & Speedometer Dial + Live Sweeping Speed Needle! */
+    vm_taper(v, &rig, 0.0f, -0.05f, 0.08f, 0.36f, 0.06f, 0.0f, -0.02f, 0.16f, 0.36f, 0.05f, olive_dk, 0.2f);
+    vm_tube(v, &rig, -0.02f, -0.01f, 0.10f, 0.032f, -0.02f, -0.01f, 0.11f, 0.032f, 8, 0.0f, fl_rgb(218, 214, 186), 0.1f, false);
+    float spd_frac = fl_clampf(fabsf(veh->speed) / 15.0f, 0.0f, 1.0f);
+    float needle_a = 2.35f - spd_frac * 3.1f;
+    vm_tube(v, &rig, -0.02f, -0.01f, 0.095f, 0.004f,
+                     -0.02f + cosf(needle_a) * 0.024f, -0.01f + sinf(needle_a) * 0.024f, 0.095f, 0.003f,
+                     4, 0.0f, fl_rgb(228, 42, 34), 0.0f, false);
+
+    /* 4. Animated Rotating 3-Spoke Steering Wheel + Driver Hands! */
+    float sw_x = -0.14f, sw_y = -0.04f, sw_z = 0.04f;
+    float st = veh->steer_vis * 2.2f;
+    vm_tube(v, &rig, sw_x, sw_y - 0.06f, sw_z + 0.08f, 0.018f, sw_x, sw_y, sw_z, 0.022f, 6, 0.0f, steel, 0.8f, false);
+    const float wr = 0.095f;
+    for (int s = 0; s < 10; s++) {
+        float a0 = st + (float)s * (FL_TAU / 10.0f);
+        float a1 = st + (float)(s + 1) * (FL_TAU / 10.0f);
+        vm_tube(v, &rig, sw_x + cosf(a0) * wr, sw_y + sinf(a0) * wr, sw_z, 0.011f,
+                         sw_x + cosf(a1) * wr, sw_y + sinf(a1) * wr, sw_z, 0.011f, 5, 0.0f, wheel_c, 0.4f, false);
+    }
+    for (int k = 0; k < 3; k++) {
+        float a = st + (float)k * (FL_TAU / 3.0f) - FL_HALF_PI;
+        vm_tube(v, &rig, sw_x, sw_y, sw_z, 0.008f, sw_x + cosf(a) * wr, sw_y + sinf(a) * wr, sw_z, 0.007f, 4, 0.0f, steel, 0.7f, false);
+    }
+    /* Left & right driver hands gripping steering rim */
+    float hl_a = st + FL_PI - 0.25f, hr_a = st + 0.25f;
+    vm_tube(v, &rig, sw_x + cosf(hl_a) * wr, sw_y + sinf(hl_a) * wr, sw_z - 0.01f, 0.022f,
+                     sw_x - 0.18f, sw_y - 0.14f, sw_z - 0.10f, 0.032f, 6, 0.0f, sleeve, 0.1f, false);
+    vm_tube(v, &rig, sw_x + cosf(hl_a) * wr, sw_y + sinf(hl_a) * wr, sw_z, 0.022f,
+                     sw_x + cosf(hl_a) * wr, sw_y + sinf(hl_a) * wr + 0.01f, sw_z + 0.01f, 0.020f, 6, 0.0f, skin, 0.0f, false);
+    vm_tube(v, &rig, sw_x + cosf(hr_a) * wr, sw_y + sinf(hr_a) * wr, sw_z - 0.01f, 0.022f,
+                     sw_x + 0.18f, sw_y - 0.14f, sw_z - 0.10f, 0.032f, 6, 0.0f, sleeve, 0.1f, false);
+    vm_tube(v, &rig, sw_x + cosf(hr_a) * wr, sw_y + sinf(hr_a) * wr, sw_z, 0.022f,
+                     sw_x + cosf(hr_a) * wr, sw_y + sinf(hr_a) * wr + 0.01f, sw_z + 0.01f, 0.020f, 6, 0.0f, skin, 0.0f, false);
+
+    /* 5. Hood-Mounted .30 Cal Pintle Machine Gun on Right Fender + Muzzle Flash! */
+    vm_tube(v, &rig, 0.22f, 0.02f, 0.22f, 0.022f, 0.22f, 0.02f, 0.68f, 0.014f, 8, 0.0f, steel, 1.3f, false);
+    if (veh->mg_flash_t > 0.0f) {
+        vm_muzzle_flash(v, &rig, 0.22f, 0.02f, 0.72f, 0.095f, g->battle_time * 47.0f);
     }
 }

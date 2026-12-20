@@ -99,11 +99,15 @@ int web_step_and_render(float dt) {
     if (dt > 0.10f)  dt = 0.10f;
     g_sim_time += (double)dt;
 
-    /* Zero-latency raw mouse look applied immediately per render frame */
+    /* Zero-latency raw mouse look applied immediately per render frame (both on foot & inside Jeep!) */
     if (g_game->screen == SCREEN_PLAYING && g_game->player.alive &&
         (g_pending.mouse_dx != 0.0f || g_pending.mouse_dy != 0.0f)) {
         float sens = 0.0024f * g_game->settings.mouse_sensitivity * (g_game->player.aiming ? 0.58f : 1.0f);
-        g_game->player.yaw = fl_wrap_angle(g_game->player.yaw + g_pending.mouse_dx * sens);
+        if (g_game->player.vehicle_idx >= 0) {
+            g_game->player.veh_look_yaw = fl_clampf(g_game->player.veh_look_yaw + g_pending.mouse_dx * sens, -1.15f, 1.15f);
+        } else {
+            g_game->player.yaw = fl_wrap_angle(g_game->player.yaw + g_pending.mouse_dx * sens);
+        }
         float dy_sign = g_game->settings.invert_y ? 1.0f : -1.0f;
         g_game->player.pitch = fl_clampf(g_game->player.pitch + g_pending.mouse_dy * sens * 0.85f * dy_sign, -0.52f, 0.52f);
     }

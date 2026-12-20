@@ -230,21 +230,46 @@ int npc_raycast_hit(const NpcPool *pool, float x0, float y0, float dx, float dy,
 }
 
 static uint8_t choose_objective_for_side(const GameState *g, Side side, uint8_t squad) {
-    if (g->cfg.mode == MODE_TDM) return 1; /* Central Iron Viaduct & surrounding foundry/town */
-    if (g->cfg.mode == MODE_LAST_STAND) return 1;
+    int oc = g->map.obj_count;
+    if (oc < 1) oc = 1;
+    if (g->cfg.mode == MODE_TDM) return (uint8_t)(oc / 2);
+    if (g->cfg.mode == MODE_LAST_STAND) return (uint8_t)(oc / 2);
+
+    /* Multi-area simultaneous frontline combat across massive 5-objective maps! */
+    if (oc >= 5) {
+        if (side == SIDE_ATTACKER) {
+            /* Split squads across multiple uncaptured fronts (e.g. Market + Docklands + Grand Central) */
+            int uncap[MAX_OBJECTIVES], un = 0;
+            for (int i = 0; i < oc; i++) {
+                if (g->map.objectives[i].owner != SIDE_ATTACKER) uncap[un++] = i;
+            }
+            if (un == 0) return (uint8_t)(oc - 1);
+            int spread = (un >= 3) ? 3 : un;
+            return (uint8_t)uncap[squad % spread];
+        } else {
+            int held[MAX_OBJECTIVES], hn = 0;
+            for (int i = 0; i < oc; i++) {
+                if (g->map.objectives[i].owner == SIDE_DEFENDER) held[hn++] = i;
+            }
+            if (hn == 0) return (uint8_t)(squad % oc);
+            int spread = (hn >= 3) ? 3 : hn;
+            return (uint8_t)held[squad % spread];
+        }
+    }
+
     if (side == SIDE_ATTACKER) {
-        for (int i = 0; i < MAX_OBJECTIVES; i++) {
+        for (int i = 0; i < oc; i++) {
             if (g->map.objectives[i].owner != SIDE_ATTACKER) return (uint8_t)i;
         }
-        return MAX_OBJECTIVES - 1;
+        return (uint8_t)(oc - 1);
     } else {
-        for (int i = 0; i < MAX_OBJECTIVES; i++) {
+        for (int i = 0; i < oc; i++) {
             if (g->map.objectives[i].owner == SIDE_DEFENDER) {
-                if (squad == 3 && i + 1 < MAX_OBJECTIVES) return (uint8_t)(i + 1);
+                if (squad == 3 && i + 1 < oc) return (uint8_t)(i + 1);
                 return (uint8_t)i;
             }
         }
-        return (uint8_t)(squad % MAX_OBJECTIVES);
+        return (uint8_t)(squad % oc);
     }
 }
 
@@ -589,7 +614,7 @@ void npc_update_all(GameState *g, float dt) {
                 break;
             }
             case AI_RETREAT: {
-                int base_flow = (p->side[i] == SIDE_ATTACKER) ? 3 : 4;
+                int base_flow = (p->side[i] == SIDE_ATTACKER) ? 5 : 6;
                 float fdx = 0.0f, fdy = 0.0f;
                 map_sample_flow(&g->map, base_flow, p->x[i], p->y[i], &fdx, &fdy);
                 want_vx = fdx * (move_speed * 1.22f);

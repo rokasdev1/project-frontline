@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Ultra-compact 4-bit per-tile RGB565 Palette Atlas Packer for Project Frontline.
-Converts a 4x4 Nano Banana 3 texture sheet (16 studio-quality textures) into
-src/core/atlas_data.h: 16 x (32B RGB565 palette + 2048B 4-bit indices) = 33.2 KB total!
+"""Ultra-compact 4-bit per-tile RGB565 Palette Multi-Sheet Atlas Packer for Project Frontline.
+Converts 1..N 4x4 Nano Banana 3 texture sheets (e.g. 3 sheets = 48 bespoke textures!) into
+src/core/atlas_data.h: 48 x (32B RGB565 palette + 2048B 4-bit indices) = 97.5 KB raw (~50 KB gzip)!
 Uses pure Python stdlib + macOS sips (zero external dependencies).
 """
 import subprocess, struct, sys, os, tempfile
@@ -28,13 +28,11 @@ def load_bmp_rgb(bmp_path):
 
 def quantize_tile_16(pixels):
     """Fast deterministic 16-color k-means quantizer -> RGB565 palette + 4-bit Bayer-dithered indices."""
-    # Seed 16 centroids cleanly across luminance-sorted pixels (deterministic & high contrast)
     sorted_p = sorted(pixels, key=lambda c: c[0] * 3 + c[1] * 6 + c[2])
     n = len(sorted_p)
     centroids = [list(sorted_p[int((i + 0.5) * n / 16)]) for i in range(16)]
 
-    # 8 iterations of k-means (on 4096 pixels takes ~0.04s per tile)
-    sample = sorted_p[::4]  # 1024 samples is plenty for crisp centroids
+    sample = sorted_p[::4]
     for _ in range(8):
         sums = [[0, 0, 0, 0] for _ in range(16)]
         for r, g, b in sample:
@@ -52,7 +50,6 @@ def quantize_tile_16(pixels):
             if cnt > 0:
                 centroids[i] = [sums[i][0] // cnt, sums[i][1] // cnt, sums[i][2] // cnt]
 
-    # Snap palette to RGB565 and store both 16-bit code and expanded RGB
     pal565 = []
     pal_rgb = []
     for r, g, b in centroids:
@@ -62,7 +59,6 @@ def quantize_tile_16(pixels):
         pal565.append((r5 << 11) | (g6 << 5) | b5)
         pal_rgb.append(((r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2)))
 
-    # Subtle 2x2 ordered Bayer dither eliminates banding cleanly while staying crisp
     bayer = ((-6, 4), (6, -4))
     packed = bytearray(len(pixels) // 2)
     for idx in range(0, len(pixels), 2):
@@ -87,27 +83,21 @@ def quantize_tile_16(pixels):
         packed[idx >> 1] = byte
     return pal565, bytes(packed)
 
-def main():
-    src_png = sys.argv[1]
-    out_h = sys.argv[2]
-
-    # Convert & crop safely: scale whole 4x4 sheet to 256x256 BMP (64x64 per tile!)
+def extract_sheet_tiles(src_img):
     with tempfile.NamedTemporaryFile(suffix=".bmp", delete=False) as tf:
         bmp_path = tf.name
     try:
-        subprocess.run(["/usr/bin/sips", "-z", "256", "256", "-s", "format", "bmp", src_png, "--out", bmp_path],
+        subprocess.run(["/usr/bin/sips", "-z", "256", "256", "-s", "format", "bmp", src_img, "--out", bmp_path],
                        check=True, stdout=subprocess.DEVNULL)
         w, h, img = load_bmp_rgb(bmp_path)
     finally:
         if os.path.exists(bmp_path):
             os.unlink(bmp_path)
-
     assert w == 256 and h == 256, f"Expected 256x256, got {w}x{h}"
 
     tiles = []
     for ty in range(4):
         for tx in range(4):
-            # Inset 1px from tile edges to eliminate any AI seam bleed between neighboring grid cells!
             pix = []
             for y in range(64):
                 sy = ty * 64 + min(62, max(1, (y * 62) // 64 + 1))
@@ -115,23 +105,38 @@ def main():
                     sx = tx * 64 + min(62, max(1, (x * 62) // 64 + 1))
                     pix.append(img[sy][sx])
             tiles.append(quantize_tile_16(pix))
+    return tiles
 
+def main():
+    if len(sys.argv) < 3:
+        print("Usage: pack_atlas.py <out.h> <sheet1> [sheet2 ...]")
+        sys.exit(1)
+    out_h = sys.argv[1]
+    sheets = sys.argv[2:]
+
+    all_tiles = []
+    for sh in sheets:
+        print(f"Packing 4x4 sheet: {os.path.basename(sh)}...")
+        all_tiles.extend(extract_sheet_tiles(sh))
+
+    total = len(all_tiles)
     with open(out_h, "w") as f:
         f.write("#ifndef FRONTLINE_ATLAS_DATA_H\n#define FRONTLINE_ATLAS_DATA_H\n#include <stdint.h>\n\n")
-        f.write("#define ATLAS_TILE_COUNT 16\n#define ATLAS_TILE_DIM 64\n\n")
+        f.write(f"#define ATLAS_TILE_COUNT {total}\n#define ATLAS_TILE_DIM 64\n\n")
         f.write("static const uint16_t ATLAS_PAL[ATLAS_TILE_COUNT][16] = {\n")
-        for pal, _ in tiles:
+        for pal, _ in all_tiles:
             f.write("  {" + ",".join(f"0x{c:04X}" for c in pal) + "},\n")
         f.write("};\n\n")
         f.write("static const uint8_t ATLAS_IDX[ATLAS_TILE_COUNT][2048] = {\n")
-        for _, data in tiles:
+        for _, data in all_tiles:
             f.write("  {\n")
             for i in range(0, len(data), 32):
                 f.write("    " + ",".join(str(b) for b in data[i:i+32]) + ",\n")
             f.write("  },\n")
         f.write("};\n\n#endif\n")
 
-    print(f"Packed 16 Nano Banana 3 textures -> {out_h} ({16*(32+2048)} B raw = {16*(32+2048)/1024:.1f} KB!)")
+    raw_b = total * (32 + 2048)
+    print(f"Packed {total} Nano Banana 3 textures -> {out_h} ({raw_b} B raw = {raw_b/1024:.1f} KB!)")
 
 if __name__ == "__main__":
     main()
