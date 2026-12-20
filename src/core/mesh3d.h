@@ -8,6 +8,7 @@ typedef struct {
     int      w, h;
     uint32_t *fb;
     uint16_t *zbuf;
+    const AssetPack *assets;
     float    cam_x, cam_y, cam_z;
     float    dir_x, dir_y;
     float    plane_x, plane_y;
@@ -18,11 +19,12 @@ typedef struct {
     float    time;
 } View3D;
 
-/* Draw a true 3D sculpted humanoid WWII soldier (tapered limbs, chest, rounded head, pop-off helmet) */
+/* Draw a true 3D sculpted & UV-textured humanoid WWII soldier (incl. Heavy Bomber Juggernaut!) */
 void mesh3d_draw_soldier(const View3D *v, float wx, float wy, float wz, float yaw,
                          Side side, SoldierPose pose, float anim_t,
                          uint32_t ambient_shade, uint32_t hurt_tint,
-                         bool friendly_marker, bool is_smg, bool helmet_off);
+                         bool friendly_marker, bool is_smg, bool helmet_off,
+                         bool is_bomber, float hp_ratio);
 
 /* Draw true 3D environmental props at elevation wz */
 void mesh3d_draw_prop(const View3D *v, const MapProp *pr, float wz, uint32_t ambient_shade);

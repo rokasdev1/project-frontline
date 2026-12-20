@@ -79,7 +79,25 @@ typedef enum {
     TEX_TRAVERTINE = 46,
     TEX_SCORCH_RUBBLE = 47,
 
-    TEX_COUNT = 48,
+    /* Sheet 4 (48..63): Nano Banana 3 3D Entity Atlas (Soldiers, Jeeps, Chests & Weapons!) */
+    TEX_SOLDIER_GER = 48,
+    TEX_SOLDIER_POL = 49,
+    TEX_SOLDIER_BOMBER = 50,
+    TEX_HELMET_STEEL = 51,
+    TEX_JEEP_BODY = 52,
+    TEX_JEEP_GRILLE = 53,
+    TEX_JEEP_TIRE = 54,
+    TEX_JEEP_INTERIOR = 55,
+    TEX_CHEST_FRONT = 56,
+    TEX_CHEST_LID = 57,
+    TEX_CHEST_LEGEND = 58,
+    TEX_MEDKIT_CASE = 59,
+    TEX_GUN_METAL = 60,
+    TEX_GUN_WOOD = 61,
+    TEX_GUN_GOLD = 62,
+    TEX_AMMO_CRATE = 63,
+
+    TEX_COUNT = 64,
 
     /* Legacy semantic aliases mapped directly to dedicated Nano Banana 3 textures */
     TEX_BRICK_DAMAGED = TEX_SCORCH_RUBBLE,

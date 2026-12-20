@@ -91,12 +91,12 @@ static int test_motorized_scout_jeep_physics(void) {
     CHECK(g->player.vehicle_idx == 0 && g->vehicles[0].occupied, "entered Scout Jeep cleanly with E");
     CHECK(g->audio.engine_active, "Jeep 4-cylinder engine synth activated");
 
-    /* Accelerate hard along Grand Avenue -> verify > 12 tiles/sec fast navigation! */
+    /* Accelerate smoothly along Grand Avenue -> verify controllable ~62 km/h (7.5..9.0 tiles/sec)! */
     float start_y = g->vehicles[0].y;
     in.keys[KEY_W] = true;
     for (int f = 0; f < 90; f++) game_step_simulation(g, &in, FIXED_DT);
-    CHECK(g->vehicles[0].speed > 12.0f, "Scout Jeep accelerated smoothly past 12 tiles/sec");
-    CHECK(fabsf(g->vehicles[0].y - start_y) > 12.0f, "Scout Jeep covered long distance rapidly");
+    CHECK(g->vehicles[0].speed >= 7.5f && g->vehicles[0].speed <= 9.0f, "Scout Jeep reaches controllable top speed (~62 km/h)");
+    CHECK(fabsf(g->vehicles[0].y - start_y) > 8.0f, "Scout Jeep covered street distance smoothly");
 
     /* Steer right + fire hood-mounted .30 cal MG + honk horn */
     float yaw0 = g->vehicles[0].yaw;
@@ -111,9 +111,9 @@ static int test_motorized_scout_jeep_physics(void) {
     CHECK(fabsf(fl_wrap_angle(g->vehicles[0].yaw - yaw0)) > 0.35f, "Scout Jeep steered crisply");
     CHECK(g->player.shots_fired > 0, "Jeep hood-mounted .30 cal MG fired");
 
-    /* Roadkill check: place enemy right in front of speeding Jeep */
+    /* Roadkill check: place enemy right in front of driving Jeep */
     g->vehicles[0].yaw = -FL_HALF_PI;
-    g->vehicles[0].speed = 10.0f;
+    g->vehicles[0].speed = 7.5f;
     int eid = npc_spawn(&g->npcs, SIDE_DEFENDER, g->vehicles[0].x, g->vehicles[0].y - 1.2f, FL_HALF_PI, WEAP_RIFLE, 0, 0);
     CHECK(eid >= 0, "spawned test enemy in Jeep path");
     in.keys[KEY_W] = true;
@@ -132,7 +132,7 @@ static int test_motorized_scout_jeep_physics(void) {
     game_shutdown(g);
     free(g);
     tests_passed++;
-    printf("[PASS] Motorized WWII Scout Jeep (enter, 115 km/h drive, steer, MG, horn, roadkill, safe exit)\n");
+    printf("[PASS] Motorized WWII Scout Jeep (enter, 62 km/h controllable drive, steer, MG, horn, roadkill, safe exit)\n");
     return 0;
 }
 
@@ -281,14 +281,91 @@ static int test_battlefield_v4_destruction_classes_and_callins(void) {
     return 0;
 }
 
+static int test_v5_sprint_inspect_grenades_chests_bomber_ai(void) {
+    BattleConfig cfg;
+    config_set_defaults(&cfg);
+    cfg.headless_mode = true;
+    cfg.map_id = MAP_METROPOLIS;
+    cfg.npc_override = 24;
+
+    GameState *g = (GameState *)calloc(1, sizeof(GameState));
+    CHECK(g != NULL, "alloc game");
+    game_init(g, &cfg);
+    PlatformInput in; memset(&in, 0, sizeof(in));
+
+    /* 1. Double-tap W to Sprint! */
+    in.keys[KEY_W] = true; in.keys_pressed[KEY_W] = true;
+    game_step_simulation(g, &in, FIXED_DT);
+    in.keys[KEY_W] = false; in.keys_pressed[KEY_W] = false;
+    game_step_simulation(g, &in, FIXED_DT);
+    in.keys[KEY_W] = true; in.keys_pressed[KEY_W] = true;
+    game_step_simulation(g, &in, FIXED_DT);
+    in.keys_pressed[KEY_W] = false;
+    for (int f = 0; f < 10; f++) game_step_simulation(g, &in, FIXED_DT);
+    CHECK(g->player.w_sprint_lock && g->player.sprinting, "double-tap W activated sprint");
+    in.keys[KEY_W] = false;
+    game_step_simulation(g, &in, FIXED_DT);
+    CHECK(!g->player.w_sprint_lock, "releasing W ends double-tap sprint");
+
+    /* 2. CS:GO [I] Weapon Inspect Animation */
+    in.keys_pressed[KEY_I] = true;
+    game_step_simulation(g, &in, FIXED_DT);
+    in.keys_pressed[KEY_I] = false;
+    CHECK(g->player.inspect_t > 2.2f, "I key triggered CS:GO weapon inspect");
+
+    /* 3. Aimable & Chargeable Grenade Throw [G] */
+    memset(g->grenades, 0, sizeof(g->grenades));
+    g->player.grenades = 3; g->player.grenade_cd = 0.0f;
+    in.keys[KEY_G] = true; in.keys_pressed[KEY_G] = true;
+    game_step_simulation(g, &in, FIXED_DT);
+    in.keys_pressed[KEY_G] = false;
+    for (int f = 0; f < 45; f++) game_step_simulation(g, &in, FIXED_DT);
+    CHECK(g->player.grenade_cooking && g->player.grenade_charge > 0.85f, "holding G charged throw power");
+    in.keys[KEY_G] = false;
+    game_step_simulation(g, &in, FIXED_DT);
+    int pg_idx = -1;
+    for (int i = 0; i < MAX_GRENADES; i++) {
+        if (g->grenades[i].active && g->grenades[i].by_player) { pg_idx = i; break; }
+    }
+    CHECK(!g->player.grenade_cooking && pg_idx >= 0, "releasing G launched charged grenade");
+    float gspd = sqrtf(g->grenades[pg_idx].vx * g->grenades[pg_idx].vx + g->grenades[pg_idx].vy * g->grenades[pg_idx].vy);
+    CHECK(gspd > 16.0f, "full-charged grenade throws far (>16 tiles/s)");
+
+    /* 4. Loot Chests ALWAYS grant an exciting NEW weapon (Trench Shotgun / STG-44), never duplicate! */
+    WeaponId before_w = g->player.weapon;
+    g->player.x = g->crates[0].x; g->player.y = g->crates[0].y + 1.0f;
+    in.keys_pressed[KEY_E] = true;
+    game_step_simulation(g, &in, FIXED_DT);
+    in.keys_pressed[KEY_E] = false;
+    CHECK(g->crates[0].opened && g->player.weapon != before_w, "chest gave a NEW weapon, not held duplicate");
+    CHECK(g->player.weapon == WEAP_SHOTGUN || g->player.weapon == WEAP_STG44, "chest unlocked Trench Shotgun or STG-44");
+    CHECK(g->player.weapon_unlocked[g->player.weapon], "chest weapon marked unlocked for 6/7 switching");
+
+    /* 5. Heavy Bomber Juggernaut (320 HP, rockets/grenades, +30 shield reward) & Smarter Pursuit AI */
+    int bid = npc_spawn(&g->npcs, SIDE_DEFENDER, g->player.x + 6.0f, g->player.y, FL_PI, WEAP_ROCKET, 0, 0);
+    CHECK(bid >= 0 && g->npcs.is_bomber[bid] == 1 && g->npcs.hp[bid] >= 300.0f, "Heavy Bomber spawned with 320 HP");
+    npc_apply_damage(g, bid, 40.0f, g->player.x, g->player.y, true, false);
+    CHECK(g->npcs.chase_t[bid] > 6.0f && g->npcs.state[bid] == AI_ENGAGE, "damaged AI locks onto player to hunt/chase");
+    g->player.shield = 20.0f;
+    npc_apply_damage(g, bid, 400.0f, g->player.x, g->player.y, true, false);
+    CHECK(g->npcs.state[bid] == AI_DEAD && g->player.shield >= 45.0f, "killing Heavy Bomber awarded bonus shield");
+
+    game_shutdown(g);
+    free(g);
+    tests_passed++;
+    printf("[PASS] V5 Polish: Double-W Sprint, CS:GO Inspect, Chargeable Grenades, New Chest Guns, Heavy Bomber & Chase AI\n");
+    return 0;
+}
+
 int main(void) {
-    printf("=== PROJECT FRONTLINE AUTOMATED TEST SUITE (V4 BATTLEFIELD EDITION) ===\n");
+    printf("=== PROJECT FRONTLINE AUTOMATED TEST SUITE (V5 POLISH EDITION) ===\n");
     if (test_config_and_json()) return 1;
     if (test_all_four_maps_connectivity_and_vehicles()) return 1;
     if (test_motorized_scout_jeep_physics()) return 1;
     if (test_weapons_chests_and_death_cam()) return 1;
     if (test_all_four_modes_and_audio()) return 1;
     if (test_battlefield_v4_destruction_classes_and_callins()) return 1;
+    if (test_v5_sprint_inspect_grenades_chests_bomber_ai()) return 1;
     printf("=== ALL %d TEST GROUPS PASSED ===\n", tests_passed);
     return 0;
 }

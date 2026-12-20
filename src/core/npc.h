@@ -31,6 +31,7 @@ typedef struct {
     uint8_t target_obj[MAX_NPCS];
     uint8_t crouching[MAX_NPCS];
     uint8_t helmet_off[MAX_NPCS];
+    uint8_t is_bomber[MAX_NPCS]; /* Heavy Grenadier/Rocket Juggernaut (320 HP!) */
 
     int16_t target_id[MAX_NPCS];
 
@@ -53,6 +54,9 @@ typedef struct {
     float dead_t[MAX_NPCS];
     float step_t[MAX_NPCS];
     float spotted_t[MAX_NPCS]; /* Battlefield 3D [Q] Spot timer */
+    float last_seen_x[MAX_NPCS]; /* Smarter AI: remembers & actively chases player around corners! */
+    float last_seen_y[MAX_NPCS];
+    float chase_t[MAX_NPCS];
 
     int16_t grid_head[SPATIAL_CELLS];
     int16_t grid_next[MAX_NPCS];

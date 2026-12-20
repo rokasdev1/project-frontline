@@ -169,10 +169,10 @@ static void get_atmosphere(const GameState *g, uint32_t *sky_top, uint32_t *sky_
         return;
     }
     if (g->map.id == MAP_METROPOLIS) {
-        /* Crisp dramatic European Grand Metropolis sky + slate horizon! */
-        *sky_top = fl_rgb(78, 110, 148);
-        *sky_hor = fl_rgb(188, 184, 174);
-        *fog_col = fl_rgb(156, 154, 146);
+        /* Rich cinematic European Grand Metropolis sky + warm golden horizon! */
+        *sky_top = fl_rgb(56, 94, 146);
+        *sky_hor = fl_rgb(206, 196, 174);
+        *fog_col = fl_rgb(164, 158, 144);
         return;
     }
     if (cfg->time_of_day == TIME_DAWN) {
@@ -300,7 +300,7 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
         uint16_t zq = encode_z(row_dist);
         uint32_t *row = &r->fb[y * W];
         uint16_t *zrow = &r->zbuf[y * W];
-        bool smooth = g->settings.smooth_textures && (row_dist < 14.0f);
+        bool smooth = g->settings.smooth_textures && (row_dist < 16.5f);
 
         int water_shift = (int)(g->battle_time * 14.0f) & TEX_MASK;
         for (int x = 0; x < W; x++) {
@@ -443,7 +443,7 @@ static void draw_wall_span(Renderer *r, const GameState *g, int x, int horizon_y
     const uint32_t *t_up  = g->assets.textures[up_tex];
     int tex_x = ((int)(wall_x * (float)TEX_SIZE)) & TEX_MASK;
     int32_t u_fp = (int32_t)(wall_x * (float)TEX_SIZE * 65536.0f);
-    bool smooth = g->settings.smooth_textures && (dist < 16.0f);
+    bool smooth = g->settings.smooth_textures && (dist < 20.0f);
 
     uint32_t fog_t = 0;
     if (dist > 11.0f) {
@@ -465,8 +465,8 @@ static void draw_wall_span(Renderer *r, const GameState *g, int x, int horizon_y
                 col = tex[ty * TEX_SIZE + tex_x];
             }
             uint32_t s = shade;
-            if (world_z < z_lo + 0.20f) s = (s * (uint32_t)(196 + (int)((world_z - z_lo) * 280.0f))) >> 8;
-            else if (world_z > z_hi - 0.08f && z_hi > 0.85f) s = (s < 236u) ? s + 20u : 256u;
+            if (world_z < z_lo + 0.28f) s = (s * (uint32_t)(176 + (int)((world_z - z_lo) * 285.0f))) >> 8;
+            else if (world_z > z_hi - 0.10f && z_hi > 0.85f) s = (s < 236u) ? s + 20u : 256u;
             uint32_t lit = fl_shade(col, s);
             if (warm_boost) lit = add_warm_light(lit, warm_boost);
             r->fb[idx] = fog_t ? fl_lerp_rgb(lit, fog_col, fog_t) : lit;
@@ -574,8 +574,8 @@ static void draw_walls(Renderer *r, const GameState *g,
             float wall_x = (side == 0) ? (cam_y + dist * rdy) : (cam_x + dist * rdx);
             wall_x -= floorf(wall_x);
 
-            uint32_t shade = (side == 1) ? 206 : 254;
-            if (mc->flags & CELL_FLAG_INDOOR) shade = (shade * 196) >> 8;
+            uint32_t shade = (side == 1) ? 190 : 256;
+            if (mc->flags & CELL_FLAG_INDOOR) shade = (shade * 192) >> 8;
 
             if (mc->kind == CELL_PILLAR) {
                 float flt = sinf(wall_x * FL_TAU * 3.0f);
@@ -590,7 +590,7 @@ static void draw_walls(Renderer *r, const GameState *g,
             }
             uint16_t zq = encode_z(dist);
 
-            uint32_t warm_boost = 0;
+            uint32_t warm_boost = (side == 0 && !(mc->flags & CELL_FLAG_INDOOR)) ? 10u : 0u;
             if (dlight_count > 0) {
                 float hx = cam_x + dist * rdx;
                 float hy = cam_y + dist * rdy;
@@ -603,7 +603,7 @@ static void draw_walls(Renderer *r, const GameState *g,
                         acc += (1.0f - ld2 * dlights[li].inv_r2) * dlights[li].intensity;
                     }
                 }
-                if (acc > 1.0f) warm_boost = (uint32_t)(acc > 190.0f ? 190.0f : acc);
+                if (acc > 1.0f) warm_boost += (uint32_t)(acc > 190.0f ? 190.0f : acc);
             }
 
             /* Render walkable elevated platform riser + perspective-correct top deck! (#10) */
@@ -955,6 +955,19 @@ static void draw_hud(Renderer *r, const GameState *g) {
         }
         if (pl->kill_popup_t > 0.0f) ui_text_centered(r, cy + 16, 1, fl_rgb(255, 198, 92), pl->kill_popup);
         if (pl->score_popup_t > 0.0f) ui_text_centered(r, cy + 28, 1, fl_rgb(168, 232, 152), pl->score_popup);
+
+        /* Aimable Precision Grenade Throw Power Gauge (HOLD G -> RELEASE!) */
+        if (pl->grenade_cooking) {
+            int gw = 152, gh = 20;
+            int gx = cx - gw / 2, gy = cy + 22;
+            ui_rect_alpha(r, gx, gy, gw, gh, fl_rgb(16, 18, 14), 220);
+            ui_box_border(r, gx, gy, gw, gh, gold_col);
+            int fill_w = (int)(fl_clampf(pl->grenade_charge, 0.0f, 1.0f) * (float)(gw - 8));
+            uint32_t gc = (pl->grenade_charge > 0.78f) ? fl_rgb(255, 92, 54) :
+                          ((pl->grenade_charge > 0.48f) ? fl_rgb(255, 206, 62) : fl_rgb(122, 224, 118));
+            if (fill_w > 0) ui_rect(r, gx + 4, gy + 12, fill_w, 5, gc);
+            ui_text_centered(r, gy + 3, 1, txt_col, "THROW POWER (RELEASE G)");
+        }
         if (pl->grenade_warn && (((int)(g->battle_time * 10.0f)) & 1)) {
             ui_rect_alpha(r, cx - 50, cy + 40, 100, 14, fl_rgb(138, 22, 18), 215);
             ui_box_border(r, cx - 50, cy + 40, 100, 14, fl_rgb(255, 206, 82));
@@ -1137,18 +1150,23 @@ static void draw_hud(Renderer *r, const GameState *g) {
         ui_rect(r, 11, bl_y + 49, bl_w - 10, 3, fl_rgb(38, 38, 34));
         ui_rect(r, 11, bl_y + 49, st_w, 3, gold_col);
 
-        /* Battlefield Squad Requisition Call-Ins & Score Strip! */
-        snprintf(buf, sizeof(buf), "SQ PTS:%d  [X]ARTY:500  [C]DROP:350  [V]CLASS", pl->squad_points);
+        /* Clean, Uncluttered Squad & Score Strip */
+        snprintf(buf, sizeof(buf), "PTS:%d  [X]ARTY  [C]DROP  [V]CLASS", pl->squad_points);
         uint32_t sqc = (pl->squad_points >= 500) ? fl_rgb(255, 214, 72) :
                        ((pl->squad_points >= 350) ? fl_rgb(108, 224, 255) : fl_rgb(176, 172, 156));
         ui_text_shadow(r, 152, H - 30, 1, sqc, buf);
-        snprintf(buf, sizeof(buf), "SCORE:%d  KILLS:%d  BREACH:%d  [Q]SPOT [TAB]", pl->score, pl->kills, pl->walls_breached);
-        ui_text_shadow(r, 152, H - 18, 1, gold_col, buf);
+        if (pl->speed_boost_t > 0.0f) {
+            snprintf(buf, sizeof(buf), "SPEED STIM %.0fS!  SCORE:%d  KILLS:%d", pl->speed_boost_t, pl->score, pl->kills);
+            ui_text_shadow(r, 152, H - 18, 1, fl_rgb(108, 242, 186), buf);
+        } else {
+            snprintf(buf, sizeof(buf), "SCORE:%d  KILLS:%d  [I]INSPECT  [TAB]", pl->score, pl->kills);
+            ui_text_shadow(r, 152, H - 18, 1, gold_col, buf);
+        }
 
         if (pl->vehicle_idx >= 0 && pl->vehicle_idx < g->vehicle_count) {
             /* Crisp Motorized Scout Jeep Speedometer & Controls Panel! */
             const Vehicle *veh = &g->vehicles[pl->vehicle_idx];
-            int kmh = (int)(fabsf(veh->speed) * 7.6f + 0.5f);
+            int kmh = (int)(fabsf(veh->speed) * 7.0f + 0.5f);
             int br_w = (sc == 2) ? 210 : 176;
             int br_h = (sc == 2) ? 56  : 46;
             int br_x = W - br_w - 6;
@@ -1159,14 +1177,14 @@ static void draw_hud(Renderer *r, const GameState *g) {
             ui_text(r, br_x + 6, br_y + 5, 1, fl_rgb(138, 232, 255), "SCOUT JEEP  .30 MG READY");
             snprintf(buf, sizeof(buf), "%3d KM/H", kmh);
             ui_text(r, br_x + 6, br_y + 16, sc, gold_col, buf);
-            int sw = (int)(fl_clampf(fabsf(veh->speed) / 15.0f, 0.0f, 1.0f) * (float)(br_w - 12));
+            int sw = (int)(fl_clampf(fabsf(veh->speed) / 8.8f, 0.0f, 1.0f) * (float)(br_w - 12));
             ui_rect(r, br_x + 6, br_y + br_h - 17, br_w - 12, 4, fl_rgb(32, 38, 42));
             if (sw > 0) ui_rect(r, br_x + 6, br_y + br_h - 17, sw, 4, fl_rgb(76, 224, 255));
             ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(168, 174, 158), "WASD DRIVE  LMB MG  Q HORN  E EXIT");
         } else {
             uint8_t wrar = pl->weapon_rarity[pl->weapon];
             uint32_t rar_col = game_rarity_color(wrar);
-            int br_w = (sc == 2) ? 196 : 164;
+            int br_w = (sc == 2) ? 204 : 172;
             int br_h = (sc == 2) ? 56  : 46;
             int br_x = W - br_w - 6;
             int br_y = H - br_h - 6;
@@ -1191,7 +1209,14 @@ static void draw_hud(Renderer *r, const GameState *g) {
                 int rw = (int)strlen(rname) * 6;
                 ui_text(r, br_x + br_w - rw - 6, br_y + 21, 1, rar_col, rname);
             }
-            ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(154, 150, 134), "1:RFL 2:SMG 3:PST 4:MNG 5:RPG");
+            if (pl->weapon_unlocked[WEAP_SHOTGUN] || pl->weapon_unlocked[WEAP_STG44]) {
+                snprintf(buf, sizeof(buf), "1-5%s%s",
+                         pl->weapon_unlocked[WEAP_SHOTGUN] ? "  6:SHG" : "",
+                         pl->weapon_unlocked[WEAP_STG44]   ? "  7:STG" : "");
+                ui_text(r, br_x + 6, br_y + br_h - 10, 1, gold_col, buf);
+            } else {
+                ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(154, 150, 134), "1:RFL 2:SMG 3:PST 4:MNG 5:RPG");
+            }
         }
     }
 
@@ -1429,7 +1454,7 @@ static void draw_menu_overlay(Renderer *r, const GameState *g) {
         }
         ui_text_centered(r, py + ph + 8, 1, fl_rgb(168, 224, 162), game_class_desc(g->player.pclass));
         ui_text_centered(r, H - 16, 1, dim,
-                         "1-5 WEAPONS (5:RPG)  F GADGET  Q SPOT  X ARTY  C DROP  E JEEP/LOOT  V DEPLOY");
+                         "DOUBLE-W SPRINT  I INSPECT  HOLD G THROW  E JEEP/CHEST  1-7 GUNS  V DEPLOY");
     } else if (g->screen == SCREEN_PAUSED) {
         int pw = 180, ph = 112;
         int px = (W - pw) / 2, py = (H - ph) / 2;
@@ -1535,7 +1560,8 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
     bool recon_scope = (g->screen == SCREEN_PLAYING && g->player.alive && g->player.vehicle_idx < 0 &&
                         g->player.pclass == CLASS_RECON && g->player.weapon == WEAP_RIFLE && g->player.aiming);
     float half_fov_rad = fl_clampf(g->settings.fov_deg, 60.0f, 105.0f) * (FL_PI / 360.0f);
-    float fov_zoom = recon_scope ? 0.30f : ((g->player.aiming && g->player.alive) ? 0.72f : 1.0f);
+    float fov_zoom = recon_scope ? 0.30f : ((g->player.aiming && g->player.alive) ? 0.72f :
+                     ((g->player.sprinting && g->player.alive) ? (g->player.speed_boost_t > 0.0f ? 1.10f : 1.07f) : 1.0f));
     float fov = tanf(half_fov_rad) * fov_zoom;
     float dir_x = cosf(cam_yaw);
     float dir_y = sinf(cam_yaw);
@@ -1562,6 +1588,7 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
 
     View3D v3d = {
         .w = r->width, .h = r->height, .fb = r->fb, .zbuf = r->zbuf,
+        .assets = &g->assets,
         .cam_x = cam_x, .cam_y = cam_y, .cam_z = cam_z,
         .dir_x = dir_x, .dir_y = dir_y, .plane_x = plane_x, .plane_y = plane_y,
         .inv_det = inv_det, .horizon_y = horizon_y, .proj_scale = proj_scale,
@@ -1622,10 +1649,14 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
                            (np->side[i] == (uint8_t)g->cfg.player_side) &&
                            (np->state[i] != AI_DEAD);
 
+        bool bomber = (np->is_bomber[i] != 0);
+        float hp_ratio = fl_clampf(np->hp[i] / (bomber ? 320.0f : 100.0f), 0.0f, 1.0f);
+
         mesh3d_draw_soldier(&v3d, np->x[i], np->y[i], np->z[i], np->yaw[i],
                             (Side)np->side[i], pose, np->anim_t[i],
                             shade, tint, is_friendly && g->screen == SCREEN_PLAYING,
-                            np->weapon[i] == WEAP_SMG, np->helmet_off[i] != 0);
+                            np->weapon[i] == WEAP_SMG, np->helmet_off[i] != 0,
+                            bomber, hp_ratio);
     }
 
     /* 4B. Popped-Off Flying Steel Helmets, 3D Grenades, Rockets, Gadgets, Parachutes, Planes & Explosions */

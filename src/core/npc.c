@@ -34,6 +34,7 @@ int npc_spawn(NpcPool *pool, Side side, float x, float y, float yaw,
     if (slot < 0) return -1;
 
     const WeaponDef *wd = weapon_get_def(weap);
+    bool bomber = (weap == WEAP_ROCKET);
     pool->active[slot]      = 1;
     pool->side[slot]        = (uint8_t)side;
     pool->state[slot]       = (side == SIDE_ATTACKER) ? AI_ADVANCE : AI_DEFEND;
@@ -43,6 +44,7 @@ int npc_spawn(NpcPool *pool, Side side, float x, float y, float yaw,
     pool->target_obj[slot]  = target_obj;
     pool->crouching[slot]   = 0;
     pool->helmet_off[slot]  = 0;
+    pool->is_bomber[slot]   = bomber ? 1 : 0;
     pool->target_id[slot]   = -1;
 
     pool->x[slot]           = x;
@@ -51,9 +53,9 @@ int npc_spawn(NpcPool *pool, Side side, float x, float y, float yaw,
     pool->vx[slot]          = 0.0f;
     pool->vy[slot]          = 0.0f;
     pool->yaw[slot]         = yaw;
-    pool->hp[slot]          = 100.0f;
+    pool->hp[slot]          = bomber ? 320.0f : 100.0f;
     pool->suppression[slot] = 0.0f;
-    pool->fire_cd[slot]     = 0.35f;
+    pool->fire_cd[slot]     = bomber ? 0.95f : 0.35f;
     pool->reload_t[slot]    = 0.0f;
     pool->anim_t[slot]      = (float)(slot & 7) * 0.4f;
     pool->flash_t[slot]     = 0.0f;
@@ -61,6 +63,9 @@ int npc_spawn(NpcPool *pool, Side side, float x, float y, float yaw,
     pool->state_t[slot]     = 0.0f;
     pool->cover_x[slot]     = x;
     pool->cover_y[slot]     = y;
+    pool->last_seen_x[slot] = x;
+    pool->last_seen_y[slot] = y;
+    pool->chase_t[slot]     = 0.0f;
     pool->dead_t[slot]      = 0.0f;
     pool->step_t[slot]      = 0.0f;
     pool->spotted_t[slot]   = 0.0f;
@@ -141,16 +146,26 @@ void npc_apply_damage(GameState *g, int idx, float dmg, float from_x, float from
         if (by_player) {
             g->player.kills++;
             if (headshot) g->player.headshots++;
-            game_award_score(g, headshot ? 150 : 100, headshot ? "HEADSHOT KILL +150" : "ENEMY KILLED +100");
+            bool killed_bomber = (p->is_bomber[idx] != 0);
+            if (killed_bomber) {
+                game_award_score(g, 250, "HEAVY BOMBER DOWN! +250");
+                g->player.shield = fminf(100.0f, g->player.shield + 30.0f);
+                g->player.ammo_res[WEAP_ROCKET] += 2;
+                if (g->player.grenades < 5) g->player.grenades++;
+            } else {
+                game_award_score(g, headshot ? 150 : 100, headshot ? "HEADSHOT KILL +150" : "ENEMY KILLED +100");
+            }
             g->player.kill_marker_t = 0.36f;
-            g->player.kill_popup_t = 2.2f;
+            g->player.kill_popup_t = 2.4f;
             if (g->player.streak_timer > 0.0f) g->player.streak_count++;
             else g->player.streak_count = 1;
             g->player.streak_timer = 5.5f;
 
             const char *enemy_tag = (g->cfg.mode == MODE_BATTLE_ROYALE) ? "RIVAL" :
                                     ((p->side[idx] == SIDE_ATTACKER) ? g->cfg.attacker.country : g->cfg.defender.country);
-            if (g->player.streak_count >= 3) {
+            if (killed_bomber) {
+                snprintf(g->player.kill_popup, sizeof(g->player.kill_popup), "HEAVY BOMBER DOWN! [%d]", g->player.kills);
+            } else if (g->player.streak_count >= 3) {
                 snprintf(g->player.kill_popup, sizeof(g->player.kill_popup), "TRIPLE KILL!  [%d]", g->player.kills);
             } else if (g->player.streak_count == 2) {
                 snprintf(g->player.kill_popup, sizeof(g->player.kill_popup), "DOUBLE KILL!  [%d]", g->player.kills);
@@ -160,7 +175,10 @@ void npc_apply_damage(GameState *g, int idx, float dmg, float from_x, float from
                 snprintf(g->player.kill_popup, sizeof(g->player.kill_popup), "ELIMINATED  [%d]", g->player.kills);
             }
             char fmsg[64];
-            if (headshot) {
+            if (killed_bomber) {
+                snprintf(fmsg, sizeof(fmsg), "HEAVY BOMBER KILLED! +30 SHIELD +2 ROCKETS");
+                game_push_feed(g, fmsg, fl_rgb(255, 206, 62));
+            } else if (headshot) {
                 snprintf(fmsg, sizeof(fmsg), "YOU [HEADSHOT] %s SOLDIER", enemy_tag);
                 game_push_feed(g, fmsg, fl_rgb(255, 198, 96));
             } else {
@@ -168,7 +186,7 @@ void npc_apply_damage(GameState *g, int idx, float dmg, float from_x, float from
                          enemy_tag, weapon_name_for_side(g->player.weapon, g->cfg.player_side));
                 game_push_feed(g, fmsg, fl_rgb(246, 152, 118));
             }
-            audio_play_2d(&g->audio, SFX_KILL_CHIME, 0.80f, headshot ? 1.28f : 1.0f, 9);
+            audio_play_2d(&g->audio, killed_bomber ? SFX_LOOT_LEGENDARY : SFX_KILL_CHIME, 0.86f, headshot ? 1.28f : 1.0f, 9);
         }
         return;
     }
@@ -176,7 +194,17 @@ void npc_apply_damage(GameState *g, int idx, float dmg, float from_x, float from
     float dx = from_x - p->x[idx];
     float dy = from_y - p->y[idx];
     p->yaw[idx] = atan2f(dy, dx);
-    if (p->state[idx] == AI_ADVANCE || p->state[idx] == AI_DEFEND) {
+    if (by_player) {
+        /* Smarter AI: immediately lock onto attacker's position & hunt them around corners! */
+        p->last_seen_x[idx] = from_x;
+        p->last_seen_y[idx] = from_y;
+        p->chase_t[idx] = 9.0f;
+        p->target_id[idx] = -2;
+        if (p->state[idx] == AI_ADVANCE || p->state[idx] == AI_DEFEND) {
+            p->state[idx] = AI_ENGAGE;
+            p->state_t[idx] = 0.0f;
+        }
+    } else if (p->state[idx] == AI_ADVANCE || p->state[idx] == AI_DEFEND) {
         if (map_find_cover(&g->map, p->x[idx], p->y[idx], from_x, from_y, 7.5f,
                            &p->cover_x[idx], &p->cover_y[idx])) {
             p->state[idx] = AI_SEEK_COVER;
@@ -209,7 +237,7 @@ int npc_raycast_hit(const NpcPool *pool, float x0, float y0, float dx, float dy,
                 float t = vx * dx + vy * dy;
                 if (t <= 0.15f || t >= best_t) continue;
                 float perp2 = (vx * vx + vy * vy) - t * t;
-                float rad = pool->crouching[i] ? 0.29f : 0.35f;
+                float rad = pool->is_bomber[i] ? 0.44f : (pool->crouching[i] ? 0.29f : 0.35f);
                 if (perp2 <= rad * rad) {
                     /* Support elevated platforms cleanly: allow generous vertical hit window */
                     float target_h = pool->crouching[i] ? 0.44f : 0.64f;
@@ -334,6 +362,25 @@ static void npc_fire_weapon(GameState *g, int i, float tx, float ty) {
     const ForceConfig *fc = (p->side[i] == SIDE_ATTACKER) ? &g->cfg.attacker : &g->cfg.defender;
     bool is_br = (g->cfg.mode == MODE_BATTLE_ROYALE);
 
+    /* HEAVY BOMBER / GRENADIER JUGGERNAUT: Fires real Rockets & Arcing Explosive Grenades! */
+    if (p->is_bomber[i]) {
+        float px = p->x[i], py = p->y[i];
+        float dx = tx - px, dy = ty - py;
+        float dist = sqrtf(dx * dx + dy * dy);
+        float base_ang = atan2f(dy, dx) + rng_range(&g->rng, -0.055f, 0.055f);
+        p->flash_t[i] = 0.14f;
+        p->fire_cd[i] = rng_range(&g->rng, 2.25f, 3.05f);
+        if (dist >= 8.5f && rng_f01(&g->rng) < 0.58f) {
+            game_fire_rocket(g, (Side)p->side[i], false, px, py, p->z[i] + 0.72f, base_ang, 0.02f);
+            audio_play_3d(&g->audio, SFX_ROCKET_FIRE, px, py, 1.05f, 8);
+        } else {
+            float spd = fl_clampf(dist * 0.78f, 5.2f, 15.5f);
+            game_throw_grenade(g, (Side)p->side[i], false, px, py, p->z[i] + 0.78f, base_ang, 0.30f, spd);
+            audio_play_3d(&g->audio, SFX_ROCKET_FIRE, px, py, 0.78f, 6);
+        }
+        return;
+    }
+
     p->fire_cd[i] = wd->fire_interval * rng_range(&g->rng, 1.05f, 1.55f);
     p->flash_t[i] = 0.08f;
     if (p->ammo[i] > 0) p->ammo[i]--;
@@ -446,6 +493,7 @@ void npc_update_all(GameState *g, float dt) {
         if (p->flash_t[i] > 0.0f) p->flash_t[i] -= dt;
         if (p->hurt_t[i] > 0.0f)  p->hurt_t[i] -= dt;
         if (p->spotted_t[i] > 0.0f) p->spotted_t[i] -= dt;
+        if (p->chase_t[i] > 0.0f)   p->chase_t[i] = fmaxf(0.0f, p->chase_t[i] - dt);
         if (p->suppression[i] > 0.0f) p->suppression[i] = fmaxf(0.0f, p->suppression[i] - dt * 0.22f);
         if (p->reload_t[i] > 0.0f) {
             p->reload_t[i] -= dt;
@@ -456,22 +504,28 @@ void npc_update_all(GameState *g, float dt) {
         float pdx = p->x[i] - g->player.x;
         float pdy = p->y[i] - g->player.y;
         float pdist2 = pdx * pdx + pdy * pdy;
-        bool close_duel = (pdist2 < 15.0f * 15.0f);
-        bool near_player = (pdist2 < 26.0f * 26.0f);
-        uint32_t think_period = close_duel ? 4u : (near_player ? 6u : 15u);
+        bool close_duel = (pdist2 < 18.0f * 18.0f);
+        bool near_player = (pdist2 < 32.0f * 32.0f);
+        uint32_t think_period = close_duel ? 3u : (near_player ? 6u : 15u);
 
         if ((tick + (uint32_t)i) % think_period == 0u) {
             p->target_obj[i] = choose_objective_for_side(g, (Side)p->side[i], p->squad[i]);
             float tx = 0.0f, ty = 0.0f;
-            float detect = (p->weapon[i] == WEAP_RIFLE) ? 30.0f : 24.0f;
+            float detect = p->is_bomber[i] ? 36.0f : ((p->weapon[i] == WEAP_RIFLE) ? 32.0f : 26.0f);
             int tid = find_visible_target(g, i, detect, &tx, &ty);
             p->target_id[i] = (int16_t)tid;
+            if (tid == -2 && g->player.alive) {
+                /* Lock onto player's live coordinates so we actively chase if they duck behind cover! */
+                p->last_seen_x[i] = g->player.x;
+                p->last_seen_y[i] = g->player.y;
+                p->chase_t[i] = 8.5f;
+            }
 
-            if (p->hp[i] < 28.0f && p->suppression[i] > 0.6f && !is_br) {
+            if (p->hp[i] < 24.0f && !p->is_bomber[i] && p->suppression[i] > 0.65f && !is_br) {
                 p->state[i] = AI_RETREAT;
                 p->state_t[i] = 0.0f;
             } else if (tid != -1) {
-                if (p->suppression[i] > 0.52f && p->state[i] != AI_SEEK_COVER && p->state[i] != AI_IN_COVER) {
+                if (!p->is_bomber[i] && p->suppression[i] > 0.58f && p->state[i] != AI_SEEK_COVER && p->state[i] != AI_IN_COVER) {
                     if (map_find_cover(&g->map, p->x[i], p->y[i], tx, ty, 7.0f, &p->cover_x[i], &p->cover_y[i])) {
                         p->state[i] = AI_SEEK_COVER;
                         p->state_t[i] = 0.0f;
@@ -481,6 +535,10 @@ void npc_update_all(GameState *g, float dt) {
                 } else if (p->state[i] != AI_SEEK_COVER && p->state[i] != AI_IN_COVER) {
                     p->state[i] = AI_ENGAGE;
                 }
+            } else if (p->chase_t[i] > 0.0f && g->player.alive &&
+                       (is_br || p->side[i] != (uint8_t)g->cfg.player_side)) {
+                /* Smarter AI: actively hunt player's last seen corner instead of forgetting them! */
+                p->state[i] = AI_ENGAGE;
             } else {
                 if (p->state[i] == AI_ENGAGE || (p->state[i] == AI_IN_COVER && p->state_t[i] > 3.2f)) {
                     p->state[i] = (p->side[i] == SIDE_ATTACKER || is_br) ? AI_ADVANCE : AI_DEFEND;
@@ -591,24 +649,52 @@ void npc_update_all(GameState *g, float dt) {
                     float dy = ty - p->y[i];
                     float dist = sqrtf(dx * dx + dy * dy);
                     p->yaw[i] = atan2f(dy, dx);
-                    if (p->weapon[i] == WEAP_RIFLE && dist > 12.0f) {
+                    if (p->weapon[i] == WEAP_RIFLE && !p->is_bomber[i] && dist > 16.0f) {
                         p->crouching[i] = 1;
                     } else {
-                        float phase = sinf(p->state_t[i] * 2.2f + (float)i);
-                        float strafe = (phase >= 0.0f ? 1.0f : -1.0f) * (dist < 11.0f ? 1.15f : 0.72f);
-                        float adv = (p->weapon[i] == WEAP_SMG && dist > 6.5f) ? 0.65f : 0.0f;
+                        float phase = sinf(p->state_t[i] * 2.4f + (float)i);
+                        float strafe = (phase >= 0.0f ? 1.0f : -1.0f) * (dist < 11.0f ? 1.25f : 0.80f);
+                        float adv = 0.0f;
+                        if (p->is_bomber[i]) adv = (dist > 9.0f) ? 1.10f : (dist < 5.0f ? -0.45f : 0.25f);
+                        else if (p->weapon[i] == WEAP_SMG || p->weapon[i] == WEAP_SHOTGUN) adv = (dist > 5.0f) ? 1.45f : 0.20f;
+                        else if (dist > 8.5f) adv = 0.72f;
                         want_vx = (dx / (dist + 0.01f)) * adv + (-dy / (dist + 0.01f)) * strafe;
                         want_vy = (dy / (dist + 0.01f)) * adv + ( dx / (dist + 0.01f)) * strafe;
                     }
                     if (p->fire_cd[i] <= 0.0f && p->reload_t[i] <= 0.0f) {
-                        if (dist > 5.0f && dist < 13.0f && (tick & 31u) == 0u && rng_f01(&g->rng) < 0.04f) {
+                        if (!p->is_bomber[i] && dist > 4.8f && dist < 14.5f && (tick & 31u) == 0u && rng_f01(&g->rng) < 0.08f) {
                             game_throw_grenade(g, (Side)p->side[i], false,
-                                               p->x[i], p->y[i], p->z[i] + 0.62f, p->yaw[i], 0.24f,
-                                               fl_clampf(dist * 0.72f, 4.5f, 8.8f));
-                            p->fire_cd[i] = 1.2f;
+                                               p->x[i], p->y[i], p->z[i] + 0.62f, p->yaw[i], 0.26f,
+                                               fl_clampf(dist * 0.76f, 4.8f, 10.5f));
+                            p->fire_cd[i] = 1.25f;
                         } else {
                             npc_fire_weapon(g, i, tx, ty);
                         }
+                    }
+                } else if (p->chase_t[i] > 0.0f && g->player.alive &&
+                           (is_br || p->side[i] != (uint8_t)g->cfg.player_side)) {
+                    /* Active Corner-Chasing Pursuit! Hunt the player around buildings & flush cover! */
+                    float cdx = p->last_seen_x[i] - p->x[i];
+                    float cdy = p->last_seen_y[i] - p->y[i];
+                    float cd = sqrtf(cdx * cdx + cdy * cdy);
+                    if (cd < 1.35f) {
+                        /* Reached last-seen corner: pivot straight toward live player to sweep the corner! */
+                        p->last_seen_x[i] = fl_lerpf(p->last_seen_x[i], g->player.x, 0.65f);
+                        p->last_seen_y[i] = fl_lerpf(p->last_seen_y[i], g->player.y, 0.65f);
+                        cdx = p->last_seen_x[i] - p->x[i];
+                        cdy = p->last_seen_y[i] - p->y[i];
+                        cd = sqrtf(cdx * cdx + cdy * cdy) + 0.01f;
+                    }
+                    float chase_spd = p->is_bomber[i] ? (move_speed * 1.10f) : (move_speed * 1.34f);
+                    want_vx = (cdx / (cd + 0.01f)) * chase_spd;
+                    want_vy = (cdy / (cd + 0.01f)) * chase_spd;
+                    p->yaw[i] = atan2f(want_vy, want_vx);
+                    /* Toss flushing grenade around corners while chasing! */
+                    if (cd > 4.5f && cd < 13.5f && p->fire_cd[i] <= 0.0f && (tick & 31u) == 0u && rng_f01(&g->rng) < 0.10f) {
+                        game_throw_grenade(g, (Side)p->side[i], false,
+                                           p->x[i], p->y[i], p->z[i] + 0.65f, p->yaw[i], 0.30f,
+                                           fl_clampf(cd * 0.78f, 5.0f, 11.0f));
+                        p->fire_cd[i] = 2.0f;
                     }
                 } else {
                     p->state[i] = (p->side[i] == SIDE_ATTACKER || is_br) ? AI_ADVANCE : AI_DEFEND;

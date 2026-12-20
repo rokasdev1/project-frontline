@@ -62,6 +62,9 @@ static KeyCode map_mac_keycode(unsigned short kc) {
         case 20: return KEY_3;
         case 21: return KEY_4;
         case 23: return KEY_5;
+        case 22: return KEY_6;
+        case 26: return KEY_7;
+        case 34: return KEY_I;
         case 53: return KEY_ESC;
         case 36: return KEY_ENTER;
         case 76: return KEY_ENTER;

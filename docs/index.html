@@ -30,7 +30,7 @@
     </div>
   </div>
   <div id="bar">
-    <div><span class="pill">1-5</span> Weapons (5:RPG) &nbsp;<span class="pill">F</span> Class Gadget &nbsp;<span class="pill">Q</span> Spot/Horn &nbsp;<span class="pill">X</span> Arty &nbsp;<span class="pill">C</span> Drop &nbsp;<span class="pill">E</span> Jeep/Chest &nbsp;<span class="pill">V</span> Deploy Map &nbsp;<span class="pill">SHIFT</span> Crouch/Slide</div>
+    <div><span class="pill">DOUBLE-W</span> Sprint &nbsp;<span class="pill">I</span> Inspect &nbsp;<span class="pill">HOLD G</span> Aim Throw &nbsp;<span class="pill">1-7</span> Guns &nbsp;<span class="pill">E</span> Jeep/Chest &nbsp;<span class="pill">SHIFT</span> Crouch/Slide &nbsp;<span class="pill">V</span> Deploy</div>
     <div style="display:flex;gap:6px;align-items:center">
       <span class="pill" id="meta">WASM · 100% C11</span>
       <a class="btn" href="./legacy/">LEGACY BUILD</a>
@@ -55,10 +55,11 @@
     ShiftLeft: 12, ShiftRight: 12,
     ControlLeft: 13, ControlRight: 13,
     KeyC: 14, Space: 15,
-    Digit1: 16, Digit2: 17, Digit3: 18, Digit4: 19, Digit5: 20,
-    Escape: 21, Enter: 22,
-    ArrowUp: 23, ArrowDown: 24, ArrowLeft: 25, ArrowRight: 26,
-    Tab: 27, KeyM: 28, F11: 29, F12: 30
+    Digit1: 16, Digit2: 17, Digit3: 18, Digit4: 19, Digit5: 20, Digit6: 21, Digit7: 22,
+    KeyI: 23,
+    Escape: 24, Enter: 25,
+    ArrowUp: 26, ArrowDown: 27, ArrowLeft: 28, ArrowRight: 29,
+    Tab: 30, KeyM: 31, F11: 32, F12: 33
   };
 
   let wasm = null;
@@ -245,10 +246,10 @@
 
   async function boot() {
     try {
-      const resp = await fetch('frontline_v2.wasm?v=5', { cache: 'no-cache' });
+      const resp = await fetch('frontline_v2.wasm?v=6', { cache: 'no-cache' });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const bytes = await resp.arrayBuffer();
-      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · DENSE CITIES · DESTRUCTION · 4 CLASSES`;
+      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · 64 AI TEXTURES · BOMBERS · DESTRUCTION`;
 
       let memRef = null;
       const imports = makeWasiImports(() => memRef);

@@ -9,7 +9,9 @@ typedef enum {
     WEAP_PISTOL = 2,
     WEAP_MINIGUN = 3,
     WEAP_ROCKET = 4,
-    WEAP_COUNT = 5
+    WEAP_SHOTGUN = 5,   /* Chest-exclusive M1897 Trench Shotgun (8-pellet devastating CQB!) */
+    WEAP_STG44 = 6,     /* Chest-exclusive STG-44 / BAR Assault Rifle (hard-hitting precision auto!) */
+    WEAP_COUNT = 7
 } WeaponId;
 
 typedef struct {

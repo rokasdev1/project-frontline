@@ -220,10 +220,17 @@ typedef struct {
 
     WeaponId weapon;
     uint8_t weapon_rarity[WEAP_COUNT]; /* 0=Common, 1=Rare, 2=Epic, 3=Legendary! */
+    bool  weapon_unlocked[WEAP_COUNT]; /* Chests unlock brand-new Trench Shotgun & STG-44! */
     int   ammo_mag[WEAP_COUNT];
     int   ammo_res[WEAP_COUNT];
     int   grenades;
     float grenade_cd;
+    bool  grenade_cooking;     /* Holding G to charge precision long-range throw! */
+    float grenade_charge;      /* 0.0 (soft lob) .. 1.0 (full power hail-mary throw) */
+    float inspect_t;           /* CS:GO-style [I] weapon inspect animation timer! */
+    float w_last_tap_t;        /* Double-tap W to sprint timer */
+    bool  w_sprint_lock;       /* Active double-tap-W sprint state */
+    float speed_boost_t;       /* Special chest stim perk timer */
     float melee_t;
     float melee_cd;
     float suppression;

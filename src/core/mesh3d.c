@@ -96,6 +96,71 @@ static void rast_tri(const View3D *v, ProjV p0, ProjV p1, ProjV p2,
     }
 }
 
+/* Fast UV-textured Z-buffered triangle rasterizer sampling 128x128 Nano Banana 3 textures! */
+static void rast_tri_tex(const View3D *v, ProjV p0, float u0, float v0,
+                         ProjV p1, float u1, float v1,
+                         ProjV p2, float u2, float v2,
+                         const uint32_t *tex, uint32_t shade, uint32_t spec_boost,
+                         uint32_t tint, float dist_hint, bool apply_fog) {
+    float area = edge_fn(p0.sx, p0.sy, p1.sx, p1.sy, p2.sx, p2.sy);
+    if (fabsf(area) < 0.20f) return;
+    if (area < 0.0f) {
+        ProjV tp = p1; p1 = p2; p2 = tp;
+        float tu = u1; u1 = u2; u2 = tu;
+        float tv = v1; v1 = v2; v2 = tv;
+        area = -area;
+    }
+
+    int W = v->w, H = v->h;
+    int minx = fl_clampi((int)floorf(fminf(p0.sx, fminf(p1.sx, p2.sx))), 0, W - 1);
+    int maxx = fl_clampi((int)ceilf(fmaxf(p0.sx, fmaxf(p1.sx, p2.sx))),  0, W - 1);
+    int miny = fl_clampi((int)floorf(fminf(p0.sy, fminf(p1.sy, p2.sy))), 0, H - 1);
+    int maxy = fl_clampi((int)ceilf(fmaxf(p0.sy, fmaxf(p1.sy, p2.sy))),  0, H - 1);
+    if (minx > maxx || miny > maxy) return;
+
+    float inv_area = 1.0f / area;
+    float dx01 = p1.sx - p0.sx, dy01 = p1.sy - p0.sy;
+    float dx12 = p2.sx - p1.sx, dy12 = p2.sy - p1.sy;
+    float dx20 = p0.sx - p2.sx, dy20 = p0.sy - p2.sy;
+
+    uint32_t fog_t = 0;
+    if (apply_fog && dist_hint > 11.0f) {
+        float f = (dist_hint - 11.0f) * (256.0f / (M3D_MAX_DIST - 11.0f));
+        fog_t = (f >= 256.0f) ? 256u : (uint32_t)f;
+    }
+    uint32_t fog_col = v->fog_col;
+
+    for (int y = miny; y <= maxy; y++) {
+        float py = (float)y + 0.5f;
+        float px0 = (float)minx + 0.5f;
+        float w0 = (px0 - p1.sx) * dy12 - (py - p1.sy) * dx12;
+        float w1 = (px0 - p2.sx) * dy20 - (py - p2.sy) * dx20;
+        float w2 = (px0 - p0.sx) * dy01 - (py - p0.sy) * dx01;
+
+        uint32_t *fb_row = &v->fb[y * W];
+        uint16_t *zb_row = &v->zbuf[y * W];
+
+        for (int x = minx; x <= maxx; x++) {
+            if (w0 >= 0.0f && w1 >= 0.0f && w2 >= 0.0f) {
+                float b0 = w0 * inv_area, b1 = w1 * inv_area, b2 = w2 * inv_area;
+                uint16_t zq = m3d_encode_z(b0 * p0.tz + b1 * p1.tz + b2 * p2.tz);
+                if (zq < zb_row[x]) {
+                    int tu = ((int)((b0 * u0 + b1 * u1 + b2 * u2) * (float)TEX_SIZE)) & TEX_MASK;
+                    int tv = ((int)((b0 * v0 + b1 * v1 + b2 * v2) * (float)TEX_SIZE)) & TEX_MASK;
+                    uint32_t tc = tex[tv * TEX_SIZE + tu];
+                    if (tint) tc = fl_lerp_rgb(tc, tint, 118);
+                    tc = fl_shade(tc, shade);
+                    if (spec_boost) tc = add_spec(tc, spec_boost);
+                    if (fog_t) tc = fl_lerp_rgb(tc, fog_col, fog_t);
+                    fb_row[x] = tc;
+                    zb_row[x] = zq;
+                }
+            }
+            w0 += dy12; w1 += dy20; w2 += dy01;
+        }
+    }
+}
+
 /* Additive translucent glowing triangle (for Fortnite Loot Chest light pillars!) */
 static void rast_tri_glow(const View3D *v, ProjV p0, ProjV p1, ProjV p2, uint32_t col, uint32_t alpha256) {
     float area = edge_fn(p0.sx, p0.sy, p1.sx, p1.sy, p2.sx, p2.sy);
@@ -210,6 +275,65 @@ static void draw_entity_box(const View3D *v, float ex, float ey, float ez, float
 
         rast_tri(v, pc[i0], pc[i1], pc[i2], fcol, true, 0);
         rast_tri(v, pc[i0], pc[i2], pc[i3], fcol, true, 0);
+    }
+}
+
+/* Nano Banana 3 UV-Textured 3D Box with distinct Front (+X), Top (+Z), and Side textures! */
+static void draw_entity_box_tex(const View3D *v, float ex, float ey, float ez, float eyaw,
+                                float lx, float ly, float lz,
+                                float hx, float hy, float hz,
+                                float pitch_rad,
+                                TexId tex_side, TexId tex_front, TexId tex_top,
+                                uint32_t ambient_shade, uint32_t tint, float dist_hint, bool sheen) {
+    if (!v->assets) {
+        draw_entity_box(v, ex, ey, ez, eyaw, lx, ly, lz, hx, hy, hz, pitch_rad,
+                        fl_rgb(120, 120, 110), ambient_shade, tint, dist_hint);
+        return;
+    }
+    float cy = cosf(eyaw), sy = sinf(eyaw);
+    float cp = cosf(pitch_rad), sp = sinf(pitch_rad);
+
+    V3 wc[8];
+    ProjV pc[8];
+    const float sx_tbl[8] = {-1, 1, 1, -1, -1, 1, 1, -1};
+    const float sy_tbl[8] = {-1,-1,-1, -1,  1, 1, 1,  1};
+    const float sz_tbl[8] = {-1,-1, 1,  1, -1,-1, 1,  1};
+
+    for (int i = 0; i < 8; i++) {
+        float px = sx_tbl[i] * hx, py = sy_tbl[i] * hy, pz = sz_tbl[i] * hz;
+        float rx = px * cp + pz * sp + lx;
+        float ry = py + ly;
+        float rz = -px * sp + pz * cp + lz;
+        wc[i].x = ex + rx * cy - ry * sy;
+        wc[i].y = ey + rx * sy + ry * cy;
+        wc[i].z = ez + rz;
+        if (!project_world(v, wc[i], &pc[i])) return;
+    }
+
+    const float sun_x = 0.42f, sun_y = 0.36f, sun_z = 0.83f;
+    for (int f = 0; f < 6; f++) {
+        int i0 = BOX_QUADS[f][0], i1 = BOX_QUADS[f][1], i2 = BOX_QUADS[f][2], i3 = BOX_QUADS[f][3];
+        V3 ln = BOX_NORMALS[f];
+        float rnx = ln.x * cp + ln.z * sp, rny = ln.y, rnz = -ln.x * sp + ln.z * cp;
+        float wnx = rnx * cy - rny * sy, wny = rnx * sy + rny * cy, wnz = rnz;
+
+        float fcx = (wc[i0].x + wc[i2].x) * 0.5f;
+        float fcy = (wc[i0].y + wc[i2].y) * 0.5f;
+        float fcz = (wc[i0].z + wc[i2].z) * 0.5f;
+        if (wnx * (v->cam_x - fcx) + wny * (v->cam_y - fcy) + wnz * (v->cam_z - fcz) <= 0.0f) continue;
+
+        float ndotl = wnx * sun_x + wny * sun_y + wnz * sun_z;
+        float lit_f = 0.68f + 0.36f * fl_clampf(ndotl, -0.35f, 1.0f);
+        if (wnz > 0.7f) lit_f += 0.10f;
+        uint32_t shade = (uint32_t)fl_clampi((int)((float)ambient_shade * lit_f), 84, 256);
+        uint32_t spec = (sheen && ndotl > 0.58f) ? (uint32_t)((ndotl - 0.58f) * 80.0f) : 0u;
+
+        TexId tid = (f == 3) ? tex_front : ((f == 4) ? tex_top : tex_side);
+        const uint32_t *tex = v->assets->textures[tid];
+        rast_tri_tex(v, pc[i0], 0.02f, 0.98f, pc[i1], 0.98f, 0.98f, pc[i2], 0.98f, 0.02f,
+                     tex, shade, spec, tint, dist_hint, true);
+        rast_tri_tex(v, pc[i0], 0.02f, 0.98f, pc[i2], 0.98f, 0.02f, pc[i3], 0.02f, 0.02f,
+                     tex, shade, spec, tint, dist_hint, true);
     }
 }
 
@@ -366,7 +490,8 @@ static void draw_ground_shadow(const View3D *v, float wx, float wy, float wz, fl
 void mesh3d_draw_soldier(const View3D *v, float wx, float wy, float wz, float yaw,
                          Side side, SoldierPose pose, float anim_t,
                          uint32_t ambient_shade, uint32_t hurt_tint,
-                         bool friendly_marker, bool is_smg, bool helmet_off) {
+                         bool friendly_marker, bool is_smg, bool helmet_off,
+                         bool is_bomber, float hp_ratio) {
     float dx = wx - v->cam_x;
     float dy = wy - v->cam_y;
     float dist2 = dx * dx + dy * dy;
@@ -374,23 +499,27 @@ void mesh3d_draw_soldier(const View3D *v, float wx, float wy, float wz, float ya
     float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
     if (tz_c <= 0.25f || tz_c > M3D_MAX_DIST) return;
 
-    uint32_t tunic   = (side == SIDE_ATTACKER) ? fl_rgb(92, 110, 96)   : fl_rgb(150, 136, 82);
-    uint32_t tunic_d = (side == SIDE_ATTACKER) ? fl_rgb(72, 86, 76)    : fl_rgb(122, 108, 66);
-    uint32_t pants   = (side == SIDE_ATTACKER) ? fl_rgb(70, 80, 78)    : fl_rgb(116, 104, 66);
-    uint32_t helmet  = (side == SIDE_ATTACKER) ? fl_rgb(64, 74, 78)    : fl_rgb(104, 100, 62);
-    uint32_t boots   = (side == SIDE_ATTACKER) ? fl_rgb(32, 32, 36)    : fl_rgb(68, 46, 28);
-    uint32_t gear    = (side == SIDE_ATTACKER) ? fl_rgb(44, 40, 36)    : fl_rgb(86, 60, 34);
-    uint32_t accent  = (side == SIDE_ATTACKER) ? fl_rgb(204, 212, 208) : fl_rgb(220, 56, 48);
+    float sc = is_bomber ? 1.24f : 1.0f;
+    TexId tunic_tex = is_bomber ? TEX_SOLDIER_BOMBER :
+                      ((side == SIDE_ATTACKER) ? TEX_SOLDIER_GER : TEX_SOLDIER_POL);
+
+    uint32_t tunic   = is_bomber ? fl_rgb(68, 72, 74) : ((side == SIDE_ATTACKER) ? fl_rgb(92, 110, 96) : fl_rgb(150, 136, 82));
+    uint32_t pants   = is_bomber ? fl_rgb(52, 56, 58) : ((side == SIDE_ATTACKER) ? fl_rgb(70, 80, 78)  : fl_rgb(116, 104, 66));
+    uint32_t helmet  = is_bomber ? fl_rgb(46, 50, 54) : ((side == SIDE_ATTACKER) ? fl_rgb(64, 74, 78)  : fl_rgb(104, 100, 62));
+    uint32_t boots   = (side == SIDE_ATTACKER) ? fl_rgb(32, 32, 36) : fl_rgb(68, 46, 28);
+    uint32_t gear    = is_bomber ? fl_rgb(218, 174, 48) : ((side == SIDE_ATTACKER) ? fl_rgb(44, 40, 36) : fl_rgb(86, 60, 34));
+    uint32_t accent  = is_bomber ? fl_rgb(232, 72, 48) : ((side == SIDE_ATTACKER) ? fl_rgb(204, 212, 208) : fl_rgb(220, 56, 48));
     uint32_t skin    = fl_rgb(208, 166, 134);
     uint32_t hair    = fl_rgb(56, 42, 30);
     uint32_t wood    = fl_rgb(124, 78, 42);
     uint32_t steel   = fl_rgb(58, 64, 72);
 
     if (pose == POSE_DEAD) {
-        draw_entity_limb(v, wx, wy, wz, yaw, -0.34f, -0.05f, 0.05f, 0.042f, -0.04f, -0.04f, 0.06f, 0.055f, pants, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_limb(v, wx, wy, wz, yaw, -0.34f,  0.05f, 0.05f, 0.042f, -0.04f,  0.04f, 0.06f, 0.055f, pants, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_limb(v, wx, wy, wz, yaw, -0.02f,  0.00f, 0.07f, 0.092f,  0.26f,  0.00f, 0.08f, 0.105f, tunic, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_limb(v, wx, wy, wz, yaw,  0.26f,  0.00f, 0.08f, 0.062f,  0.38f,  0.00f, 0.08f, 0.058f, helmet_off ? skin : helmet, ambient_shade, hurt_tint, tz_c, !helmet_off);
+        draw_entity_limb(v, wx, wy, wz, yaw, -0.34f, -0.05f, 0.05f, 0.042f * sc, -0.04f, -0.04f, 0.06f, 0.055f * sc, pants, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_limb(v, wx, wy, wz, yaw, -0.34f,  0.05f, 0.05f, 0.042f * sc, -0.04f,  0.04f, 0.06f, 0.055f * sc, pants, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_box_tex(v, wx, wy, wz, yaw, 0.12f, 0.0f, 0.08f, 0.15f * sc, 0.11f * sc, 0.07f * sc, 0.0f,
+                            tunic_tex, tunic_tex, tunic_tex, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_limb(v, wx, wy, wz, yaw,  0.26f,  0.00f, 0.08f, 0.062f * sc,  0.38f,  0.00f, 0.08f, 0.058f * sc, helmet_off ? skin : helmet, ambient_shade, hurt_tint, tz_c, !helmet_off);
         return;
     }
 
@@ -400,61 +529,65 @@ void mesh3d_draw_soldier(const View3D *v, float wx, float wy, float wz, float ya
     float z_drop = crouch ? -0.20f : 0.0f;
 
     if (tz_c > 26.0f) {
-        /* Clean tapered cylindrical silhouette LOD at far distance (still organic, zero blocky cubes!) */
-        draw_entity_cyl(v, wx, wy, wz, wz + 0.42f + z_drop * 0.5f, 0.095f, 0.110f, yaw, pants, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_cyl(v, wx, wy, wz + 0.42f + z_drop * 0.5f, wz + 0.74f + z_drop, 0.105f, 0.132f, yaw, tunic, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_cyl(v, wx, wy, wz + 0.74f + z_drop, wz + 0.88f + z_drop, 0.058f, 0.062f, yaw, skin, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_cyl(v, wx, wy, wz, wz + 0.42f * sc + z_drop * 0.5f, 0.095f * sc, 0.110f * sc, yaw, pants, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_box_tex(v, wx, wy, wz, yaw, 0.0f, 0.0f, (0.58f * sc) + z_drop * 0.8f, 0.105f * sc, 0.135f * sc, 0.17f * sc, 0.0f,
+                            tunic_tex, tunic_tex, tunic_tex, ambient_shade, hurt_tint, tz_c, is_bomber);
+        draw_entity_cyl(v, wx, wy, wz + 0.74f * sc + z_drop, wz + 0.88f * sc + z_drop, 0.058f * sc, 0.062f * sc, yaw, skin, ambient_shade, hurt_tint, tz_c, false);
         if (!helmet_off) {
-            draw_entity_cyl(v, wx, wy, wz + 0.85f + z_drop, wz + 0.94f + z_drop, 0.096f, 0.052f, yaw, helmet, ambient_shade, hurt_tint, tz_c, true);
+            draw_entity_cyl(v, wx, wy, wz + 0.85f * sc + z_drop, wz + 0.94f * sc + z_drop, 0.096f * sc, 0.052f * sc, yaw, helmet, ambient_shade, hurt_tint, tz_c, true);
         }
         if (firing) {
-            draw_entity_limb(v, wx, wy, wz, yaw, 0.30f, 0.05f, 0.62f + z_drop, 0.025f, 0.46f, 0.05f, 0.62f + z_drop, 0.01f, fl_rgb(255, 224, 96), 256, 0, tz_c, false);
+            draw_entity_limb(v, wx, wy, wz, yaw, 0.30f, 0.05f, 0.62f * sc + z_drop, 0.025f, 0.46f, 0.05f, 0.62f * sc + z_drop, 0.01f, fl_rgb(255, 224, 96), 256, 0, tz_c, false);
         }
     } else {
-        draw_ground_shadow(v, wx, wy, wz, 0.26f);
+        draw_ground_shadow(v, wx, wy, wz, 0.28f * sc);
 
-        /* 1. Sculpted 2-Segment Articulated Legs (Thigh -> Knee -> Calf -> Boot!) */
-        float hip_z  = 0.43f + z_drop;
-        float knee_z = crouch ? 0.16f : 0.23f;
+        float hip_z  = 0.43f * sc + z_drop;
+        float knee_z = (crouch ? 0.16f : 0.23f) * sc;
         float lf_x =  stride * 0.16f;
         float rf_x = -stride * 0.16f;
         float lk_x =  stride * 0.11f + (crouch ? 0.12f : 0.03f);
         float rk_x = -stride * 0.11f + (crouch ? 0.06f : 0.03f);
 
-        /* Left & Right Thighs (tapered organic cylinders) */
-        draw_entity_limb(v, wx, wy, wz, yaw, 0.0f, -0.060f, hip_z, 0.056f, lk_x, -0.062f, knee_z, 0.044f, pants, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_limb(v, wx, wy, wz, yaw, 0.0f,  0.060f, hip_z, 0.056f, rk_x,  0.062f, knee_z, 0.044f, pants, ambient_shade, hurt_tint, tz_c, false);
-        /* Left & Right Calves + High Military Jackboots */
-        draw_entity_limb(v, wx, wy, wz, yaw, lk_x, -0.062f, knee_z, 0.042f, lf_x, -0.062f, 0.055f, 0.038f, boots, ambient_shade, hurt_tint, tz_c, true);
-        draw_entity_limb(v, wx, wy, wz, yaw, rk_x,  0.062f, knee_z, 0.042f, rf_x,  0.062f, 0.055f, 0.038f, boots, ambient_shade, hurt_tint, tz_c, true);
-        /* Foot/Toe Caps */
-        draw_entity_limb(v, wx, wy, wz, yaw, lf_x - 0.01f, -0.062f, 0.036f, 0.038f, lf_x + 0.08f, -0.062f, 0.028f, 0.028f, boots, ambient_shade, hurt_tint, tz_c, true);
-        draw_entity_limb(v, wx, wy, wz, yaw, rf_x - 0.01f,  0.062f, 0.036f, 0.038f, rf_x + 0.08f,  0.062f, 0.028f, 0.028f, boots, ambient_shade, hurt_tint, tz_c, true);
+        draw_entity_limb(v, wx, wy, wz, yaw, 0.0f, -0.065f * sc, hip_z, 0.058f * sc, lk_x, -0.065f * sc, knee_z, 0.045f * sc, pants, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_limb(v, wx, wy, wz, yaw, 0.0f,  0.065f * sc, hip_z, 0.058f * sc, rk_x,  0.065f * sc, knee_z, 0.045f * sc, pants, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_limb(v, wx, wy, wz, yaw, lk_x, -0.065f * sc, knee_z, 0.044f * sc, lf_x, -0.065f * sc, 0.055f, 0.040f * sc, boots, ambient_shade, hurt_tint, tz_c, true);
+        draw_entity_limb(v, wx, wy, wz, yaw, rk_x,  0.065f * sc, knee_z, 0.044f * sc, rf_x,  0.065f * sc, 0.055f, 0.040f * sc, boots, ambient_shade, hurt_tint, tz_c, true);
+        draw_entity_limb(v, wx, wy, wz, yaw, lf_x - 0.01f, -0.065f * sc, 0.036f, 0.038f * sc, lf_x + 0.08f, -0.065f * sc, 0.028f, 0.028f * sc, boots, ambient_shade, hurt_tint, tz_c, true);
+        draw_entity_limb(v, wx, wy, wz, yaw, rf_x - 0.01f,  0.065f * sc, 0.036f, 0.038f * sc, rf_x + 0.08f,  0.065f * sc, 0.028f, 0.028f * sc, boots, ambient_shade, hurt_tint, tz_c, true);
 
-        /* 2. Sculpted Contoured Humanoid Torso (Pelvis -> Tapered Waist -> Broad Chest + Shoulders) */
-        float waist_z = hip_z + 0.04f;
-        float chest_z = hip_z + 0.27f;
-        draw_entity_cyl(v, wx, wy, wz + hip_z - 0.03f, wz + waist_z + 0.08f, 0.105f, 0.096f, yaw, tunic_d, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_cyl(v, wx, wy, wz + waist_z + 0.06f, wz + chest_z + 0.04f, 0.098f, 0.128f, yaw, tunic, ambient_shade, hurt_tint, tz_c, false);
-        /* Broad Shoulder Yoke + Faction Collar Insignia */
-        draw_entity_limb(v, wx, wy, wz, yaw, 0.0f, -0.138f, chest_z, 0.050f, 0.0f, 0.138f, chest_z, 0.050f, tunic, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_cyl(v, wx, wy, wz + chest_z + 0.03f, wz + chest_z + 0.065f, 0.072f, 0.056f, yaw, accent, ambient_shade, hurt_tint, tz_c, false);
-        /* Tactical Leather Belt, Ammo Pouches & Cylindrical Field Pack */
-        draw_entity_cyl(v, wx, wy, wz + waist_z - 0.01f, wz + waist_z + 0.045f, 0.106f, 0.106f, yaw, gear, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_box(v, wx, wy, wz, yaw, -0.105f, 0.0f, waist_z + 0.15f, 0.042f, 0.080f, 0.092f, 0.0f, gear, ambient_shade, hurt_tint, tz_c);
+        /* 2. NANO BANANA 3 UV-TEXTURED SOLDIER TORSO (Wool Tunic + Y-Straps OR Bomber Juggernaut Steel Plate!) */
+        float waist_z = hip_z + 0.04f * sc;
+        float chest_z = hip_z + 0.27f * sc;
+        draw_entity_box_tex(v, wx, wy, wz, yaw, 0.0f, 0.0f, waist_z + 0.13f * sc,
+                            0.105f * sc, 0.135f * sc, 0.165f * sc, 0.0f,
+                            tunic_tex, tunic_tex, tunic_tex, ambient_shade, hurt_tint, tz_c, is_bomber);
+        if (is_bomber) {
+            draw_entity_box_tex(v, wx, wy, wz, yaw, 0.0f, -0.175f * sc, chest_z, 0.085f, 0.065f, 0.085f, 0.0f,
+                                TEX_SOLDIER_BOMBER, TEX_SOLDIER_BOMBER, TEX_HELMET_STEEL, ambient_shade, hurt_tint, tz_c, true);
+            draw_entity_box_tex(v, wx, wy, wz, yaw, 0.0f,  0.175f * sc, chest_z, 0.085f, 0.065f, 0.085f, 0.0f,
+                                TEX_SOLDIER_BOMBER, TEX_SOLDIER_BOMBER, TEX_HELMET_STEEL, ambient_shade, hurt_tint, tz_c, true);
+            draw_entity_box_tex(v, wx, wy, wz, yaw, -0.15f * sc, 0.0f, waist_z + 0.15f * sc, 0.07f, 0.11f, 0.14f, 0.0f,
+                                TEX_AMMO_CRATE, TEX_AMMO_CRATE, TEX_AMMO_CRATE, ambient_shade, hurt_tint, tz_c, false);
+        } else {
+            draw_entity_limb(v, wx, wy, wz, yaw, 0.0f, -0.145f, chest_z, 0.050f, 0.0f, 0.145f, chest_z, 0.050f, tunic, ambient_shade, hurt_tint, tz_c, false);
+            draw_entity_box_tex(v, wx, wy, wz, yaw, -0.12f, 0.0f, waist_z + 0.14f, 0.045f, 0.085f, 0.095f, 0.0f,
+                                TEX_JEEP_INTERIOR, TEX_JEEP_INTERIOR, TEX_JEEP_INTERIOR, ambient_shade, hurt_tint, tz_c, false);
+        }
+        draw_entity_cyl(v, wx, wy, wz + chest_z + 0.025f * sc, wz + chest_z + 0.060f * sc, 0.072f * sc, 0.056f * sc, yaw, accent, ambient_shade, hurt_tint, tz_c, false);
 
-        /* 3. Sculpted Articulated 2-Segment Arms (Shoulder -> Elbow -> Hand gripping weapon!) */
+        /* 3. Articulated Arms + Weapon (Heavy Bomber carries massive Grenade/Rocket Launcher!) */
         float aim_z = chest_z - 0.02f;
         float recoil_x = firing ? -0.025f : 0.0f;
-        /* Right trigger arm */
-        draw_entity_limb(v, wx, wy, wz, yaw, 0.00f,  0.135f, chest_z, 0.044f, 0.09f,  0.142f, aim_z - 0.08f, 0.036f, tunic, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_limb(v, wx, wy, wz, yaw, 0.09f,  0.142f, aim_z - 0.08f, 0.035f, 0.16f + recoil_x, 0.055f, aim_z - 0.02f, 0.028f, skin, ambient_shade, hurt_tint, tz_c, false);
-        /* Left support arm */
-        draw_entity_limb(v, wx, wy, wz, yaw, 0.00f, -0.135f, chest_z, 0.044f, 0.12f, -0.115f, aim_z - 0.07f, 0.036f, tunic, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_limb(v, wx, wy, wz, yaw, 0.12f, -0.115f, aim_z - 0.07f, 0.035f, 0.27f + recoil_x, 0.035f, aim_z - 0.01f, 0.028f, skin, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_limb(v, wx, wy, wz, yaw, 0.00f,  0.140f * sc, chest_z, 0.044f * sc, 0.09f * sc,  0.148f * sc, aim_z - 0.08f, 0.036f * sc, tunic, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_limb(v, wx, wy, wz, yaw, 0.09f * sc,  0.148f * sc, aim_z - 0.08f, 0.035f * sc, 0.17f * sc + recoil_x, 0.058f, aim_z - 0.02f, 0.028f * sc, skin, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_limb(v, wx, wy, wz, yaw, 0.00f, -0.140f * sc, chest_z, 0.044f * sc, 0.12f * sc, -0.120f * sc, aim_z - 0.07f, 0.036f * sc, tunic, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_limb(v, wx, wy, wz, yaw, 0.12f * sc, -0.120f * sc, aim_z - 0.07f, 0.035f * sc, 0.28f * sc + recoil_x, 0.038f, aim_z - 0.01f, 0.028f * sc, skin, ambient_shade, hurt_tint, tz_c, false);
 
-        /* Sculpted Round-Barrel 3D Weapon */
-        if (is_smg) {
+        if (is_bomber) {
+            draw_entity_limb(v, wx, wy, wz, yaw, 0.04f + recoil_x, 0.06f, aim_z + 0.04f, 0.044f, 0.56f + recoil_x, 0.06f, aim_z + 0.04f, 0.048f, fl_rgb(76, 86, 62), ambient_shade, 0, tz_c, true);
+            draw_entity_limb(v, wx, wy, wz, yaw, 0.54f + recoil_x, 0.06f, aim_z + 0.04f, 0.062f, 0.68f + recoil_x, 0.06f, aim_z + 0.04f, 0.022f, gear, 250, 0, tz_c, true);
+        } else if (is_smg) {
             draw_entity_limb(v, wx, wy, wz, yaw, 0.10f + recoil_x, 0.05f, aim_z, 0.022f, 0.42f + recoil_x, 0.05f, aim_z, 0.013f, steel, ambient_shade, 0, tz_c, true);
             draw_entity_limb(v, wx, wy, wz, yaw, 0.28f + recoil_x, 0.05f, aim_z - 0.01f, 0.013f, 0.29f + recoil_x, 0.05f, aim_z - 0.13f, 0.011f, steel, ambient_shade, 0, tz_c, true);
         } else {
@@ -462,38 +595,40 @@ void mesh3d_draw_soldier(const View3D *v, float wx, float wy, float wz, float ya
             draw_entity_limb(v, wx, wy, wz, yaw, 0.32f + recoil_x, 0.05f, aim_z + 0.008f, 0.012f, 0.54f + recoil_x, 0.05f, aim_z + 0.008f, 0.009f, steel, ambient_shade, 0, tz_c, true);
         }
         if (firing) {
-            float mz_x = is_smg ? 0.46f : 0.56f;
-            draw_entity_limb(v, wx, wy, wz, yaw, mz_x, 0.05f, aim_z + 0.008f, 0.038f, mz_x + 0.14f, 0.05f, aim_z + 0.008f, 0.006f, fl_rgb(255, 224, 96), 256, 0, tz_c, false);
-            draw_entity_limb(v, wx, wy, wz, yaw, mz_x + 0.03f, 0.00f, aim_z + 0.008f, 0.018f, mz_x + 0.03f, 0.10f, aim_z + 0.008f, 0.018f, fl_rgb(255, 248, 196), 256, 0, tz_c, false);
+            float mz_x = is_bomber ? 0.70f : (is_smg ? 0.46f : 0.56f);
+            draw_entity_limb(v, wx, wy, wz, yaw, mz_x, 0.05f, aim_z + 0.02f, 0.042f, mz_x + 0.16f, 0.05f, aim_z + 0.02f, 0.006f, fl_rgb(255, 224, 96), 256, 0, tz_c, false);
         }
 
-        /* 4. Sculpted Rounded Humanoid Head (Neck -> Jaw -> Cheek -> Brow) + Pop-Off Steel Helmet! */
-        float head_base = chest_z + 0.06f;
-        draw_entity_cyl(v, wx, wy, wz + head_base, wz + head_base + 0.05f, 0.048f, 0.064f, yaw, skin, ambient_shade, hurt_tint, tz_c, false);
-        draw_entity_cyl(v, wx, wy, wz + head_base + 0.05f, wz + head_base + 0.135f, 0.066f, 0.062f, yaw, skin, ambient_shade, hurt_tint, tz_c, false);
-        /* Visor/eye shadow line for crisp facial readability */
-        draw_entity_box(v, wx, wy, wz, yaw, 0.060f, 0.0f, head_base + 0.095f, 0.008f, 0.042f, 0.012f, 0.0f, fl_rgb(48, 36, 28), ambient_shade, hurt_tint, tz_c);
-
+        /* 4. Sculpted Head + Nano Banana 3 Textured Steel Helmet! */
+        float head_base = chest_z + 0.055f * sc;
+        draw_entity_cyl(v, wx, wy, wz + head_base, wz + head_base + 0.05f * sc, 0.048f * sc, 0.064f * sc, yaw, skin, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_cyl(v, wx, wy, wz + head_base + 0.05f * sc, wz + head_base + 0.135f * sc, 0.066f * sc, 0.062f * sc, yaw, skin, ambient_shade, hurt_tint, tz_c, false);
+        draw_entity_box(v, wx, wy, wz, yaw, 0.060f * sc, 0.0f, head_base + 0.095f * sc, 0.008f, 0.044f * sc, 0.013f, 0.0f, fl_rgb(48, 36, 28), ambient_shade, hurt_tint, tz_c);
         if (!helmet_off) {
-            if (side == SIDE_ATTACKER) {
-                /* M35 Stahlhelm: flared steel skirt + domed metallic crown */
-                draw_entity_cyl(v, wx, wy, wz + head_base + 0.085f, wz + head_base + 0.130f, 0.100f, 0.088f, yaw, helmet, ambient_shade, hurt_tint, tz_c, true);
-                draw_entity_cyl(v, wx, wy, wz + head_base + 0.130f, wz + head_base + 0.185f, 0.088f, 0.042f, yaw, helmet, ambient_shade, hurt_tint, tz_c, true);
-            } else {
-                /* Polish wz. 31 helmet: wide sloped brim + tapered dome */
-                draw_entity_cyl(v, wx, wy, wz + head_base + 0.098f, wz + head_base + 0.128f, 0.112f, 0.086f, yaw, helmet, ambient_shade, hurt_tint, tz_c, true);
-                draw_entity_cyl(v, wx, wy, wz + head_base + 0.128f, wz + head_base + 0.186f, 0.086f, 0.040f, yaw, helmet, ambient_shade, hurt_tint, tz_c, true);
-            }
+            draw_entity_box_tex(v, wx, wy, wz, yaw, 0.0f, 0.0f, head_base + 0.145f * sc,
+                                0.088f * sc, 0.088f * sc, 0.055f * sc, 0.0f,
+                                TEX_HELMET_STEEL, TEX_HELMET_STEEL, TEX_HELMET_STEEL, ambient_shade, hurt_tint, tz_c, true);
         } else {
-            /* Bare hair crown after headshot helmet pop! */
-            draw_entity_cyl(v, wx, wy, wz + head_base + 0.125f, wz + head_base + 0.165f, 0.066f, 0.042f, yaw, hair, ambient_shade, hurt_tint, tz_c, false);
+            draw_entity_cyl(v, wx, wy, wz + head_base + 0.125f * sc, wz + head_base + 0.165f * sc, 0.066f * sc, 0.042f * sc, yaw, hair, ambient_shade, hurt_tint, tz_c, false);
         }
     }
 
-    /* Subtle green friendly chevron above teammates */
-    if (friendly_marker && tz_c < 34.0f) {
+    if (is_bomber && !friendly_marker) {
         ProjV top_p;
-        if (project_world(v, (V3){wx, wy, wz + 1.08f + z_drop}, &top_p)) {
+        if (project_world(v, (V3){wx, wy, wz + 1.24f * sc + z_drop}, &top_p)) {
+            int cx = (int)top_p.sx, cy = (int)top_p.sy - 6;
+            int bw = 34;
+            if (cx > bw && cx < v->w - bw && cy > 14 && cy < v->h - 10) {
+                int fill = (int)(fl_clampf(hp_ratio, 0.0f, 1.0f) * (float)(bw - 2));
+                for (int yy = cy - 3; yy <= cy + 2; yy++)
+                    for (int xx = cx - bw / 2; xx < cx + bw / 2; xx++) v->fb[yy * v->w + xx] = fl_rgb(24, 14, 14);
+                for (int yy = cy - 2; yy <= cy + 1; yy++)
+                    for (int xx = cx - bw / 2 + 1; xx < cx - bw / 2 + 1 + fill; xx++) v->fb[yy * v->w + xx] = fl_rgb(246, 76, 46);
+            }
+        }
+    } else if (friendly_marker && tz_c < 34.0f) {
+        ProjV top_p;
+        if (project_world(v, (V3){wx, wy, wz + 1.08f * sc + z_drop}, &top_p)) {
             int cx = (int)top_p.sx, cy = (int)top_p.sy - 5;
             uint16_t zq = m3d_encode_z(top_p.tz);
             if (cx > 5 && cx < v->w - 5 && cy > 5 && cy < v->h - 5 && zq < v->zbuf[cy * v->w + cx]) {
@@ -507,7 +642,7 @@ void mesh3d_draw_soldier(const View3D *v, float wx, float wy, float wz, float ya
 }
 
 /* ============================================================================
-   2. FORTNITE-STYLE GLOWING 3D LOOT CHESTS + RARITY LIGHT PILLAR!
+   2. NANO BANANA 3 ORNATE 3D LOOT CHESTS + ANIMATED LID + RARITY LIGHT PILLAR!
    ============================================================================ */
 void mesh3d_draw_loot_crate(const View3D *v, const LootCrate *cr, uint32_t ambient_shade) {
     if (!cr->active) return;
@@ -519,52 +654,45 @@ void mesh3d_draw_loot_crate(const View3D *v, const LootCrate *cr, uint32_t ambie
     if (tz_c <= 0.25f || tz_c > M3D_MAX_DIST) return;
 
     float pulse = 0.5f + 0.5f * sinf(v->time * 5.2f + cr->x);
-    uint32_t chest_body = fl_rgb(186, 146, 48);
-    uint32_t chest_trim = fl_rgb(246, 206, 86);
-    uint32_t chest_dark = fl_rgb(112, 82, 26);
-    uint32_t rar_col    = game_rarity_color(cr->rarity);
+    uint32_t rar_col = game_rarity_color(cr->rarity);
+    TexId body_tex = (cr->rarity >= RARITY_EPIC) ? TEX_CHEST_LEGEND : TEX_CHEST_FRONT;
+    TexId lid_tex  = (cr->rarity >= RARITY_LEGENDARY) ? TEX_CHEST_LEGEND : TEX_CHEST_LID;
 
     if (!cr->opened) {
-        /* Shimmering warm golden highlight on unopened Fortnite chests! */
-        uint32_t glow = add_spec(chest_trim, (uint32_t)(pulse * 48.0f));
-        draw_ground_shadow(v, cr->x, cr->y, cr->z, 0.38f);
-        draw_entity_box(v, cr->x, cr->y, cr->z, 0.35f, 0.0f, 0.0f, 0.18f, 0.30f, 0.20f, 0.18f, 0.0f, chest_body, 250, 0, tz_c);
-        /* Golden corner bands + gleaming front clasp */
-        draw_entity_box(v, cr->x, cr->y, cr->z, 0.35f, 0.0f, 0.0f, 0.37f, 0.32f, 0.22f, 0.055f, 0.0f, glow, 256, 0, tz_c);
-        draw_entity_box(v, cr->x, cr->y, cr->z, 0.35f, 0.0f, 0.21f, 0.29f, 0.06f, 0.03f, 0.07f, 0.0f, fl_rgb(255, 242, 168), 256, 0, tz_c);
-        /* Subtle pulsing beacon halo above closed chest so players spot them across streets! */
+        draw_ground_shadow(v, cr->x, cr->y, cr->z, 0.42f);
+        draw_entity_box_tex(v, cr->x, cr->y, cr->z, 0.35f, 0.0f, 0.0f, 0.20f, 0.34f, 0.24f, 0.20f, 0.0f,
+                            body_tex, body_tex, lid_tex, 250, 0, tz_c, true);
+        draw_entity_box_tex(v, cr->x, cr->y, cr->z, 0.35f, 0.0f, 0.0f, 0.43f, 0.36f, 0.25f, 0.065f, 0.0f,
+                            lid_tex, body_tex, lid_tex, 256, 0, tz_c, true);
         ProjV b0, b1, t0, t1;
         float w_b = 0.16f + pulse * 0.06f;
-        if (project_world(v, (V3){cr->x - v->plane_x * w_b, cr->y - v->plane_y * w_b, cr->z + 0.40f}, &b0) &&
-            project_world(v, (V3){cr->x + v->plane_x * w_b, cr->y + v->plane_y * w_b, cr->z + 0.40f}, &b1) &&
-            project_world(v, (V3){cr->x - v->plane_x * w_b * 0.4f, cr->y - v->plane_y * w_b * 0.4f, cr->z + 1.45f + pulse * 0.25f}, &t0) &&
-            project_world(v, (V3){cr->x + v->plane_x * w_b * 0.4f, cr->y + v->plane_y * w_b * 0.4f, cr->z + 1.45f + pulse * 0.25f}, &t1)) {
-            uint32_t a = (uint32_t)(54 + pulse * 44.0f);
+        if (project_world(v, (V3){cr->x - v->plane_x * w_b, cr->y - v->plane_y * w_b, cr->z + 0.48f}, &b0) &&
+            project_world(v, (V3){cr->x + v->plane_x * w_b, cr->y + v->plane_y * w_b, cr->z + 0.48f}, &b1) &&
+            project_world(v, (V3){cr->x - v->plane_x * w_b * 0.4f, cr->y - v->plane_y * w_b * 0.4f, cr->z + 1.55f + pulse * 0.25f}, &t0) &&
+            project_world(v, (V3){cr->x + v->plane_x * w_b * 0.4f, cr->y + v->plane_y * w_b * 0.4f, cr->z + 1.55f + pulse * 0.25f}, &t1)) {
+            uint32_t a = (uint32_t)(52 + pulse * 44.0f);
             rast_tri_glow(v, b0, b1, t1, fl_rgb(255, 214, 78), a);
             rast_tri_glow(v, b0, t1, t0, fl_rgb(255, 214, 78), a);
         }
     } else {
-        /* Opened chest: dark hollow base + lid swung dramatically backwards! */
-        draw_ground_shadow(v, cr->x, cr->y, cr->z, 0.38f);
-        draw_entity_box(v, cr->x, cr->y, cr->z, 0.35f, 0.0f, 0.0f, 0.16f, 0.30f, 0.20f, 0.16f, 0.0f, chest_dark, ambient_shade, 0, tz_c);
-        /* Glowing rarity core inside chest */
+        draw_ground_shadow(v, cr->x, cr->y, cr->z, 0.42f);
+        draw_entity_box_tex(v, cr->x, cr->y, cr->z, 0.35f, 0.0f, 0.0f, 0.18f, 0.34f, 0.24f, 0.18f, 0.0f,
+                            body_tex, body_tex, TEX_SCORCH_RUBBLE, ambient_shade, 0, tz_c, false);
         if (cr->beam_t > 0.0f) {
-            draw_entity_box(v, cr->x, cr->y, cr->z, 0.35f, 0.0f, 0.0f, 0.31f, 0.24f, 0.14f, 0.03f, 0.0f, rar_col, 256, 0, tz_c);
+            draw_entity_box(v, cr->x, cr->y, cr->z, 0.35f, 0.0f, 0.0f, 0.34f, 0.26f, 0.16f, 0.03f, 0.0f, rar_col, 256, 0, tz_c);
         }
-        /* Animated swinging lid */
         float ang = cr->open_anim * 1.45f;
-        float lid_y = -0.18f - sinf(ang) * 0.14f;
-        float lid_z = 0.36f + sinf(ang) * 0.18f;
-        draw_entity_box(v, cr->x, cr->y, cr->z, 0.35f, 0.0f, lid_y, lid_z, 0.31f, 0.18f, 0.045f, -ang, chest_trim, ambient_shade, 0, tz_c);
-
-        /* Towering Fortnite Rarity Light Pillar shooting up into the sky! */
+        float lid_y = -0.20f - sinf(ang) * 0.14f;
+        float lid_z = 0.40f + sinf(ang) * 0.18f;
+        draw_entity_box_tex(v, cr->x, cr->y, cr->z, 0.35f, 0.0f, lid_y, lid_z, 0.35f, 0.20f, 0.05f, -ang,
+                            lid_tex, lid_tex, lid_tex, ambient_shade, 0, tz_c, true);
         if (cr->beam_t > 0.0f) {
             float fade = fl_clampf(cr->beam_t / 1.2f, 0.0f, 1.0f);
             float bw = 0.18f + (1.0f - fade) * 0.08f;
             float bh = 4.6f * (0.35f + 0.65f * cr->open_anim);
             ProjV b0, b1, t0, t1;
-            if (project_world(v, (V3){cr->x - v->plane_x * bw, cr->y - v->plane_y * bw, cr->z + 0.32f}, &b0) &&
-                project_world(v, (V3){cr->x + v->plane_x * bw, cr->y + v->plane_y * bw, cr->z + 0.32f}, &b1) &&
+            if (project_world(v, (V3){cr->x - v->plane_x * bw, cr->y - v->plane_y * bw, cr->z + 0.36f}, &b0) &&
+                project_world(v, (V3){cr->x + v->plane_x * bw, cr->y + v->plane_y * bw, cr->z + 0.36f}, &b1) &&
                 project_world(v, (V3){cr->x - v->plane_x * bw * 0.65f, cr->y - v->plane_y * bw * 0.65f, cr->z + bh}, &t0) &&
                 project_world(v, (V3){cr->x + v->plane_x * bw * 0.65f, cr->y + v->plane_y * bw * 0.65f, cr->z + bh}, &t1)) {
                 uint32_t alpha = (uint32_t)(fade * 145.0f);
@@ -769,15 +897,19 @@ typedef struct {
     float ox, oy, oz;
     float cp, sp;
     float cy, sy;
+    float cr, sr;
     float fov_x, fov_y;
     uint32_t ambient;
 } VmRig;
 
 static inline bool vm_project(const View3D *v, const VmRig *rig, V3 local, V3 *out_cam, ProjV *out_p) {
-    float y1 = local.y * rig->cp - local.z * rig->sp;
-    float z1 = local.y * rig->sp + local.z * rig->cp;
-    float x2 = local.x * rig->cy + z1 * rig->sy;
-    float z2 = -local.x * rig->sy + z1 * rig->cy;
+    /* Optional weapon roll (for CS:GO-style [I] Weapon Inspect!) */
+    float rx = local.x * rig->cr - local.y * rig->sr;
+    float ry = local.x * rig->sr + local.y * rig->cr;
+    float y1 = ry * rig->cp - local.z * rig->sp;
+    float z1 = ry * rig->sp + local.z * rig->cp;
+    float x2 = rx * rig->cy + z1 * rig->sy;
+    float z2 = -rx * rig->sy + z1 * rig->cy;
 
     out_cam->x = rig->ox + x2;
     out_cam->y = rig->oy + y1;
@@ -823,6 +955,36 @@ static void vm_emit_quad(const View3D *v, const VmRig *rig,
     rast_tri(v, p0, p2, p3, fcol, true, 0);
 }
 
+static void vm_emit_quad_tex(const View3D *v, const VmRig *rig,
+                             V3 c0, V3 c1, V3 c2, V3 c3,
+                             ProjV p0, ProjV p1, ProjV p2, ProjV p3,
+                             TexId tid, uint32_t tint, float spec_strength) {
+    V3 a = {c1.x - c0.x, c1.y - c0.y, c1.z - c0.z};
+    V3 b = {c2.x - c0.x, c2.y - c0.y, c2.z - c0.z};
+    V3 n = {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x};
+    float len = sqrtf(n.x * n.x + n.y * n.y + n.z * n.z);
+    if (len < 1e-6f) return;
+    n.x /= len; n.y /= len; n.z /= len;
+
+    float fcx = (c0.x + c1.x + c2.x + c3.x) * 0.25f;
+    float fcy = (c0.y + c1.y + c2.y + c3.y) * 0.25f;
+    float fcz = (c0.z + c1.z + c2.z + c3.z) * 0.25f;
+    if (n.x * (-fcx) + n.y * (-fcy) + n.z * (-fcz) <= 0.0f) return;
+
+    float ndl = n.x * (-0.36f) + n.y * 0.80f + n.z * (-0.48f);
+    float lit_f = 0.66f + 0.36f * fl_clampf(ndl, -0.35f, 1.0f);
+    uint32_t sh = (uint32_t)fl_clampi((int)((float)rig->ambient * lit_f), 90, 256);
+    uint32_t spec = 0u;
+    if (spec_strength > 0.0f && ndl > 0.48f) {
+        float sp = (ndl - 0.48f) * (1.0f / 0.52f);
+        spec = (uint32_t)fl_clampi((int)(sp * sp * spec_strength * 95.0f), 0, 105);
+    }
+    const uint32_t *tex = v->assets->textures[tid];
+    rast_tri_tex(v, p0, 0.04f, 0.96f, p1, 0.96f, 0.96f, p2, 0.96f, 0.04f, tex, sh, spec, tint, 0.0f, false);
+    rast_tri_tex(v, p0, 0.04f, 0.96f, p2, 0.96f, 0.04f, p3, 0.04f, 0.04f, tex, sh, spec, tint, 0.0f, false);
+}
+
+/* FIXED OUTWARD WINDING: eliminates see-through Pistol & makes all 3D viewmodels 100% solid! */
 static void vm_taper(const View3D *v, const VmRig *rig,
                      float x0, float y0, float z0, float hx0, float hy0,
                      float x1, float y1, float z1, float hx1, float hy1,
@@ -839,12 +1001,41 @@ static void vm_taper(const View3D *v, const VmRig *rig,
         if (!vm_project(v, rig, lv[i], &cv[i], &pv[i])) return;
     }
     static const int Q[6][4] = {
-        {0, 1, 2, 3}, {5, 4, 7, 6}, {4, 0, 3, 7},
-        {1, 5, 6, 2}, {3, 2, 6, 7}, {4, 5, 1, 0}
+        {0, 3, 2, 1}, {5, 6, 7, 4}, {4, 7, 3, 0},
+        {1, 2, 6, 5}, {3, 7, 6, 2}, {4, 0, 1, 5}
     };
     for (int f = 0; f < 6; f++) {
         int a = Q[f][0], b = Q[f][1], c = Q[f][2], d = Q[f][3];
         vm_emit_quad(v, rig, cv[a], cv[b], cv[c], cv[d], pv[a], pv[b], pv[c], pv[d], col, spec, false);
+    }
+}
+
+static void vm_taper_tex(const View3D *v, const VmRig *rig,
+                         float x0, float y0, float z0, float hx0, float hy0,
+                         float x1, float y1, float z1, float hx1, float hy1,
+                         TexId tid, uint32_t tint, float spec) {
+    if (!v->assets) {
+        vm_taper(v, rig, x0, y0, z0, hx0, hy0, x1, y1, z1, hx1, hy1, tint ? tint : fl_rgb(100, 100, 100), spec);
+        return;
+    }
+    V3 lv[8] = {
+        {x0 - hx0, y0 - hy0, z0}, {x0 + hx0, y0 - hy0, z0},
+        {x0 + hx0, y0 + hy0, z0}, {x0 - hx0, y0 + hy0, z0},
+        {x1 - hx1, y1 - hy1, z1}, {x1 + hx1, y1 - hy1, z1},
+        {x1 + hx1, y1 + hy1, z1}, {x1 - hx1, y1 + hy1, z1}
+    };
+    V3 cv[8];
+    ProjV pv[8];
+    for (int i = 0; i < 8; i++) {
+        if (!vm_project(v, rig, lv[i], &cv[i], &pv[i])) return;
+    }
+    static const int Q[6][4] = {
+        {0, 3, 2, 1}, {5, 6, 7, 4}, {4, 7, 3, 0},
+        {1, 2, 6, 5}, {3, 7, 6, 2}, {4, 0, 1, 5}
+    };
+    for (int f = 0; f < 6; f++) {
+        int a = Q[f][0], b = Q[f][1], c = Q[f][2], d = Q[f][3];
+        vm_emit_quad_tex(v, rig, cv[a], cv[b], cv[c], cv[d], pv[a], pv[b], pv[c], pv[d], tid, tint, spec);
     }
 }
 
@@ -919,6 +1110,20 @@ void mesh3d_draw_viewmodel(const View3D *v, const GameState *g, uint32_t ambient
     float bz = (pl->aiming ? 0.42f : 0.47f) - pl->recoil_pitch * 0.72f;
     float pitch = pl->recoil_pitch * 2.1f;
     float yaw   = pl->aiming ? 0.0f : -0.075f;
+    float roll  = 0.0f;
+
+    /* CS:GO-Style Smooth 2.6s Weapon Inspect Animation ([I] key)! */
+    if (pl->inspect_t > 0.0f && !pl->aiming && pl->reload_t <= 0.0f) {
+        float u = 1.0f - (pl->inspect_t / 2.6f); /* 0 -> 1 */
+        float env = sinf(u * FL_PI);
+        float twist = sinf(u * FL_TAU);
+        bx   -= env * 0.09f;
+        by   += env * 0.065f;
+        bz   -= env * 0.05f;
+        yaw  += env * 0.72f + twist * 0.24f;
+        pitch += env * 0.16f - twist * 0.10f;
+        roll  = env * 0.34f + twist * 0.42f;
+    }
 
     if (pl->weapon == WEAP_MINIGUN) {
         bx = (pl->aiming ? 0.11f : 0.185f) + bob_x * 0.6f;
@@ -945,6 +1150,7 @@ void mesh3d_draw_viewmodel(const View3D *v, const GameState *g, uint32_t ambient
         .ox = bx, .oy = by, .oz = bz,
         .cp = cosf(pitch), .sp = sinf(pitch),
         .cy = cosf(yaw),   .sy = sinf(yaw),
+        .cr = cosf(roll),  .sr = sinf(roll),
         .fov_x = (float)v->w * 0.64f,
         .fov_y = (float)v->h * 1.12f,
         .ambient = ambient_shade
@@ -959,17 +1165,19 @@ void mesh3d_draw_viewmodel(const View3D *v, const GameState *g, uint32_t ambient
     uint32_t skin     = fl_rgb(204, 160, 128);
     uint32_t sleeve   = (g->cfg.player_side == SIDE_ATTACKER) ? fl_rgb(88, 104, 88) : fl_rgb(136, 124, 76);
 
-    /* Apply gleaming Fortnite Weapon Rarity metallic finishes! */
     uint8_t rar = pl->weapon_rarity[pl->weapon];
+    TexId metal_tex = (rar >= RARITY_LEGENDARY) ? TEX_GUN_GOLD : TEX_GUN_METAL;
+    /* Classy anodized steel finish for Rare/Epic (never neon plastic!) + Engraved Gold for Legendary */
+    uint32_t metal_tint = (rar == RARITY_RARE) ? fl_rgb(72, 102, 138) :
+                          (rar == RARITY_EPIC ? fl_rgb(108, 72, 134) : 0u);
     if (rar == RARITY_RARE) {
-        steel    = fl_rgb(76, 128, 188);
-        steel_lt = fl_rgb(122, 182, 244);
+        steel    = fl_rgb(72, 92, 116);
+        steel_lt = fl_rgb(102, 128, 158);
     } else if (rar == RARITY_EPIC) {
-        steel    = fl_rgb(142, 76, 194);
-        steel_lt = fl_rgb(198, 124, 246);
-        steel_dk = fl_rgb(56, 36, 76);
+        steel    = fl_rgb(92, 68, 114);
+        steel_lt = fl_rgb(126, 94, 152);
+        steel_dk = fl_rgb(48, 36, 58);
     } else if (rar == RARITY_LEGENDARY) {
-        /* Gleaming 24K Brushed Gold Legendary Finish! */
         steel    = fl_rgb(228, 178, 52);
         steel_lt = fl_rgb(255, 226, 114);
         steel_dk = fl_rgb(154, 112, 26);
@@ -982,6 +1190,7 @@ void mesh3d_draw_viewmodel(const View3D *v, const GameState *g, uint32_t ambient
             .ox = 0.16f - mu * 0.34f, .oy = -0.08f + mu * 0.04f, .oz = 0.46f + mu * 0.12f,
             .cp = cosf(-0.15f), .sp = sinf(-0.15f),
             .cy = cosf(-0.85f + mu * 1.45f), .sy = sinf(-0.85f + mu * 1.45f),
+            .cr = 1.0f, .sr = 0.0f,
             .fov_x = rig.fov_x, .fov_y = rig.fov_y, .ambient = ambient_shade
         };
         vm_taper(v, &mrig, 0.0f, 0.0f, -0.02f, 0.008f, 0.022f, 0.0f, 0.006f, 0.26f, 0.002f, 0.004f, fl_rgb(206, 214, 222), 1.4f);
@@ -992,10 +1201,10 @@ void mesh3d_draw_viewmodel(const View3D *v, const GameState *g, uint32_t ambient
     }
 
     if (pl->weapon == WEAP_RIFLE) {
-        vm_taper(v, &rig, 0.0f, -0.058f, -0.34f, 0.024f, 0.052f, 0.0f, -0.028f, -0.14f, 0.018f, 0.026f, wood_dk, 0.25f);
-        vm_taper(v, &rig, 0.0f, -0.028f, -0.14f, 0.019f, 0.026f, 0.0f, -0.010f,  0.04f, 0.024f, 0.030f, wood,    0.30f);
-        vm_taper(v, &rig, 0.0f, -0.010f,  0.04f, 0.023f, 0.027f, 0.0f,  0.004f,  0.29f, 0.016f, 0.017f, wood,    0.30f);
-        vm_taper(v, &rig, 0.0f,  0.018f,  0.05f, 0.017f, 0.012f, 0.0f,  0.017f,  0.24f, 0.014f, 0.010f, wood_dk, 0.20f);
+        vm_taper_tex(v, &rig, 0.0f, -0.058f, -0.34f, 0.024f, 0.052f, 0.0f, -0.028f, -0.14f, 0.018f, 0.026f, TEX_GUN_WOOD, 0, 0.25f);
+        vm_taper_tex(v, &rig, 0.0f, -0.028f, -0.14f, 0.019f, 0.026f, 0.0f, -0.010f,  0.04f, 0.024f, 0.030f, TEX_GUN_WOOD, 0, 0.30f);
+        vm_taper_tex(v, &rig, 0.0f, -0.010f,  0.04f, 0.023f, 0.027f, 0.0f,  0.004f,  0.29f, 0.016f, 0.017f, TEX_GUN_WOOD, 0, 0.30f);
+        vm_taper_tex(v, &rig, 0.0f,  0.018f,  0.05f, 0.017f, 0.012f, 0.0f,  0.017f,  0.24f, 0.014f, 0.010f, TEX_GUN_WOOD, 0, 0.20f);
 
         vm_tube(v, &rig, 0.0f, 0.024f, -0.09f, 0.018f, 0.0f, 0.024f,  0.06f, 0.018f, 8, 0.2f, steel_dk, 1.1f, false);
         vm_tube(v, &rig, 0.0f, 0.024f,  0.06f, 0.013f, 0.0f, 0.024f,  0.46f, 0.009f, 8, 0.2f, steel,    1.25f, false);
@@ -1045,17 +1254,18 @@ void mesh3d_draw_viewmodel(const View3D *v, const GameState *g, uint32_t ambient
 
         if (pl->flash_t > 0.0f) vm_muzzle_flash(v, &rig, 0.0f, 0.018f, 0.42f, 0.075f, g->battle_time * 51.0f);
     } else if (pl->weapon == WEAP_PISTOL) {
+        /* Solid UV-Textured P08 Luger / VIS Sidearm (FIXED winding -> ZERO see-through!) */
         vm_tube(v, &rig, 0.0f, 0.030f, 0.05f, 0.012f, 0.0f, 0.030f, 0.21f, 0.0085f, 8, 0.0f, steel, 1.35f, false);
         vm_taper(v, &rig, 0.0f, 0.042f, 0.188f, 0.003f, 0.008f, 0.0f, 0.044f, 0.204f, 0.002f, 0.009f, steel_dk, 1.0f);
-        vm_taper(v, &rig, 0.0f, 0.022f, -0.055f, 0.018f, 0.018f, 0.0f, 0.024f, 0.075f, 0.016f, 0.015f, steel, 1.25f);
-        vm_taper(v, &rig, 0.0f, 0.038f, -0.052f, 0.014f, 0.005f, 0.0f, 0.036f, 0.068f, 0.011f, 0.004f, steel_lt, 1.4f);
+        vm_taper_tex(v, &rig, 0.0f, 0.022f, -0.055f, 0.018f, 0.018f, 0.0f, 0.024f, 0.075f, 0.016f, 0.015f, metal_tex, metal_tint, 1.35f);
+        vm_taper_tex(v, &rig, 0.0f, 0.038f, -0.052f, 0.014f, 0.005f, 0.0f, 0.036f, 0.068f, 0.011f, 0.004f, metal_tex, metal_tint, 1.4f);
         vm_tube(v, &rig, -0.022f, 0.032f, -0.022f, 0.009f, 0.022f, 0.032f, -0.022f, 0.009f, 6, 0.0f, steel_dk, 1.2f, false);
         vm_taper(v, &rig, -0.008f, 0.045f, -0.046f, 0.003f, 0.005f, -0.008f, 0.045f, -0.038f, 0.003f, 0.005f, steel_dk, 0.9f);
         vm_taper(v, &rig,  0.008f, 0.045f, -0.046f, 0.003f, 0.005f,  0.008f, 0.045f, -0.038f, 0.003f, 0.005f, steel_dk, 0.9f);
-        vm_taper(v, &rig, 0.0f, 0.004f, -0.045f, 0.014f, 0.010f, 0.0f, 0.008f, 0.065f, 0.012f, 0.008f, steel_dk, 1.0f);
+        vm_taper_tex(v, &rig, 0.0f, 0.004f, -0.045f, 0.014f, 0.010f, 0.0f, 0.008f, 0.065f, 0.012f, 0.008f, metal_tex, metal_tint, 1.0f);
         vm_taper(v, &rig, 0.0f, -0.026f, -0.005f, 0.006f, 0.003f, 0.0f, -0.026f, 0.042f, 0.006f, 0.003f, steel_dk, 0.9f);
         vm_taper(v, &rig, 0.0f, -0.022f,  0.040f, 0.005f, 0.016f, 0.0f,  0.004f, 0.046f, 0.005f, 0.004f, steel_dk, 0.9f);
-        vm_taper(v, &rig, 0.0f, -0.092f, -0.088f, 0.016f, 0.022f, 0.0f, -0.006f, -0.035f, 0.016f, 0.020f, wood, 0.35f);
+        vm_taper_tex(v, &rig, 0.0f, -0.092f, -0.088f, 0.016f, 0.022f, 0.0f, -0.006f, -0.035f, 0.016f, 0.020f, TEX_GUN_WOOD, 0, 0.35f);
         vm_taper(v, &rig, 0.0f, -0.100f, -0.094f, 0.018f, 0.006f, 0.0f, -0.092f, -0.088f, 0.017f, 0.006f, steel_dk, 0.9f);
 
         vm_tube(v, &rig, 0.004f, -0.065f, -0.072f, 0.026f, -0.004f, -0.032f, -0.048f, 0.025f, 6, 0.0f, skin, 0.0f, false);
@@ -1063,6 +1273,36 @@ void mesh3d_draw_viewmodel(const View3D *v, const GameState *g, uint32_t ambient
         vm_tube(v, &rig, -0.085f, -0.16f, -0.18f, 0.036f, -0.018f, -0.064f, -0.06f, 0.028f, 8, 0.0f, sleeve, 0.1f, false);
 
         if (pl->flash_t > 0.0f) vm_muzzle_flash(v, &rig, 0.0f, 0.030f, 0.245f, 0.058f, g->battle_time * 43.0f);
+    } else if (pl->weapon == WEAP_SHOTGUN) {
+        /* CHEST-EXCLUSIVE M1897 TRENCH SHOTGUN: Walnut Stock + Heat-Shielded Steel Barrel + Pump Forend! */
+        float pump = (pl->fire_cd > 0.25f) ? sinf(fl_clampf((pl->fire_cd - 0.25f) / 0.45f, 0.0f, 1.0f) * FL_PI) * 0.07f : 0.0f;
+        vm_taper_tex(v, &rig, 0.0f, -0.060f, -0.34f, 0.025f, 0.054f, 0.0f, -0.026f, -0.12f, 0.020f, 0.028f, TEX_GUN_WOOD, 0, 0.30f);
+        vm_taper_tex(v, &rig, 0.0f,  0.008f, -0.12f, 0.024f, 0.030f, 0.0f,  0.010f,  0.07f, 0.023f, 0.028f, metal_tex, metal_tint, 1.35f);
+        /* Heavy top shotgun barrel + perforated heat shield + lower tubular shell magazine */
+        vm_tube(v, &rig, 0.0f, 0.028f, 0.06f, 0.017f, 0.0f, 0.028f, 0.44f, 0.015f, 10, 0.0f, steel, 1.4f, false);
+        vm_tube(v, &rig, 0.0f, 0.002f, 0.06f, 0.014f, 0.0f, 0.002f, 0.40f, 0.013f, 8,  0.0f, steel_dk, 1.2f, false);
+        /* Chunky ribbed walnut pump forend (slides back after every blast!) */
+        vm_taper_tex(v, &rig, 0.0f, -0.002f, 0.14f - pump, 0.023f, 0.022f, 0.0f, -0.002f, 0.29f - pump, 0.023f, 0.022f, TEX_GUN_WOOD, 0, 0.35f);
+        vm_taper(v, &rig, 0.0f, 0.044f, 0.42f, 0.003f, 0.007f, 0.0f, 0.044f, 0.435f, 0.003f, 0.007f, brass, 1.4f);
+        vm_tube(v, &rig, -0.030f, -0.026f, 0.18f - pump, 0.027f, 0.005f, -0.018f, 0.22f - pump, 0.025f, 6, 0.0f, skin, 0.0f, false);
+        vm_tube(v, &rig, -0.15f, -0.15f, -0.04f, 0.044f, -0.035f, -0.034f, 0.17f - pump, 0.032f, 8, 0.0f, sleeve, 0.1f, false);
+        if (pl->flash_t > 0.0f) vm_muzzle_flash(v, &rig, 0.0f, 0.028f, 0.48f, 0.12f, g->battle_time * 41.0f);
+    } else if (pl->weapon == WEAP_STG44) {
+        /* CHEST-EXCLUSIVE STG-44 ASSAULT RIFLE: Stamped Gunmetal Receiver + Iconic Curved Banana Mag! */
+        vm_taper_tex(v, &rig, 0.0f, -0.045f, -0.32f, 0.022f, 0.046f, 0.0f, -0.012f, -0.12f, 0.020f, 0.026f, TEX_GUN_WOOD, 0, 0.30f);
+        vm_taper_tex(v, &rig, 0.0f,  0.010f, -0.12f, 0.022f, 0.030f, 0.0f,  0.012f,  0.16f, 0.020f, 0.026f, metal_tex, metal_tint, 1.4f);
+        /* Handguard shroud + upper gas tube + barrel + hooded front sight */
+        vm_taper_tex(v, &rig, 0.0f,  0.012f,  0.16f, 0.018f, 0.020f, 0.0f,  0.014f,  0.34f, 0.015f, 0.017f, metal_tex, metal_tint, 1.25f);
+        vm_tube(v, &rig, 0.0f, 0.032f, 0.16f, 0.010f, 0.0f, 0.032f, 0.36f, 0.009f, 8, 0.0f, steel_dk, 1.3f, false);
+        vm_tube(v, &rig, 0.0f, 0.016f, 0.34f, 0.011f, 0.0f, 0.016f, 0.48f, 0.009f, 8, 0.0f, steel, 1.4f, false);
+        vm_tube(v, &rig, 0.0f, 0.042f, 0.44f, 0.013f, 0.0f, 0.042f, 0.46f, 0.013f, 8, 0.0f, steel_dk, 1.1f, false);
+        /* Iconic curved 30-round STG-44 banana magazine + pistol grip */
+        vm_taper_tex(v, &rig, 0.0f, -0.095f, 0.11f, 0.012f, 0.022f, 0.0f, -0.015f, 0.09f, 0.013f, 0.022f, metal_tex, metal_tint, 1.2f);
+        vm_taper_tex(v, &rig, 0.0f, -0.175f, 0.145f, 0.011f, 0.020f, 0.0f, -0.095f, 0.11f, 0.012f, 0.022f, metal_tex, metal_tint, 1.2f);
+        vm_taper_tex(v, &rig, 0.0f, -0.098f, -0.09f, 0.015f, 0.020f, 0.0f, -0.018f, -0.06f, 0.016f, 0.020f, TEX_GUN_WOOD, 0, 0.3f);
+        vm_tube(v, &rig, -0.028f, -0.025f, 0.21f, 0.026f, 0.006f, -0.015f, 0.25f, 0.024f, 6, 0.0f, skin, 0.0f, false);
+        vm_tube(v, &rig, -0.14f, -0.14f, -0.03f, 0.044f, -0.034f, -0.030f, 0.20f, 0.032f, 8, 0.0f, sleeve, 0.1f, false);
+        if (pl->flash_t > 0.0f) vm_muzzle_flash(v, &rig, 0.0f, 0.016f, 0.51f, 0.088f, g->battle_time * 49.0f);
     } else if (pl->weapon == WEAP_ROCKET) {
         /* 3D PANZERFAUST 60 / PIAT ANTI-TANK & WALL-BREACHER LAUNCHER! */
         uint32_t pf_olive = (rar > 0) ? steel : fl_rgb(138, 128, 92);
@@ -1134,42 +1374,39 @@ void mesh3d_draw_vehicle(const View3D *v, const Vehicle *veh, uint32_t ambient_s
     float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
     if (tz_c <= 0.35f || tz_c > M3D_MAX_DIST + 12.0f) return;
 
-    uint32_t olive    = fl_rgb(86, 102, 70);
     uint32_t olive_dk = fl_rgb(58, 70, 48);
-    uint32_t tire     = fl_rgb(28, 30, 32);
-    uint32_t rim      = fl_rgb(112, 118, 92);
-    uint32_t seat     = fl_rgb(138, 114, 78);
     uint32_t steel    = fl_rgb(56, 60, 64);
-    uint32_t lamp     = fl_rgb(255, 242, 178);
-    uint32_t star     = fl_rgb(232, 232, 224);
 
-    draw_ground_shadow(v, veh->x, veh->y, veh->z, 0.92f);
+    draw_ground_shadow(v, veh->x, veh->y, veh->z, 0.96f);
 
-    /* Main Jeep lower tub + sloped hood + front grille & steel bumper */
-    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw, -0.05f, 0.0f, 0.34f, 0.92f, 0.48f, 0.16f, 0.0f, olive, ambient_shade, 0, tz_c);
-    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.52f, 0.0f, 0.54f, 0.38f, 0.36f, 0.12f, 0.0f, olive, ambient_shade, 0, tz_c);
-    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.90f, 0.0f, 0.45f, 0.04f, 0.42f, 0.14f, 0.0f, olive_dk, ambient_shade, 0, tz_c);
+    /* NANO BANANA 3 UV-TEXTURED WWII SCOUT JEEP!
+       Main Riveted Armor Tub + Hood w/ White Star + Iconic 7-Slot Radiator Grille & Round Headlights! */
+    draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->yaw, -0.05f, 0.0f, 0.34f, 0.92f, 0.48f, 0.16f, 0.0f,
+                        TEX_JEEP_BODY, TEX_JEEP_GRILLE, TEX_JEEP_BODY, ambient_shade, 0, tz_c, true);
+    draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->yaw,  0.52f, 0.0f, 0.54f, 0.39f, 0.38f, 0.13f, 0.0f,
+                        TEX_JEEP_BODY, TEX_JEEP_GRILLE, TEX_JEEP_BODY, ambient_shade, 0, tz_c, true);
     draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.98f, 0.0f, 0.25f, 0.06f, 0.52f, 0.05f, 0.0f, steel, ambient_shade, 0, tz_c);
-    /* Glowing twin round headlights + white hood star */
-    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.92f, -0.28f, 0.50f, 0.04f, 0.07f, 0.07f, 0.0f, lamp, 256, 0, tz_c);
-    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.92f,  0.28f, 0.50f, 0.04f, 0.07f, 0.07f, 0.0f, lamp, 256, 0, tz_c);
-    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.52f,  0.00f, 0.67f, 0.14f, 0.14f, 0.01f, 0.0f, star, ambient_shade, 0, tz_c);
 
-    /* Open-air steel windshield frame + canvas seats + rear cargo/spare wheel */
+    /* Open-air steel windshield frame + textured tan canvas seats + spare knobby tire! */
     draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.14f, -0.44f, 0.78f, 0.03f, 0.03f, 0.22f, -0.22f, olive_dk, ambient_shade, 0, tz_c);
     draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.14f,  0.44f, 0.78f, 0.03f, 0.03f, 0.22f, -0.22f, olive_dk, ambient_shade, 0, tz_c);
     draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw,  0.08f,  0.00f, 0.98f, 0.03f, 0.46f, 0.03f,  0.0f,  olive_dk, ambient_shade, 0, tz_c);
-    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw, -0.35f,  0.00f, 0.54f, 0.14f, 0.42f, 0.18f,  0.0f,  seat, ambient_shade, 0, tz_c);
-    draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw, -0.98f,  0.00f, 0.46f, 0.09f, 0.20f, 0.20f,  0.0f,  tire, ambient_shade, 0, tz_c);
+    draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->yaw, -0.35f, 0.00f, 0.54f, 0.16f, 0.42f, 0.18f, 0.0f,
+                        TEX_JEEP_INTERIOR, TEX_JEEP_INTERIOR, TEX_JEEP_INTERIOR, ambient_shade, 0, tz_c, false);
+    draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->yaw, -0.98f, 0.00f, 0.46f, 0.09f, 0.21f, 0.21f, 0.0f,
+                        TEX_JEEP_TIRE, TEX_JEEP_TIRE, TEX_JEEP_TIRE, ambient_shade, 0, tz_c, false);
     /* Mounted hood .30 cal MG */
     draw_entity_limb(v, veh->x, veh->y, veh->z, veh->yaw, 0.24f, 0.22f, 0.64f, 0.025f, 0.92f, 0.22f, 0.68f, 0.015f, steel, ambient_shade, 0, tz_c, true);
 
-    /* 4 Chunky Off-Road Rubber Tires + Olive Hubcaps */
+    /* 4 Chunky Textured Off-Road Tires + Olive Steel Hubcaps! */
     const float wx_off[4] = { 0.62f,  0.62f, -0.60f, -0.60f };
     const float wy_off[4] = {-0.50f,  0.50f, -0.50f,  0.50f };
     for (int w = 0; w < 4; w++) {
-        draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw, wx_off[w], wy_off[w], 0.22f, 0.22f, 0.10f, 0.22f, 0.0f, tire, ambient_shade, 0, tz_c);
-        draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw, wx_off[w], wy_off[w] * 1.08f, 0.22f, 0.10f, 0.04f, 0.10f, 0.0f, rim, ambient_shade, 0, tz_c);
+        draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->yaw, wx_off[w], wy_off[w], 0.22f, 0.21f, 0.09f, 0.21f, 0.0f,
+                            TEX_JEEP_TIRE, TEX_JEEP_TIRE, TEX_JEEP_TIRE, ambient_shade, 0, tz_c, false);
+        float rim_y = wy_off[w] + ((wy_off[w] > 0.0f) ? 0.095f : -0.095f);
+        draw_entity_box(v, veh->x, veh->y, veh->z, veh->yaw, wx_off[w], rim_y, 0.22f, 0.09f, 0.015f, 0.09f, 0.0f,
+                        olive_dk, ambient_shade, 0, tz_c);
     }
 }
 
@@ -1180,39 +1417,37 @@ void mesh3d_draw_vehicle_cockpit(const View3D *v, const GameState *g, const Vehi
         if (v->zbuf[i] < 80) v->zbuf[i] = 80;
     }
 
-    /* Slight suspension bounce & head-turn parallax relative to Jeep frame */
     float bounce = sinf(g->player.bob_phase) * 0.008f * g->player.bob_amp;
     VmRig rig = {
         .ox = 0.0f, .oy = -0.18f - bounce, .oz = 0.42f,
         .cp = cosf(-g->player.pitch * 0.45f), .sp = sinf(-g->player.pitch * 0.45f),
         .cy = cosf(-g->player.veh_look_yaw * 0.85f), .sy = sinf(-g->player.veh_look_yaw * 0.85f),
+        .cr = 1.0f, .sr = 0.0f,
         .fov_x = (float)v->w * 0.62f,
         .fov_y = (float)v->h * 1.08f,
         .ambient = ambient_shade
     };
 
-    uint32_t olive    = fl_rgb(86, 102, 70);
-    uint32_t olive_lt = fl_rgb(108, 126, 88);
     uint32_t olive_dk = fl_rgb(52, 64, 44);
     uint32_t steel    = fl_rgb(56, 62, 68);
     uint32_t wheel_c  = fl_rgb(30, 32, 34);
     uint32_t skin     = fl_rgb(204, 160, 128);
     uint32_t sleeve   = (g->cfg.player_side == SIDE_ATTACKER) ? fl_rgb(88, 104, 88) : fl_rgb(136, 124, 76);
 
-    /* 1. Olive-Drab Sloped Jeep Hood & Side Fenders extending out front */
-    vm_taper(v, &rig, 0.0f, -0.02f, 0.16f, 0.34f, 0.05f, 0.0f, -0.03f, 0.72f, 0.25f, 0.04f, olive, 0.4f);
-    vm_taper(v, &rig, -0.34f, -0.04f, 0.22f, 0.09f, 0.03f, -0.30f, -0.05f, 0.68f, 0.08f, 0.03f, olive_lt, 0.4f);
-    vm_taper(v, &rig,  0.34f, -0.04f, 0.22f, 0.09f, 0.03f,  0.30f, -0.05f, 0.68f, 0.08f, 0.03f, olive_lt, 0.4f);
+    /* 1. Nano Banana 3 UV-Textured Riveted Military Jeep Hood & Fenders! */
+    vm_taper_tex(v, &rig, 0.0f, -0.02f, 0.16f, 0.34f, 0.05f, 0.0f, -0.03f, 0.72f, 0.25f, 0.04f, TEX_JEEP_BODY, 0, 0.55f);
+    vm_taper_tex(v, &rig, -0.34f, -0.04f, 0.22f, 0.09f, 0.03f, -0.30f, -0.05f, 0.68f, 0.08f, 0.03f, TEX_JEEP_BODY, 0, 0.45f);
+    vm_taper_tex(v, &rig,  0.34f, -0.04f, 0.22f, 0.09f, 0.03f,  0.30f, -0.05f, 0.68f, 0.08f, 0.03f, TEX_JEEP_BODY, 0, 0.45f);
 
-    /* 2. Open-Air Windshield Steel Frame Pillars (far edges -> 100% clear view!) */
+    /* 2. Open-Air Windshield Steel Frame Pillars */
     vm_tube(v, &rig, -0.36f, -0.02f, 0.18f, 0.014f, -0.38f, 0.28f, 0.16f, 0.014f, 6, 0.0f, olive_dk, 0.6f, false);
     vm_tube(v, &rig,  0.36f, -0.02f, 0.18f, 0.014f,  0.38f, 0.28f, 0.16f, 0.014f, 6, 0.0f, olive_dk, 0.6f, false);
     vm_tube(v, &rig, -0.38f,  0.28f, 0.16f, 0.014f,  0.38f, 0.28f, 0.16f, 0.014f, 6, 0.0f, olive_dk, 0.6f, false);
 
-    /* 3. Dashboard Panel & Speedometer Dial + Live Sweeping Speed Needle! */
-    vm_taper(v, &rig, 0.0f, -0.05f, 0.08f, 0.36f, 0.06f, 0.0f, -0.02f, 0.16f, 0.36f, 0.05f, olive_dk, 0.2f);
+    /* 3. Textured Dashboard Panel + Live Speedometer Dial & Red Needle! */
+    vm_taper_tex(v, &rig, 0.0f, -0.05f, 0.08f, 0.36f, 0.06f, 0.0f, -0.02f, 0.16f, 0.36f, 0.05f, TEX_JEEP_INTERIOR, 0, 0.25f);
     vm_tube(v, &rig, -0.02f, -0.01f, 0.10f, 0.032f, -0.02f, -0.01f, 0.11f, 0.032f, 8, 0.0f, fl_rgb(218, 214, 186), 0.1f, false);
-    float spd_frac = fl_clampf(fabsf(veh->speed) / 15.0f, 0.0f, 1.0f);
+    float spd_frac = fl_clampf(fabsf(veh->speed) / 9.0f, 0.0f, 1.0f);
     float needle_a = 2.35f - spd_frac * 3.1f;
     vm_tube(v, &rig, -0.02f, -0.01f, 0.095f, 0.004f,
                      -0.02f + cosf(needle_a) * 0.024f, -0.01f + sinf(needle_a) * 0.024f, 0.095f, 0.003f,
@@ -1275,21 +1510,9 @@ void mesh3d_draw_gadget(const View3D *v, const GadgetCrate *gc, uint32_t ambient
     if (tz_c <= 0.25f || tz_c > M3D_MAX_DIST) return;
 
     draw_ground_shadow(v, gc->x, gc->y, gc->z, 0.32f);
-    if (gc->kind == 0) {
-        /* Medic's White Field Medkit + Bold Red Cross on top & sides! */
-        draw_entity_box(v, gc->x, gc->y, gc->z, 0.25f, 0.0f, 0.0f, 0.14f, 0.24f, 0.18f, 0.14f, 0.0f,
-                        fl_rgb(228, 226, 218), ambient_shade, 0, tz_c);
-        draw_entity_box(v, gc->x, gc->y, gc->z, 0.25f, 0.0f, 0.0f, 0.29f, 0.12f, 0.04f, 0.015f, 0.0f,
-                        fl_rgb(224, 42, 38), 256, 0, tz_c);
-        draw_entity_box(v, gc->x, gc->y, gc->z, 0.25f, 0.0f, 0.0f, 0.29f, 0.04f, 0.12f, 0.015f, 0.0f,
-                        fl_rgb(224, 42, 38), 256, 0, tz_c);
-    } else {
-        /* Support's Olive Steel Ammo Crate + Gold Stencil Trim! */
-        draw_entity_box(v, gc->x, gc->y, gc->z, 0.4f, 0.0f, 0.0f, 0.16f, 0.28f, 0.18f, 0.16f, 0.0f,
-                        fl_rgb(76, 92, 62), ambient_shade, 0, tz_c);
-        draw_entity_box(v, gc->x, gc->y, gc->z, 0.4f, 0.0f, 0.0f, 0.32f, 0.22f, 0.05f, 0.02f, 0.0f,
-                        fl_rgb(242, 206, 78), 256, 0, tz_c);
-    }
+    TexId tid = (gc->kind == 0) ? TEX_MEDKIT_CASE : TEX_AMMO_CRATE;
+    draw_entity_box_tex(v, gc->x, gc->y, gc->z, 0.30f, 0.0f, 0.0f, 0.16f, 0.26f, 0.20f, 0.16f, 0.0f,
+                        tid, tid, tid, ambient_shade, 0, tz_c, true);
 }
 
 void mesh3d_draw_supply_drop(const View3D *v, const SupplyDrop *sd, uint32_t ambient_shade) {

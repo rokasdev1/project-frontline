@@ -65,17 +65,47 @@ static const WeaponDef WEAPON_DEFS[WEAP_COUNT] = {
     [WEAP_ROCKET] = {
         .name_attacker = "PANZERFAUST 60",
         .name_defender = "PIAT LAUNCHER",
-        .damage        = 160.0f,
-        .fire_interval = 1.65f,
-        .reload_time   = 2.25f,
-        .spread_hip    = 0.012f,
-        .spread_ads    = 0.004f,
-        .recoil_kick   = 0.085f,
-        .range         = 65.0f,
+        .damage        = 260.0f,
+        .fire_interval = 1.15f,
+        .reload_time   = 1.65f,
+        .spread_hip    = 0.008f,
+        .spread_ads    = 0.002f,
+        .recoil_kick   = 0.075f,
+        .range         = 85.0f,
         .mag_size      = 1,
-        .start_reserve = 3,
+        .start_reserve = 5,
         .automatic     = false,
         .sfx_id        = SFX_ROCKET_FIRE
+    },
+    [WEAP_SHOTGUN] = {
+        .name_attacker = "M1897 TRENCH",
+        .name_defender = "TRENCH SHOTGUN",
+        .damage        = 28.0f, /* x8 pellets = 224 point-blank street devastation! */
+        .fire_interval = 0.72f,
+        .reload_time   = 1.75f,
+        .spread_hip    = 0.095f,
+        .spread_ads    = 0.055f,
+        .recoil_kick   = 0.062f,
+        .range         = 19.0f,
+        .mag_size      = 6,
+        .start_reserve = 36,
+        .automatic     = false,
+        .sfx_id        = SFX_RIFLE
+    },
+    [WEAP_STG44] = {
+        .name_attacker = "STG-44 ASSAULT",
+        .name_defender = "BROWNING BAR",
+        .damage        = 46.0f,
+        .fire_interval = 0.115f,
+        .reload_time   = 1.85f,
+        .spread_hip    = 0.032f,
+        .spread_ads    = 0.009f,
+        .recoil_kick   = 0.020f,
+        .range         = 44.0f,
+        .mag_size      = 30,
+        .start_reserve = 150,
+        .automatic     = true,
+        .sfx_id        = SFX_SMG
     }
 };
 
