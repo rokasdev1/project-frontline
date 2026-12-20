@@ -26,63 +26,66 @@ def load_bmp_rgb(bmp_path):
             img[y][x] = (r, g, b)
     return w, h, img
 
-def stylize_pixel_art(pixels):
-    """Purposeful Vibrant HD Pixel-Art Pass (64x64):
-    1. Edge-sharpening unsharp mask so brick/window/leaf edges snap crisply to pixel boundaries
-    2. Vibrant saturation + contrast S-curve + classic pixel-art hue-shifting (warm sunlit highs, cool indigo shadows!)
-    """
-    W = H = 64
-    out = [None] * (W * H)
-    for y in range(H):
-        ym = max(0, y - 1); yp = min(H - 1, y + 1)
-        for x in range(W):
-            xm = max(0, x - 1); xp = min(W - 1, x + 1)
-            c = pixels[y * W + x]
-            n0 = pixels[ym * W + x]; n1 = pixels[yp * W + x]
-            n2 = pixels[y * W + xm]; n3 = pixels[y * W + xp]
-            # Crisp unsharp mask (snaps blurry photo edges into sharp pixel edges!)
-            sr = c[0] + (c[0] * 4 - n0[0] - n1[0] - n2[0] - n3[0]) * 0.34
-            sg = c[1] + (c[1] * 4 - n0[1] - n1[1] - n2[1] - n3[1]) * 0.34
-            sb = c[2] + (c[2] * 4 - n0[2] - n1[2] - n2[2] - n3[2]) * 0.34
-            # Contrast S-curve around midtone
-            lum = (sr * 0.299 + sg * 0.587 + sb * 0.114) / 255.0
-            # Vibrant saturation boost (1.36x)
-            sat = 1.36
-            gl = sr * 0.299 + sg * 0.587 + sb * 0.114
-            sr = gl + (sr - gl) * sat
-            sg = gl + (sg - gl) * sat
-            sb = gl + (sb - gl) * sat
-            # Contrast punch (1.14x) + subtle pixel-art hue-shift (warm highs, cool shadows!)
-            sr = (sr - 124.0) * 1.14 + 124.0
-            sg = (sg - 124.0) * 1.14 + 124.0
-            sb = (sb - 124.0) * 1.14 + 124.0
-            if lum < 0.42:
-                sh = (0.42 - lum) * 26.0
-                sr -= sh * 0.35; sb += sh * 0.65
-            elif lum > 0.62:
-                hi = (lum - 0.62) * 24.0
-                sr += hi * 0.65; sg += hi * 0.25; sb -= hi * 0.20
-            out[y * W + x] = (
-                max(0, min(255, int(sr))),
-                max(0, min(255, int(sg))),
-                max(0, min(255, int(sb)))
-            )
-    return out
+def is_magenta_bg(r, g, b):
+    """Strict + aggressive magenta chroma key (#FF00FF) for DOOM sprite tiles."""
+    if (min(r, b) - g) > 36 and r > 105 and b > 105:
+        return True
+    if r > 165 and b > 155 and g < 130:
+        return True
+    return False
 
-def quantize_tile_16(pixels):
-    """Crisp Purposeful 12-Color Pixel-Art Palette Quantizer -> RGB565 + sharp 4-bit pixel clusters."""
-    pixels = stylize_pixel_art(pixels)
-    K = 12
-    sorted_p = sorted(pixels, key=lambda c: c[0] * 3 + c[1] * 6 + c[2])
+def defringe_sprite(pixels, dim):
+    """2-pass magenta fringe removal + dark pixel-outline despill -> 0% pink halo!"""
+    bg = [is_magenta_bg(r, g, b) for (r, g, b) in pixels]
+    # Pass 1: expand bg into any faint purple/pink pixel touching bg (2 iterations!)
+    for _ in range(2):
+        nxt = list(bg)
+        for y in range(dim):
+            for x in range(dim):
+                i = y * dim + x
+                if bg[i]:
+                    continue
+                r, g, b = pixels[i]
+                if (min(r, b) - g) > 14:
+                    for dy, dx in ((-1,0),(1,0),(0,-1),(0,1),(-1,-1),(1,1),(-1,1),(1,-1)):
+                        ny, nx = y + dy, x + dx
+                        if 0 <= ny < dim and 0 <= nx < dim and bg[ny * dim + nx]:
+                            nxt[i] = True
+                            break
+        bg = nxt
+    # Pass 2: despill any residual purplish border pixels into crisp dark DOOM ink outline!
+    for y in range(dim):
+        for x in range(dim):
+            i = y * dim + x
+            if bg[i]:
+                continue
+            r, g, b = pixels[i]
+            if (min(r, b) - g) > 10:
+                # Neutralize purple contamination cleanly
+                m = min(r, b)
+                ex = m - g
+                pixels[i] = (max(16, r - ex), g, max(16, b - ex))
+    return bg
+
+def quantize_tile_128(pixels, alpha_key=False):
+    """True Native 128x128 4-bit (16-color) DOOM Pixel-Art Quantizer (index 0 = transparent when alpha_key=True)."""
+    dim = 128
+    bg_mask = defringe_sprite(pixels, dim) if alpha_key else [False] * (dim * dim)
+    opaque = [pixels[i] for i in range(dim * dim) if not bg_mask[i]]
+    if not opaque:
+        opaque = [(128, 128, 128)]
+
+    K = 15 if alpha_key else 16
+    sorted_p = sorted(opaque, key=lambda c: c[0] * 3 + c[1] * 6 + c[2])
     n = len(sorted_p)
     centroids = [list(sorted_p[int((i + 0.5) * n / K)]) for i in range(K)]
 
-    sample = sorted_p[::4]
+    step = max(1, len(sorted_p) // 2048)
+    sample = sorted_p[::step]
     for _ in range(10):
         sums = [[0, 0, 0, 0] for _ in range(K)]
         for r, g, b in sample:
-            best_i = 0
-            best_d = 1e18
+            best_i = 0; best_d = 1e18
             for i, (cr, cg, cb) in enumerate(centroids):
                 dr = r - cr; dg = g - cg; db = b - cb
                 d = dr * dr * 2 + dg * dg * 4 + db * db
@@ -95,67 +98,73 @@ def quantize_tile_16(pixels):
             if cnt > 0:
                 centroids[i] = [sums[i][0] // cnt, sums[i][1] // cnt, sums[i][2] // cnt]
 
-    # Pad to 16 entries (indices 0..11 used -> crisp pixel clusters + better gzip compression!)
-    while len(centroids) < 16:
-        centroids.append(centroids[-1])
-
     pal565 = []
     pal_rgb = []
+    if alpha_key:
+        pal565.append(0xF81F)  # Index 0 = Transparent key!
+        pal_rgb.append((255, 0, 255))
     for r, g, b in centroids:
         r5 = (r >> 3) & 31
         g6 = (g >> 2) & 63
         b5 = (b >> 3) & 31
-        pal565.append((r5 << 11) | (g6 << 5) | b5)
+        c565 = (r5 << 11) | (g6 << 5) | b5
+        if alpha_key and c565 == 0xF81F:
+            c565 = 0xF81E
+        pal565.append(c565)
         pal_rgb.append(((r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2)))
 
-    # Crisp subtle 2x2 pixel-art ordered dithering (clean retro craft, zero noisy static!)
-    bayer = ((-3, 2), (2, -3))
-    packed = bytearray(len(pixels) // 2)
-    for idx in range(0, len(pixels), 2):
+    start_idx = 1 if alpha_key else 0
+    bayer = ((-2, 2), (2, -2))
+    packed = bytearray((dim * dim) // 2)
+    for idx in range(0, dim * dim, 2):
         byte = 0
         for sub in (0, 1):
             pidx = idx + sub
-            x = pidx & 63
-            y = pidx >> 6
-            dth = bayer[y & 1][x & 1]
-            r, g, b = pixels[pidx]
-            r = max(0, min(255, r + dth))
-            g = max(0, min(255, g + dth))
-            b = max(0, min(255, b + dth))
-            best_i = 0
-            best_d = 1e18
-            for i in range(K):
-                cr, cg, cb = pal_rgb[i]
-                dr = r - cr; dg = g - cg; db = b - cb
-                d = dr * dr * 2 + dg * dg * 4 + db * db
-                if d < best_d:
-                    best_d = d; best_i = i
+            if bg_mask[pidx]:
+                best_i = 0
+            else:
+                x = pidx & 127
+                y = pidx >> 7
+                dth = bayer[y & 1][x & 1]
+                r, g, b = pixels[pidx]
+                r = max(0, min(255, r + dth))
+                g = max(0, min(255, g + dth))
+                b = max(0, min(255, b + dth))
+                best_i = start_idx; best_d = 1e18
+                for i in range(start_idx, 16):
+                    cr, cg, cb = pal_rgb[i]
+                    dr = r - cr; dg = g - cg; db = b - cb
+                    d = dr * dr * 2 + dg * dg * 4 + db * db
+                    if d < best_d:
+                        best_d = d; best_i = i
             byte |= (best_i << (sub * 4))
         packed[idx >> 1] = byte
     return pal565, bytes(packed)
 
-def extract_sheet_tiles(src_img):
+def extract_sheet_tiles(src_img, alpha_rows_from=99):
     with tempfile.NamedTemporaryFile(suffix=".bmp", delete=False) as tf:
         bmp_path = tf.name
     try:
-        subprocess.run(["/usr/bin/sips", "-z", "256", "256", "-s", "format", "bmp", src_img, "--out", bmp_path],
+        subprocess.run(["/usr/bin/sips", "-z", "512", "512", "-s", "format", "bmp", src_img, "--out", bmp_path],
                        check=True, stdout=subprocess.DEVNULL)
         w, h, img = load_bmp_rgb(bmp_path)
     finally:
         if os.path.exists(bmp_path):
             os.unlink(bmp_path)
-    assert w == 256 and h == 256, f"Expected 256x256, got {w}x{h}"
+    assert w == 512 and h == 512, f"Expected 512x512, got {w}x{h}"
 
     tiles = []
     for ty in range(4):
+        alpha_key = (ty >= alpha_rows_from)
         for tx in range(4):
             pix = []
-            for y in range(64):
-                sy = ty * 64 + min(62, max(1, (y * 62) // 64 + 1))
-                for x in range(64):
-                    sx = tx * 64 + min(62, max(1, (x * 62) // 64 + 1))
+            # Crop 1px inset on each tile edge to guarantee zero neighbor bleed
+            for y in range(128):
+                sy = ty * 128 + min(126, max(1, (y * 126) // 128 + 1))
+                for x in range(128):
+                    sx = tx * 128 + min(126, max(1, (x * 126) // 128 + 1))
                     pix.append(img[sy][sx])
-            tiles.append(quantize_tile_16(pix))
+            tiles.append(quantize_tile_128(pix, alpha_key=alpha_key))
     return tiles
 
 def main():
@@ -166,19 +175,21 @@ def main():
     sheets = sys.argv[2:]
 
     all_tiles = []
-    for sh in sheets:
-        print(f"Packing 4x4 sheet: {os.path.basename(sh)}...")
-        all_tiles.extend(extract_sheet_tiles(sh))
+    for idx, sh in enumerate(sheets):
+        # Sheet #3 (index 2) has opaque HUD/Portraits on Row 0 and magenta-keyed DOOM sprites on Rows 1..3!
+        alpha_from = 1 if idx == 2 else 99
+        print(f"Packing 4x4 native 128x128 sheet {idx+1}: {os.path.basename(sh)} (alpha_from_row={alpha_from})...")
+        all_tiles.extend(extract_sheet_tiles(sh, alpha_rows_from=alpha_from))
 
     total = len(all_tiles)
     with open(out_h, "w") as f:
         f.write("#ifndef FRONTLINE_ATLAS_DATA_H\n#define FRONTLINE_ATLAS_DATA_H\n#include <stdint.h>\n\n")
-        f.write(f"#define ATLAS_TILE_COUNT {total}\n#define ATLAS_TILE_DIM 64\n\n")
+        f.write(f"#define ATLAS_TILE_COUNT {total}\n#define ATLAS_TILE_DIM 128\n\n")
         f.write("static const uint16_t ATLAS_PAL[ATLAS_TILE_COUNT][16] = {\n")
         for pal, _ in all_tiles:
             f.write("  {" + ",".join(f"0x{c:04X}" for c in pal) + "},\n")
         f.write("};\n\n")
-        f.write("static const uint8_t ATLAS_IDX[ATLAS_TILE_COUNT][2048] = {\n")
+        f.write("static const uint8_t ATLAS_IDX[ATLAS_TILE_COUNT][8192] = {\n")
         for _, data in all_tiles:
             f.write("  {\n")
             for i in range(0, len(data), 32):
@@ -186,8 +197,8 @@ def main():
             f.write("  },\n")
         f.write("};\n\n#endif\n")
 
-    raw_b = total * (32 + 2048)
-    print(f"Packed {total} Nano Banana 3 textures -> {out_h} ({raw_b} B raw = {raw_b/1024:.1f} KB!)")
+    raw_b = total * (32 + 8192)
+    print(f"Packed {total} true 128x128 DOOM pixel-art tiles -> {out_h} ({raw_b} B raw = {raw_b/1024:.1f} KB!)")
 
 if __name__ == "__main__":
     main()

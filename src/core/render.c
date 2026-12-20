@@ -913,6 +913,78 @@ static void draw_minimap(Renderer *r, const GameState *g) {
     }
 }
 
+/* ============================================================================
+   AUTHENTIC DOOM-STYLE CHISELED BRUSHED-STEEL HUD & LIVE WWII SOLDIER PORTRAIT
+   ============================================================================ */
+static void ui_doom_plate(Renderer *r, const GameState *g, int x, int y, int w, int h) {
+    int x0 = fl_clampi(x, 0, r->width), y0 = fl_clampi(y, 0, r->height);
+    int x1 = fl_clampi(x + w, 0, r->width), y1 = fl_clampi(y + h, 0, r->height);
+    const uint32_t *tex = g->assets.textures[TEX_HUD_METAL];
+    for (int py = y0; py < y1; py++) {
+        uint32_t *row = &r->fb[py * r->width];
+        int ty = ((py - y) & 127) * TEX_SIZE;
+        for (int px = x0; px < x1; px++) {
+            row[px] = tex[ty + ((px - x) & 127)];
+        }
+    }
+    /* Crisp 3D chiseled steel bevels (bright top/left, deep recessed bottom/right!) */
+    uint32_t hi  = fl_rgb(174, 178, 170);
+    uint32_t hi2 = fl_rgb(130, 134, 128);
+    uint32_t dk  = fl_rgb(24, 26, 24);
+    uint32_t dk2 = fl_rgb(44, 46, 44);
+    ui_rect(r, x, y, w, 2, hi);
+    ui_rect(r, x, y, 2, h, hi);
+    ui_rect(r, x + 2, y + 2, w - 4, 1, hi2);
+    ui_rect(r, x, y + h - 2, w, 2, dk);
+    ui_rect(r, x + w - 2, y, 2, h, dk);
+    ui_rect(r, x + 2, y + h - 3, w - 4, 1, dk2);
+    /* Corner rivets */
+    if (w >= 28 && h >= 16) {
+        ui_rect(r, x + 4, y + 4, 2, 2, dk); ui_rect(r, x + 4, y + 4, 1, 1, hi);
+        ui_rect(r, x + w - 6, y + 4, 2, 2, dk); ui_rect(r, x + w - 6, y + 4, 1, 1, hi);
+        ui_rect(r, x + 4, y + h - 6, 2, 2, dk); ui_rect(r, x + 4, y + h - 6, 1, 1, hi);
+        ui_rect(r, x + w - 6, y + h - 6, 2, 2, dk); ui_rect(r, x + w - 6, y + h - 6, 1, 1, hi);
+    }
+}
+
+static void ui_doom_inset(Renderer *r, int x, int y, int w, int h) {
+    ui_rect(r, x, y, w, h, fl_rgb(30, 32, 30));
+    ui_rect(r, x, y, w, 1, fl_rgb(14, 16, 14));
+    ui_rect(r, x, y, 1, h, fl_rgb(14, 16, 14));
+    ui_rect(r, x, y + h - 1, w, 1, fl_rgb(122, 126, 118));
+    ui_rect(r, x + w - 1, y, 1, h, fl_rgb(122, 126, 118));
+}
+
+static void ui_doom_big_num(Renderer *r, int x, int y, int sc, uint32_t col, const char *txt) {
+    /* Bold classic DOOM chiseled numeral with 2px black drop shadow + bright inner sheen */
+    ui_text(r, x + 2, y + 2, sc, fl_rgb(12, 10, 10), txt);
+    ui_text(r, x + 1, y + 1, sc, fl_rgb(24, 14, 14), txt);
+    ui_text(r, x,     y,     sc, col, txt);
+}
+
+static void ui_doom_portrait(Renderer *r, const GameState *g, int x, int y, int sz) {
+    const Player *pl = &g->player;
+    TexId fid = TEX_FACE_OK;
+    if (pl->hp < 50.0f || pl->hurt_flash > 0.08f) fid = TEX_FACE_HURT;
+    else if (pl->kill_marker_t > 0.0f || pl->loot_anim_t > 0.0f) fid = TEX_FACE_GRIN;
+    bool flip_x = (((int)(g->battle_time * 0.45f)) % 5) == 2;
+    ui_doom_inset(r, x - 2, y - 2, sz + 4, sz + 4);
+    const uint32_t *tex = g->assets.textures[fid];
+    for (int py = 0; py < sz; py++) {
+        int dy = y + py;
+        if (dy < 0 || dy >= r->height) continue;
+        int ty = (py * TEX_SIZE) / sz;
+        uint32_t *row = &r->fb[dy * r->width];
+        for (int px = 0; px < sz; px++) {
+            int dx = x + px;
+            if (dx < 0 || dx >= r->width) continue;
+            int tx = (px * TEX_SIZE) / sz;
+            if (flip_x) tx = (TEX_SIZE - 1) - tx;
+            row[dx] = tex[ty * TEX_SIZE + tx];
+        }
+    }
+}
+
 static void draw_hud(Renderer *r, const GameState *g) {
     int W = r->width, H = r->height;
     const Player *pl = &g->player;
@@ -922,7 +994,6 @@ static void draw_hud(Renderer *r, const GameState *g) {
     uint32_t bdr_col  = fl_rgb(134, 126, 102);
     uint32_t txt_col  = fl_rgb(224, 218, 196);
     uint32_t gold_col = fl_rgb(232, 200, 108);
-    uint32_t shld_col = fl_rgb(56, 176, 255);
     uint32_t fr_col   = fl_rgb(138, 198, 128);
     uint32_t en_col   = fl_rgb(226, 82, 74);
 
@@ -1078,30 +1149,29 @@ static void draw_hud(Renderer *r, const GameState *g) {
         }
     }
 
-    /* Mode-Specific Top Tactical Strip */
+    /* Mode-Specific Top Tactical Strip (DOOM Chiseled Riveted-Steel Bar!) */
     char buf[96];
-    ui_rect_alpha(r, 0, 0, W, 20, bg_col, 208);
-    ui_rect(r, 0, 20, W, 1, bdr_col);
+    ui_doom_plate(r, g, 0, 0, W, 22);
 
     if (g->cfg.mode == MODE_BATTLE_ROYALE) {
         float sd = sqrtf((pl->x - g->storm_cx) * (pl->x - g->storm_cx) + (pl->y - g->storm_cy) * (pl->y - g->storm_cy));
         bool outside = sd > g->storm_r;
         snprintf(buf, sizeof(buf), "BATTLE ROYALE   ALIVE: %d / %d   KILLS: %d",
                  g->br_alive_count, g->br_total_players, pl->kills);
-        ui_text_centered(r, 6, 1, gold_col, buf);
+        ui_text_shadow(r, W / 2 - (int)strlen(buf) * 3, 7, 1, gold_col, buf);
         snprintf(buf, sizeof(buf), outside ? "! IN STORM !" : "SAFE ZONE: %.0fM", (g->storm_r - sd) * 3.5f);
-        ui_text(r, 6, 6, 1, outside ? en_col : fr_col, buf);
+        ui_text_shadow(r, 8, 7, 1, outside ? en_col : fr_col, buf);
     } else if (g->cfg.mode == MODE_TDM) {
         snprintf(buf, sizeof(buf), "TEAM DEATHMATCH (50)    %s %d  -  %d %s",
                  g->cfg.attacker.country, g->tdm_atk_kills, g->tdm_def_kills, g->cfg.defender.country);
-        ui_text_centered(r, 6, 1, gold_col, buf);
+        ui_text_shadow(r, W / 2 - (int)strlen(buf) * 3, 7, 1, gold_col, buf);
     } else if (g->cfg.mode == MODE_LAST_STAND) {
         Side eside = (g->cfg.player_side == SIDE_ATTACKER) ? SIDE_DEFENDER : SIDE_ATTACKER;
         int e_rem = (eside == SIDE_ATTACKER) ? g->attacker_alive : g->defender_alive;
         int f_rem = (g->cfg.player_side == SIDE_ATTACKER) ? g->attacker_alive : g->defender_alive;
         snprintf(buf, sizeof(buf), "WAVE SURVIVAL   WAVE %d / 5   HOSTILES: %d   SQUAD: %d",
                  g->wave_num, e_rem, f_rem);
-        ui_text_centered(r, 6, 1, gold_col, buf);
+        ui_text_shadow(r, W / 2 - (int)strlen(buf) * 3, 7, 1, gold_col, buf);
     } else {
         int oc = g->map.obj_count;
         int obj_w = (W >= 640) ? 74 : ((oc >= 5) ? 58 : 64);
@@ -1110,20 +1180,21 @@ static void draw_hud(Renderer *r, const GameState *g) {
             const Objective *ob = &g->map.objectives[i];
             int bx = obj_start_x + i * (obj_w + 5);
             bool fr = (ob->owner == g->cfg.player_side);
-            ui_rect(r, bx, 3, obj_w, 14, fl_rgb(32, 34, 30));
+            ui_doom_inset(r, bx, 4, obj_w, 14);
             float norm = (ob->capture + 1.0f) * 0.5f;
             if (g->cfg.player_side == SIDE_DEFENDER) norm = 1.0f - norm;
-            int fw = (int)(norm * (float)(obj_w - 2));
-            ui_rect(r, bx + 1, 13, fw, 3, fr ? fr_col : gold_col);
-            ui_box_border(r, bx, 3, obj_w, 14, fr ? fr_col : en_col);
+            int fw = (int)(norm * (float)(obj_w - 4));
+            ui_rect(r, bx + 2, 14, fw, 2, fr ? fr_col : en_col);
             char lbl[16];
             snprintf(lbl, sizeof(lbl), (W >= 640) ? "%d %.8s" : "%d %.6s", i + 1, ob->name);
-            ui_text(r, bx + 4, 5, 1, txt_col, lbl);
+            ui_text_shadow(r, bx + 4, 6, 1, fr ? fl_rgb(176, 236, 168) : fl_rgb(246, 212, 198), lbl);
         }
         snprintf(buf, sizeof(buf), "%s:%d+%d", g->cfg.attacker.country, g->attacker_alive, g->attacker_manpower_rem);
-        ui_text(r, 6, 6, 1, (g->cfg.player_side == SIDE_ATTACKER) ? fr_col : en_col, buf);
+        ui_doom_inset(r, 6, 4, 78, 14);
+        ui_text_shadow(r, 10, 7, 1, (g->cfg.player_side == SIDE_ATTACKER) ? fr_col : en_col, buf);
         snprintf(buf, sizeof(buf), "%s:%d+%d", g->cfg.defender.country, g->defender_alive, g->defender_manpower_rem);
-        ui_text(r, W - 82, 6, 1, (g->cfg.player_side == SIDE_DEFENDER) ? fr_col : en_col, buf);
+        ui_doom_inset(r, W - 84, 4, 78, 14);
+        ui_text_shadow(r, W - 80, 7, 1, (g->cfg.player_side == SIDE_DEFENDER) ? fr_col : en_col, buf);
     }
 
     if (g->settings.show_minimap) draw_minimap(r, g);
@@ -1148,111 +1219,120 @@ static void draw_hud(Renderer *r, const GameState *g) {
         ui_text_centered(r, 42, 1, gold_col, g->banner_text);
     }
 
-    /* Bottom-left & Bottom-right combat HUD (hidden during Death Screen for clean cinema!) */
+    /* DOOM-Style Chiseled Brushed-Steel Bottom Status Panels (EXACT Same Layout Positions!) */
     if (pl->alive) {
-        int bl_w = 138, bl_h = 56;
-        int bl_y = H - bl_h - 6;
-        ui_rect_alpha(r, 6, bl_y, bl_w, bl_h, bg_col, 220);
-        ui_box_border(r, 6, bl_y, bl_w, bl_h, bdr_col);
+        uint32_t doom_red = fl_rgb(218, 34, 24);
+        uint32_t doom_wht = fl_rgb(236, 236, 228);
+        uint32_t doom_lbl = fl_rgb(198, 198, 188);
+        int bar_h = (sc == 2) ? 62 : 48;
+        int by = H - bar_h - 4;
+        int nsc = (sc == 2) ? 3 : 2;
 
-        const char *g_lbl = (pl->pclass == CLASS_ASSAULT) ? "RPG [5]" :
-                            (pl->pclass == CLASS_MEDIC)   ? "MED [F]" :
-                            (pl->pclass == CLASS_SUPPORT) ? "AMO [F]" : "FLR [F]";
-        snprintf(buf, sizeof(buf), "%-7s %s", game_class_name(pl->pclass), g_lbl);
-        ui_text(r, 11, bl_y + 4, 1, (pl->gadget_cd <= 0.0f) ? gold_col : fl_rgb(142, 138, 126), buf);
+        /* 1. BOTTOM-LEFT PLATE: DOOM HEALTH % + ARMOR % + CLASS / STAMINA */
+        int bl_w = (sc == 2) ? 236 : 164;
+        ui_doom_plate(r, g, 6, by, bl_w, bar_h);
+        /* Health numeral block */
+        snprintf(buf, sizeof(buf), "%3d%%", (int)pl->hp);
+        ui_doom_big_num(r, 14, by + 10, nsc, (pl->hp > 35.0f) ? doom_red : fl_rgb(255, 76, 54), buf);
+        ui_text_shadow(r, 26, by + bar_h - 21, 1, doom_lbl, "HEALTH");
+        /* Armor/Shield numeral block */
+        snprintf(buf, sizeof(buf), "%3d%%", (int)pl->shield);
+        ui_doom_big_num(r, (sc == 2) ? 126 : 90, by + 10, nsc, (pl->shield > 0.0f) ? doom_wht : fl_rgb(136, 140, 134), buf);
+        ui_text_shadow(r, (sc == 2) ? 142 : 98, by + bar_h - 21, 1, doom_lbl, "ARMOR");
+        /* Compact class + stamina strip cleanly tucked at bottom of left plate */
+        const char *g_lbl = (pl->pclass == CLASS_ASSAULT) ? "RPG[5]" :
+                            (pl->pclass == CLASS_MEDIC)   ? "MED[F]" :
+                            (pl->pclass == CLASS_SUPPORT) ? "AMO[F]" : "FLR[F]";
+        snprintf(buf, sizeof(buf), "%s %s", game_class_name(pl->pclass), g_lbl);
+        ui_text_shadow(r, 14, by + bar_h - 11, 1, gold_col, buf);
+        int st_x = (sc == 2) ? 126 : 92, st_max = bl_w - st_x - 6;
+        int st_w = (int)(fl_clampf(pl->stamina * 0.01f, 0.0f, 1.0f) * (float)st_max);
+        ui_doom_inset(r, st_x, by + bar_h - 11, st_max, 6);
+        if (st_w > 2) ui_rect(r, st_x + 1, by + bar_h - 10, st_w - 2, 4, gold_col);
 
-        snprintf(buf, sizeof(buf), "SHLD %3d  %s", (int)pl->shield,
-                 (pl->slide_t > 0.0f) ? "SLIDE" : (!pl->grounded ? "AIR" : (pl->crouching ? "CROUCH" : (pl->sprinting ? "SPRINT" : "STAND"))));
-        ui_text(r, 11, bl_y + 14, 1, shld_col, buf);
-        int sh_w = (int)(fl_clampf(pl->shield * 0.01f, 0.0f, 1.0f) * (float)(bl_w - 10));
-        ui_rect(r, 11, bl_y + 23, bl_w - 10, 5, fl_rgb(24, 34, 46));
-        if (sh_w > 0) ui_rect(r, 11, bl_y + 23, sh_w, 5, shld_col);
+        /* 2. BOTTOM-CENTER PLATE: DOOM ARMS [1-7] + LIVE WWII SOLDIER FACE PORTRAIT + SCORE/PTS */
+        int bc_w = (sc == 2) ? 248 : 168;
+        int bc_x = (W - bc_w) / 2;
+        ui_doom_plate(r, g, bc_x, by, bc_w, bar_h);
+        /* Left side of center plate: Classic DOOM ARMS 1..7 grid */
+        int ax = bc_x + 8;
+        ui_doom_inset(r, ax, by + 6, (sc == 2) ? 74 : 52, bar_h - 20);
+        for (int w = 0; w < 7; w++) {
+            int col_i = w % 4, row_i = w / 4;
+            int wx = ax + 6 + col_i * ((sc == 2) ? 17 : 12);
+            int wy = by + 11 + row_i * ((sc == 2) ? 16 : 12);
+            bool unlocked = pl->weapon_unlocked[w];
+            bool active = (pl->weapon == (WeaponId)w);
+            uint32_t wc = active ? fl_rgb(255, 224, 68) : (unlocked ? fl_rgb(192, 166, 98) : fl_rgb(76, 78, 74));
+            char num[2] = {(char)('1' + w), '\0'};
+            if (active) ui_rect(r, wx - 2, wy - 2, (sc == 2) ? 12 : 9, (sc == 2) ? 13 : 10, fl_rgb(72, 54, 24));
+            ui_text_shadow(r, wx, wy, 1, wc, num);
+        }
+        ui_text_shadow(r, ax + ((sc == 2) ? 22 : 12), by + bar_h - 11, 1, doom_lbl, "ARMS");
 
-        snprintf(buf, sizeof(buf), "HP   %3d", (int)pl->hp);
-        ui_text(r, 11, bl_y + 31, 1, txt_col, buf);
-        int hp_w = (int)(fl_clampf(pl->hp / pl->max_hp, 0.0f, 1.0f) * (float)(bl_w - 10));
-        ui_rect(r, 11, bl_y + 40, bl_w - 10, 6, fl_rgb(42, 34, 32));
-        ui_rect(r, 11, bl_y + 40, hp_w, 6, (pl->hp > 35.0f) ? fr_col : en_col);
+        /* Dead center: LIVE ANIMATED DOOM WWII SOLDIER FACE PORTRAIT! */
+        int p_sz = bar_h - 10;
+        int px = bc_x + (bc_w - p_sz) / 2;
+        ui_doom_portrait(r, g, px, by + 5, p_sz);
 
-        int st_w = (int)(fl_clampf(pl->stamina * 0.01f, 0.0f, 1.0f) * (float)(bl_w - 10));
-        ui_rect(r, 11, bl_y + 49, bl_w - 10, 3, fl_rgb(38, 38, 34));
-        ui_rect(r, 11, bl_y + 49, st_w, 3, gold_col);
-
-        /* Clean, Uncluttered Squad & Score Strip */
-        snprintf(buf, sizeof(buf), "PTS:%d  [X]ARTY  [C]DROP  [V]CLASS", pl->squad_points);
-        uint32_t sqc = (pl->squad_points >= 500) ? fl_rgb(255, 214, 72) :
-                       ((pl->squad_points >= 350) ? fl_rgb(108, 224, 255) : fl_rgb(176, 172, 156));
-        ui_text_shadow(r, 152, H - 30, 1, sqc, buf);
-        if (pl->speed_boost_t > 0.0f) {
-            snprintf(buf, sizeof(buf), "SPEED STIM %.0fS!  SCORE:%d  KILLS:%d", pl->speed_boost_t, pl->score, pl->kills);
-            ui_text_shadow(r, 152, H - 18, 1, fl_rgb(108, 242, 186), buf);
-        } else {
-            snprintf(buf, sizeof(buf), "SCORE:%d  KILLS:%d  [Q]INSPECT  [TAB]", pl->score, pl->kills);
-            ui_text_shadow(r, 152, H - 18, 1, gold_col, buf);
+        /* Right side of center plate: Squad Points, Kills & Score */
+        int rx = px + p_sz + 8;
+        int rw = (bc_x + bc_w - 6) - rx;
+        if (rw >= 46) {
+            ui_doom_inset(r, rx, by + 6, rw, bar_h - 12);
+            snprintf(buf, sizeof(buf), "KILLS:%-3d", pl->kills);
+            ui_text_shadow(r, rx + 4, by + 11, 1, fl_rgb(255, 212, 82), buf);
+            snprintf(buf, sizeof(buf), "PTS :%-4d", pl->squad_points);
+            ui_text_shadow(r, rx + 4, by + 23, 1, (pl->squad_points >= 350) ? fl_rgb(112, 234, 255) : doom_wht, buf);
+            snprintf(buf, sizeof(buf), "SCR :%-4d", pl->score);
+            ui_text_shadow(r, rx + 4, by + 35, 1, fl_rgb(168, 228, 148), buf);
+            if (sc == 2) ui_text_shadow(r, rx + 4, by + 46, 1, fl_rgb(154, 158, 148), "X:ART C:DRP");
         }
 
+        /* 3. BOTTOM-RIGHT PLATE: DOOM BIG AMMO / RESERVE / WEAPON (OR TANK 88MM READOUT!) */
+        int br_w = (sc == 2) ? 236 : 168;
+        int br_x = W - br_w - 6;
+        ui_doom_plate(r, g, br_x, by, br_w, bar_h);
         if (pl->vehicle_idx >= 0 && pl->vehicle_idx < g->vehicle_count) {
-            /* Crisp Heavy Tank / Motorized Scout Jeep Speedometer & Weapon Status Panel! */
             const Vehicle *veh = &g->vehicles[pl->vehicle_idx];
             bool is_tk = (veh->kind == VEH_TANK);
             int kmh = (int)(fabsf(veh->speed) * 7.0f + 0.5f);
-            int br_w = (sc == 2) ? 216 : 180;
-            int br_h = (sc == 2) ? 56  : 46;
-            int br_x = W - br_w - 6;
-            int br_y = H - br_h - 6;
-            uint32_t vc = is_tk ? gold_col : fl_rgb(76, 224, 255);
-            ui_rect_alpha(r, br_x, br_y, br_w, br_h, bg_col, 222);
-            ui_box_border(r, br_x, br_y, br_w, br_h, vc);
-            ui_rect(r, br_x, br_y, br_w, 2, vc);
-            if (is_tk) {
-                ui_text(r, br_x + 6, br_y + 5, 1, (veh->cannon_cd <= 0.0f) ? gold_col : en_col,
-                        (veh->cannon_cd <= 0.0f) ? "HEAVY TANK  88MM READY" : "HEAVY TANK  LOADING 88MM");
-            } else {
-                ui_text(r, br_x + 6, br_y + 5, 1, fl_rgb(138, 232, 255), "SCOUT JEEP  .30 MG READY");
-            }
-            snprintf(buf, sizeof(buf), "%3d KM/H", kmh);
-            ui_text(r, br_x + 6, br_y + 16, sc, gold_col, buf);
-            int sw = (int)(fl_clampf(fabsf(veh->speed) / (is_tk ? 5.6f : 8.8f), 0.0f, 1.0f) * (float)(br_w - 12));
-            ui_rect(r, br_x + 6, br_y + br_h - 17, br_w - 12, 4, fl_rgb(32, 38, 42));
-            if (sw > 0) ui_rect(r, br_x + 6, br_y + br_h - 17, sw, 4, vc);
-            ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(168, 174, 158),
-                    is_tk ? "LMB 88MM  RMB MG  WASD HULL  E EXIT" : "WASD DRIVE  LMB MG  Q HORN  E EXIT");
+            snprintf(buf, sizeof(buf), "%3d", kmh);
+            ui_doom_big_num(r, br_x + 12, by + 10, nsc, gold_col, buf);
+            ui_text_shadow(r, br_x + 22, by + bar_h - 21, 1, doom_lbl, "KM/H");
+            ui_doom_inset(r, br_x + ((sc == 2) ? 98 : 74), by + 8, br_w - ((sc == 2) ? 106 : 82), bar_h - 22);
+            ui_text_shadow(r, br_x + ((sc == 2) ? 104 : 78), by + 14, 1, is_tk ? gold_col : fl_rgb(118, 232, 255),
+                           is_tk ? "HEAVY TANK" : "SCOUT JEEP");
+            ui_text_shadow(r, br_x + ((sc == 2) ? 104 : 78), by + 26, 1, (veh->cannon_cd <= 0.0f) ? fr_col : en_col,
+                           is_tk ? ((veh->cannon_cd <= 0.0f) ? "88MM READY" : "LOADING...") : ".30 MG READY");
+            ui_text_shadow(r, br_x + 10, by + bar_h - 11, 1, doom_lbl,
+                           is_tk ? "LMB:88MM RMB:MG E:EXIT" : "WASD:DRV LMB:MG E:EXIT");
         } else {
             uint8_t wrar = pl->weapon_rarity[pl->weapon];
             uint32_t rar_col = game_rarity_color(wrar);
-            int br_w = (sc == 2) ? 204 : 172;
-            int br_h = (sc == 2) ? 56  : 46;
-            int br_x = W - br_w - 6;
-            int br_y = H - br_h - 6;
-            ui_rect_alpha(r, br_x, br_y, br_w, br_h, bg_col, 218);
-            ui_box_border(r, br_x, br_y, br_w, br_h, (wrar > 0) ? rar_col : bdr_col);
-            if (wrar > 0) ui_rect(r, br_x, br_y, br_w, 2, rar_col);
-
-            const char *wname = weapon_name_for_side(pl->weapon, g->cfg.player_side);
-            snprintf(buf, sizeof(buf), "%s", wname);
-            ui_text(r, br_x + 6, br_y + 5, 1, (wrar > 0) ? rar_col : gold_col, buf);
-            snprintf(buf, sizeof(buf), "G:%d", pl->grenades);
-            ui_text(r, br_x + br_w - 28, br_y + 5, 1, fl_rgb(162, 224, 144), buf);
-
             if (pl->reload_t > 0.0f) {
-                ui_text(r, br_x + 6, br_y + 18, 1, fl_rgb(246, 206, 98), "RELOADING...");
+                ui_doom_big_num(r, br_x + 12, by + 14, 2, gold_col, "RLD");
             } else {
-                snprintf(buf, sizeof(buf), "%3d / %-3d", pl->ammo_mag[pl->weapon], pl->ammo_res[pl->weapon]);
-                ui_text(r, br_x + 6, br_y + 16, sc, txt_col, buf);
+                snprintf(buf, sizeof(buf), "%3d", pl->ammo_mag[pl->weapon]);
+                ui_doom_big_num(r, br_x + 12, by + 10, nsc, doom_red, buf);
             }
+            ui_text_shadow(r, br_x + 22, by + bar_h - 21, 1, doom_lbl, "AMMO");
+
+            /* Right-side DOOM dark inset table: Reserve, Grenades & Weapon Name */
+            int tx = br_x + ((sc == 2) ? 96 : 70);
+            int tw = (br_x + br_w - 8) - tx;
+            ui_doom_inset(r, tx, by + 6, tw, bar_h - 20);
+            snprintf(buf, sizeof(buf), "RES %3d", pl->ammo_res[pl->weapon]);
+            ui_text_shadow(r, tx + 6, by + 11, 1, fl_rgb(255, 224, 92), buf);
+            snprintf(buf, sizeof(buf), "GRN %3d", pl->grenades);
+            ui_text_shadow(r, tx + 6, by + 23, 1, fl_rgb(162, 232, 148), buf);
             if (wrar > 0) {
-                const char *rname = game_rarity_name(wrar);
-                int rw = (int)strlen(rname) * 6;
-                ui_text(r, br_x + br_w - rw - 6, br_y + 21, 1, rar_col, rname);
-            }
-            if (pl->weapon_unlocked[WEAP_SHOTGUN] || pl->weapon_unlocked[WEAP_STG44]) {
-                snprintf(buf, sizeof(buf), "1-5%s%s",
-                         pl->weapon_unlocked[WEAP_SHOTGUN] ? "  6:SHG" : "",
-                         pl->weapon_unlocked[WEAP_STG44]   ? "  7:STG" : "");
-                ui_text(r, br_x + 6, br_y + br_h - 10, 1, gold_col, buf);
+                ui_text_shadow(r, tx + 6, by + 34, 1, rar_col, game_rarity_name(wrar));
             } else {
-                ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(154, 150, 134), "1:RFL 2:SMG 3:PST 4:MNG 5:RPG");
+                ui_text_shadow(r, tx + 6, by + 34, 1, fl_rgb(162, 166, 158), "Q:INSPECT");
             }
+            const char *wname = weapon_name_for_side(pl->weapon, g->cfg.player_side);
+            ui_text_shadow(r, br_x + 12, by + bar_h - 11, 1, (wrar > 0) ? rar_col : gold_col, wname);
         }
     }
 

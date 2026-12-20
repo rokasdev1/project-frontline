@@ -12,7 +12,7 @@
   #gl,#screen{position:absolute;inset:0;width:100%;height:100%;display:block}
   #gl{z-index:1}
   #screen{z-index:2;cursor:crosshair;image-rendering:pixelated}
-  #lock-hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:4;background:rgba(14,16,13,.88);border:1px solid #d4b86a;color:#f4e6a8;padding:4px 12px;font-size:11px;letter-spacing:.6px;pointer-events:none;display:none}
+  #lock-hint{position:absolute;left:50%;bottom:118px;transform:translateX(-50%);z-index:4;background:rgba(14,16,13,.88);border:1px solid #d4b86a;color:#f4e6a8;padding:4px 12px;font-size:11px;letter-spacing:.6px;pointer-events:none;display:none}
   #loading{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#10120f;gap:8px;color:#e8c66c;letter-spacing:1.2px}
   #bar{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:1360px;gap:8px;font-size:11px;color:#a8a28e;flex-wrap:wrap}
   .pill{border:1px solid #524e3d;background:#161814;padding:2px 7px;color:#d6cfba}
@@ -157,53 +157,56 @@
       uniform vec4 uLightCol[16];   /* rgb, intensity */
       uniform int  uLightCount;
       out vec4 fragColor;
-      /* AAA fwidth-clamped Crisp Pixel-Art Sampler: razor-sharp 64x64 square pixels up close, zero shimmer in distance! */
+      /* Authentic GZDoom / Ion Fury Crisp 128x128 Pixel-Art Sampler (4x denser than 1993 DOOM, zero blur & zero shimmer!) */
       vec3 samplePixelArt(vec2 uv, float tid) {
-        vec2 p = uv * 64.0;
+        vec2 p = uv * 128.0;
         vec2 fw = max(fwidth(p), vec2(0.0005));
-        vec2 pUV = (floor(p) + clamp((fract(p) - 0.5) / fw + 0.5, 0.0, 1.0)) / 64.0;
+        vec2 pUV = (floor(p) + clamp((fract(p) - 0.5) / fw + 0.5, 0.0, 1.0)) / 128.0;
         return texture(uTex, vec3(pUV, tid)).rgb;
       }
       void main(){
         vec2 uv = vUV;
         bool isWater = vMeta.w > 0.5;
         if (isWater) {
-          uv.x += uTime * 0.14 + sin(vPos.y * 1.5 + uTime * 2.2) * 0.03;
-          uv.y += uTime * 0.06;
+          uv.x += uTime * 0.12 + sin(vPos.y * 1.6 + uTime * 2.2) * 0.025;
+          uv.y += uTime * 0.05;
         }
         float tid = floor(vMeta.x + 0.5);
         vec3 base = samplePixelArt(uv, tid);
 
-        /* Crisp Per-Texel Bevel Normal Relief (every pixel catches directional sunlight!) */
-        vec2 eps = vec2(1.0 / 64.0, 0.0);
+        /* Subtle Per-Texel Stone/Brick Relief */
+        vec2 eps = vec2(1.0 / 128.0, 0.0);
         float hL = dot(samplePixelArt(uv - eps.xy, tid), vec3(0.3, 0.6, 0.1));
         float hR = dot(samplePixelArt(uv + eps.xy, tid), vec3(0.3, 0.6, 0.1));
         float hD = dot(samplePixelArt(uv - eps.yx, tid), vec3(0.3, 0.6, 0.1));
         float hU = dot(samplePixelArt(uv + eps.yx, tid), vec3(0.3, 0.6, 0.1));
-        float bump = clamp((hR - hL) * 1.25 + (hU - hD) * 1.05, -0.32, 0.32);
+        float bump = clamp((hR - hL) * 0.85 + (hU - hD) * 0.75, -0.22, 0.22);
 
-        /* Fortnite-Anime / HD-2D Stylized Stepped Cel Sunlight + Vibrant Cool-Indigo Shadows! */
-        float ndlRaw = max(dot(vNorm, uSunDir), 0.0);
-        float ndl = mix(ndlRaw, floor(ndlRaw * 4.0 + 0.35) / 4.0, 0.55);
-        float sunVis = vMeta.y;
-        vec3 shadowCol = mix(vec3(0.56, 0.63, 0.82), vec3(0.18, 0.22, 0.36), uNight);
-        vec3 sunCol = mix(vec3(1.16, 1.05, 0.90), vec3(0.45, 0.55, 0.78), uNight);
-        float lightBand = clamp((0.35 + 0.72 * ndl + bump * (0.55 + 0.45 * ndl)) * sunVis, 0.0, 1.35);
-        vec3 lit = base * mix(shadowCol, sunCol, clamp(lightBand, 0.0, 1.0)) * (0.78 + 0.48 * lightBand);
-        lit *= mix(1.0, 0.34, uNight) + uLightning * 0.90;
+        /* Authentic DOOM / GZDoom Lighting: Grounded Wall-Floor AO + Crisp Directional Contrast + Depth Light-Diminishing! */
+        float ndl = max(dot(vNorm, uSunDir), 0.0);
+        float faceShade = (abs(vNorm.z) > 0.5) ? 0.92 : (0.64 + 0.44 * ndl);
+        /* Wall-to-floor ambient occlusion grounds every Kaunas building & stone step like DOOM Ref #2! */
+        float wallAO = (abs(vNorm.z) < 0.5) ? (0.72 + 0.28 * smoothstep(0.0, 0.32, vPos.z)) : 1.0;
+        float camDist = length(vPos - uCam);
+        float doomDepth = clamp(1.0 / (1.0 + camDist * 0.018), 0.34, 1.0);
 
-        /* Persistent tire tracks, tank treads & blast scorch craters */
+        float sunTerm = (faceShade + bump * 0.42) * vMeta.y * wallAO * doomDepth;
+        float nightDim = mix(1.0, 0.26, uNight) + uLightning * 0.85;
+        vec3 sunTint = mix(vec3(1.04, 1.00, 0.94), vec3(0.46, 0.56, 0.74), uNight);
+        vec3 lit = base * sunTint * sunTerm * nightDim;
+
+        /* Persistent tire tracks, tank treads & scorch craters */
         lit *= (1.0 - vMeta.z * 0.55);
 
-        /* Stylized Crisp Specular Shimmer on Water, Wet Storm Streets & Oxidized Copper Domes! */
-        vec3 V = normalize(uCam - vPos);
-        vec3 H = normalize(uSunDir + V);
-        float specPow = isWater ? 44.0 : 22.0;
-        float specAmt = isWater ? 0.78 : (uRain * 0.42 + (abs(tid - 76.0) < 0.5 ? 0.38 : 0.08));
-        float spec = smoothstep(0.32, 0.55, pow(max(dot(vNorm, H), 0.0), specPow)) * specAmt * (1.0 - uNight * 0.65 + uLightning);
-        lit += vec3(1.05, 0.98, 0.85) * spec;
+        /* Crisp subtle metallic/water specular on water & copper domes */
+        if (isWater || abs(tid - 12.0) < 0.5 || uRain > 0.2) {
+          vec3 V = normalize(uCam - vPos);
+          vec3 H = normalize(uSunDir + V);
+          float sp = pow(max(dot(vNorm, H), 0.0), isWater ? 42.0 : 24.0);
+          lit += vec3(1.0, 0.96, 0.88) * sp * (isWater ? 0.55 : (uRain * 0.28 + 0.18)) * (1.0 - uNight * 0.65);
+        }
 
-        /* 16 Real-Time Dynamic Point Lights (38-Voxel Explosions, Bonfires, Headlights, Street Lamps, Muzzle Flash!) */
+        /* 16 Real-Time Dynamic Point Lights (Bonfires, Explosions, Headlights, Street Lamps, Muzzle Flash!) */
         for (int i = 0; i < 16; i++) {
           if (i >= uLightCount) break;
           vec3 d = uLights[i].xyz - vPos;
@@ -212,26 +215,23 @@
           if (dist < rad && rad > 0.1) {
             float att = 1.0 - dist / rad;
             att = att * att * uLightCol[i].w;
-            float ldot = max(dot(vNorm, normalize(d)), 0.32);
-            lit += base * uLightCol[i].rgb * att * ldot * 1.55;
+            float ldot = max(dot(vNorm, normalize(d)), 0.30);
+            lit += base * uLightCol[i].rgb * att * ldot * 1.45;
           }
         }
 
-        /* Clean Atmospheric Horizon Mist softens far background polygons so foreground action pops! */
-        float camDist = length(vPos - uCam);
-        float fog = clamp((camDist - 15.0) / 58.0, 0.0, 1.0);
-        fog = fog * fog * (3.0 - 2.0 * fog);
-        vec3 col = mix(lit, uFogCol, fog * 0.92);
+        /* Clean Atmospheric Distance Haze */
+        float fog = clamp((camDist - 22.0) / 68.0, 0.0, 1.0);
+        vec3 col = mix(lit, uFogCol, fog * fog * 0.86);
         fragColor = vec4(col, 1.0);
       }`);
 
-    /* 2. Instanced Stylized Pixel-Art 3D Box Shader (8,192 Sculpted Soldiers, Tanks, Jeeps, 38-Voxel Explosions in 1 DRAW CALL!) */
+    /* 2. Instanced Textured 3D Box Shader (Heavy Tanks, Scout Jeeps, Trees, Fountain, Chests, Lamps in 1 DRAW CALL!) */
     const boxProg = link(`#version 300 es
       precision highp float;
       layout(location=0) in vec3 aPos;
       layout(location=1) in vec3 aNorm;
       layout(location=2) in vec2 aUV;
-      /* Per-instance 12 floats: iA=(x,y,z,sx), iB=(sy,sz,yaw,pitch), iMat=(texId,light,glow,tintMode) */
       layout(location=3) in vec4 iA;
       layout(location=4) in vec4 iB;
       layout(location=5) in vec4 iMat;
@@ -250,11 +250,9 @@
         vec3 n1 = vec3(aNorm.x * cp + aNorm.z * sp, aNorm.y, -aNorm.x * sp + aNorm.z * cp);
         vNorm = normalize(vec3(n1.x * cy - n1.y * sy, n1.x * sy + n1.y * cy, n1.z));
         vPos = p2 + iA.xyz;
-        /* Unified Pixel-Art Texel Density: scale UVs smoothly on larger props/tanks so pixels stay consistent! */
         vec2 faceDim = (abs(aNorm.x) > 0.5) ? vec2(scale.y, scale.z) :
                        ((abs(aNorm.y) > 0.5) ? vec2(scale.x, scale.z) : vec2(scale.x, scale.y));
-        vec2 uvScale = clamp(faceDim * 0.95, vec2(0.50), vec2(2.40));
-        vUV = aUV * uvScale;
+        vUV = aUV * clamp(faceDim * 0.90, vec2(0.55), vec2(2.20));
         vMat = iMat;
         gl_Position = uVP * vec4(vPos, 1.0);
       }`, `#version 300 es
@@ -268,43 +266,81 @@
       uniform float uNight, uLightning;
       out vec4 fragColor;
       vec3 samplePixelArt(vec2 uv, float tid) {
-        vec2 p = uv * 64.0;
+        vec2 p = uv * 128.0;
         vec2 fw = max(fwidth(p), vec2(0.0005));
-        vec2 pUV = (floor(p) + clamp((fract(p) - 0.5) / fw + 0.5, 0.0, 1.0)) / 64.0;
+        vec2 pUV = (floor(p) + clamp((fract(p) - 0.5) / fw + 0.5, 0.0, 1.0)) / 128.0;
         return texture(uTex, vec3(pUV, tid)).rgb;
       }
       void main(){
         float tid = floor(vMat.x + 0.5);
         vec3 base = samplePixelArt(vUV, tid);
         float tm = vMat.w;
-        if (tm > 0.5 && tm < 1.5) base = mix(base, vec3(1.0, 0.20, 0.14), 0.55);         /* Hurt / Fuel red */
-        else if (tm > 1.5 && tm < 2.5) base = vec3(1.0, 0.44, 0.06);                    /* Vibrant Fire orange */
-        else if (tm > 2.5 && tm < 3.5) base = vec3(1.0, 0.94, 0.52);                    /* Core flame / gold spark */
-        else if (tm > 3.5 && tm < 4.5) base = vec3(0.62, 0.96, 1.0);                    /* Water jet / Scope glint */
-        else if (tm > 4.5) {
-          float camD = length(vPos - uCam);
-          float fogS = clamp((camD - 15.0) / 58.0, 0.0, 1.0);
-          vec3 sc = mix(vec3(0.32, 0.31, 0.34), vec3(0.14, 0.14, 0.18), uNight);
-          fragColor = vec4(mix(sc, uFogCol, fogS * fogS), 0.56);
-          return;
-        }
-        /* Stylized Stepped Cel Shading + Fortnite-Anime Fresnel Sun Rim-Light so soldiers/tanks POP! */
-        float ndlRaw = max(dot(vNorm, uSunDir), 0.0);
-        float ndl = mix(ndlRaw, floor(ndlRaw * 3.0 + 0.40) / 3.0, 0.60);
-        vec3 V = normalize(uCam - vPos);
-        float rim = pow(1.0 - max(dot(vNorm, V), 0.0), 2.8) * (0.40 + 0.45 * ndlRaw) * (1.0 - uNight * 0.6);
-        vec3 shadowCol = mix(vec3(0.56, 0.64, 0.84), vec3(0.20, 0.24, 0.38), uNight);
-        vec3 sunCol = mix(vec3(1.18, 1.06, 0.92), vec3(0.48, 0.58, 0.80), uNight);
-        vec3 col = base * mix(shadowCol, sunCol, clamp(0.38 + 0.72 * ndl, 0.0, 1.0)) * vMat.y * (0.85 + 0.32 * ndl);
-        col *= mix(1.0, 0.36, uNight) + uLightning * 0.85;
-        col += vec3(1.05, 0.95, 0.76) * rim * 0.45;
-        /* Emissive HDR Glow triggers real GPU Bloom! */
-        col += base * vMat.z * 1.25;
+        if (tm > 0.5 && tm < 1.5) base = mix(base, vec3(0.92, 0.18, 0.14), 0.45);
+        else if (tm > 1.5 && tm < 2.5) base = vec3(1.0, 0.44, 0.08);
+        else if (tm > 2.5 && tm < 3.5) base = vec3(1.0, 0.92, 0.48);
+        else if (tm > 3.5 && tm < 4.5) base = vec3(0.68, 0.95, 1.0);
+        float ndl = max(dot(vNorm, uSunDir), 0.0);
         float camDist = length(vPos - uCam);
-        float fog = clamp((camDist - 15.0) / 58.0, 0.0, 1.0);
-        fog = fog * fog * (3.0 - 2.0 * fog);
-        col = mix(col, uFogCol, fog * 0.90);
+        float doomDepth = clamp(1.0 / (1.0 + camDist * 0.018), 0.36, 1.0);
+        float nightDim = mix(1.0, 0.28, uNight) + uLightning * 0.80;
+        vec3 col = base * (0.62 + 0.46 * ndl) * vMat.y * doomDepth * nightDim;
+        col += base * vMat.z * 1.15;
+        float fog = clamp((camDist - 22.0) / 68.0, 0.0, 1.0);
+        col = mix(col, uFogCol, fog * fog * 0.84);
         fragColor = vec4(col, 1.0);
+      }`);
+
+    /* 2B. Authentic DOOM Alpha-Cutout Camera-Facing Pixel-Art Billboard Sprite Shader (Soldiers, Corpses, 4-Frame Explosions, Bonfires, Flashes!) */
+    const sprProg = link(`#version 300 es
+      precision highp float;
+      layout(location=0) in vec2 aQuad;  /* (-0.5..0.5, -0.5..0.5) */
+      layout(location=1) in vec4 sPosW;  /* x, y, z, width */
+      layout(location=2) in vec4 sHMat;  /* height, texId, light, flags */
+      uniform mat4 uVP;
+      uniform vec3 uRight;
+      out vec3 vPos;
+      out vec2 vUV;
+      out vec3 vMat; /* texId, light, flags */
+      void main(){
+        vec3 wpos = sPosW.xyz + uRight * (aQuad.x * sPosW.w) + vec3(0.0, 0.0, aQuad.y * sHMat.x);
+        float flags = sHMat.w;
+        bool flipX = mod(floor(flags / 4.0 + 0.01), 2.0) > 0.5;
+        float u = flipX ? (0.5 - aQuad.x) : (aQuad.x + 0.5);
+        vUV = vec2(u, 0.5 - aQuad.y);
+        vPos = wpos;
+        vMat = vec3(sHMat.y, sHMat.z, flags);
+        gl_Position = uVP * vec4(wpos, 1.0);
+      }`, `#version 300 es
+      precision highp float;
+      precision highp sampler2DArray;
+      in vec3 vPos;
+      in vec2 vUV;
+      in vec3 vMat;
+      uniform sampler2DArray uTex;
+      uniform vec3 uCam, uFogCol;
+      uniform float uNight, uLightning;
+      out vec4 fragColor;
+      void main(){
+        float tid = floor(vMat.x + 0.5);
+        vec4 tex = textureLod(uTex, vec3(vUV, tid), 0.0);
+        if (tex.a < 0.5 || (min(tex.r, tex.b) - tex.g) > 0.14) discard;
+        float flags = vMat.z;
+        bool fullbright = mod(floor(flags + 0.01), 2.0) > 0.5;
+        bool hurt       = mod(floor(flags / 2.0 + 0.01), 2.0) > 0.5;
+        bool isSmoke    = mod(floor(flags / 8.0 + 0.01), 2.0) > 0.5;
+        vec3 col = tex.rgb;
+        if (hurt) col = mix(col, vec3(1.0, 0.28, 0.22), 0.45);
+        float camDist = length(vPos - uCam);
+        if (!fullbright) {
+          float doomDepth = clamp(1.0 / (1.0 + camDist * 0.016), 0.40, 1.0);
+          float nightDim = mix(1.0, 0.34, uNight) + uLightning * 0.80;
+          col *= vMat.y * doomDepth * nightDim * 1.12;
+        } else {
+          col *= 1.38; /* Bright DOOM fire / explosion HDR bloom! */
+        }
+        float fog = clamp((camDist - 22.0) / 68.0, 0.0, 1.0);
+        col = mix(col, uFogCol, fog * fog * (fullbright ? 0.45 : 0.82));
+        fragColor = vec4(col, isSmoke ? 0.62 : 1.0);
       }`);
 
     /* 3. Procedural Cinematic Sky + Golden Sun + Volumetric Clouds + Lightning + Burning Night Backdrop! */
@@ -357,27 +393,18 @@
       vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
       void main(){
         vec3 col = texture(uScene, vUV).rgb;
-        /* Fortnite-Anime Stylized Crisp Ink Edge Outlines (clean silhouette separation!) */
-        vec3 cL = texture(uScene, vUV - vec2(uTexel.x, 0.0)).rgb;
-        vec3 cR = texture(uScene, vUV + vec2(uTexel.x, 0.0)).rgb;
-        vec3 cD = texture(uScene, vUV - vec2(0.0, uTexel.y)).rgb;
-        vec3 cU = texture(uScene, vUV + vec2(0.0, uTexel.y)).rgb;
-        float edge = length(cR - cL) + length(cU - cD);
-        float ink = smoothstep(0.32, 0.78, edge) * 0.34;
-        col *= (1.0 - ink);
-
-        /* Fast 9-tap HDR Bloom around bright flames, explosions, sun, chests & headlights */
+        /* Clean GZDoom HDR Bloom ONLY around blazing flames, explosions, sun & muzzle flashes (zero muddy ink smears!) */
         vec3 bloom = vec3(0.0);
         for (int dy = -2; dy <= 2; dy += 2) {
           for (int dx = -2; dx <= 2; dx += 2) {
-            vec3 s = texture(uScene, vUV + vec2(float(dx), float(dy)) * uTexel * 2.5).rgb;
+            vec3 s = texture(uScene, vUV + vec2(float(dx), float(dy)) * uTexel * 2.4).rgb;
             float lum = dot(s, vec3(0.299, 0.587, 0.114));
-            if (lum > 0.82) bloom += (s - 0.68) * 0.15;
+            if (lum > 0.92) bloom += (s - 0.80) * 0.14;
           }
         }
-        col += bloom * 0.56;
+        col += bloom * 0.44;
 
-        /* Radial Sun God-Rays peeking around Kaunas buildings & linden trees! */
+        /* Subtle Sun God-Rays peeking around Kaunas buildings! */
         if (uSunScreen.x > -0.3 && uSunScreen.x < 1.3 && uNight < 0.7 && uRain < 0.7) {
           vec2 delta = (vUV - uSunScreen) * 0.045;
           vec2 p = vUV;
@@ -385,9 +412,9 @@
           for (int i = 0; i < 6; i++) {
             p -= delta;
             vec3 s = texture(uScene, clamp(p, 0.0, 1.0)).rgb;
-            rays += smoothstep(0.88, 1.4, dot(s, vec3(0.3, 0.5, 0.2)));
+            rays += smoothstep(0.92, 1.45, dot(s, vec3(0.3, 0.5, 0.2)));
           }
-          col += vec3(1.0, 0.88, 0.56) * (rays / 6.0) * 0.26 * (1.0 - uNight) * (1.0 - uRain);
+          col += vec3(1.0, 0.88, 0.62) * (rays / 6.0) * 0.18 * (1.0 - uNight) * (1.0 - uRain);
         }
 
         /* Crisp 4K Razor-Thin Slanted Rain Streaks during Thunderstorm */
@@ -395,15 +422,13 @@
           vec2 ruv = vec2(vUV.x * 260.0 + vUV.y * 42.0, vUV.y * 11.0 + uTime * 13.0);
           float h = fract(sin(floor(ruv.x) * 127.1 + floor(ruv.y) * 311.7) * 43758.5453);
           float streak = step(0.972, h) * smoothstep(0.0, 0.25, fract(ruv.y)) * smoothstep(1.0, 0.55, fract(ruv.y)) * smoothstep(0.0, 0.35, fract(ruv.x)) * smoothstep(1.0, 0.65, fract(ruv.x));
-          col += vec3(0.68, 0.78, 0.90) * streak * uRain * 0.48;
+          col += vec3(0.68, 0.78, 0.90) * streak * uRain * 0.42;
         }
 
-        /* Vibrant Stylized Saturation Pop + Subtle Vignette + ACES Filmic Tone-Mapping */
-        float luma = dot(col, vec3(0.299, 0.587, 0.114));
-        col = mix(vec3(luma), col, 1.18);
+        /* Clean Rich High-Contrast DOOM Tone-Mapping + Subtle Vignette */
         vec2 vd = vUV - 0.5;
-        col *= 1.0 - dot(vd, vd) * 0.28;
-        fragColor = vec4(aces(col * 1.10), 1.0);
+        col *= 1.0 - dot(vd, vd) * 0.26;
+        fragColor = vec4(aces(col * 1.08), 1.0);
       }`);
 
     /* Unit textured cube VBO for Instanced Boxes (36 vertices: pos3, norm3, uv2) */
@@ -431,10 +456,23 @@
 
     const instVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, 8192 * 12 * 4, gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, 4096 * 12 * 4, gl.DYNAMIC_DRAW);
     gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 0);  gl.vertexAttribDivisor(3, 1);
     gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 48, 16); gl.vertexAttribDivisor(4, 1);
     gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 48, 32); gl.vertexAttribDivisor(5, 1);
+
+    /* Instanced DOOM Billboard Sprite VAO (1,024 Alpha-Cutout Soldiers, Explosions, Bonfires in 1 DRAW CALL!) */
+    const sprVao = gl.createVertexArray();
+    gl.bindVertexArray(sprVao);
+    const sprQuadVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, sprQuadVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-0.5,-0.5, 0.5,-0.5, 0.5,0.5, -0.5,-0.5, 0.5,0.5, -0.5,0.5]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+    const sprInstVbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, sprInstVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, 1024 * 8 * 4, gl.DYNAMIC_DRAW);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);  gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(2, 1);
 
     const worldVao = gl.createVertexArray();
     const worldVbo = gl.createBuffer();
@@ -526,7 +564,7 @@
             pushQ([x,y,fh],[x+1,y,fh],[x+1,y+1,fh],[x,y+1,fh], 0,0,1, 0,0,1,1, ftex, lt, sc, isWater);
             /* Indoor Apartment Ceiling */
             if ((flags & 1) && fh < 1.2) {
-              pushQ([x,y+1,1.85],[x+1,y+1,1.85],[x+1,y,1.85],[x,y,1.85], 0,0,-1, 0,0,1,1, 75, 0.72, 0, 0);
+              pushQ([x,y+1,1.85],[x+1,y+1,1.85],[x+1,y,1.85],[x,y,1.85], 0,0,-1, 0,0,1,1, 23, 0.72, 0, 0);
             }
             /* Elevated Platform / Staircase Risers */
             if (fh > 0.01) {
@@ -550,15 +588,15 @@
               }
             }
             /* Roof Cap (Copper Dome patina on Soboras/Theatre/War Museum, Slate/Modernist roofs elsewhere!) */
-            pushQ([x,y,h],[x+1,y,h],[x+1,y+1,h],[x,y+1,h], 0,0,1, 0,0,1,1, rtex || 28, 0.96, 0, 0);
-            if (rtex === 76 && ((x + y) & 3) === 0 && h > 3.8) {
+            pushQ([x,y,h],[x+1,y,h],[x+1,y+1,h],[x,y+1,h], 0,0,1, 0,0,1,1, rtex || 13, 0.96, 0, 0);
+            if (rtex === 12 && ((x + y) & 3) === 0 && h > 3.8) {
               /* Iconic Soboras Neo-Byzantine Copper Dome Crown! */
               const dh = h + 1.15;
-              pushWall(x+0.15,y+0.15,x+0.85,y+0.15, h,dh, 0,-1, 76,76, 1.0, 0);
-              pushWall(x+0.85,y+0.85,x+0.15,y+0.85, h,dh, 0, 1, 76,76, 1.0, 0);
-              pushWall(x+0.15,y+0.85,x+0.15,y+0.15, h,dh,-1, 0, 76,76, 1.0, 0);
-              pushWall(x+0.85,y+0.15,x+0.85,y+0.85, h,dh, 1, 0, 76,76, 1.0, 0);
-              pushQ([x+0.15,y+0.15,dh],[x+0.85,y+0.15,dh],[x+0.85,y+0.85,dh],[x+0.15,y+0.85,dh], 0,0,1, 0,0,1,1, 76, 1.0, 0, 0);
+              pushWall(x+0.15,y+0.15,x+0.85,y+0.15, h,dh, 0,-1, 12,12, 1.0, 0);
+              pushWall(x+0.85,y+0.85,x+0.15,y+0.85, h,dh, 0, 1, 12,12, 1.0, 0);
+              pushWall(x+0.15,y+0.85,x+0.15,y+0.15, h,dh,-1, 0, 12,12, 1.0, 0);
+              pushWall(x+0.85,y+0.15,x+0.85,y+0.85, h,dh, 1, 0, 12,12, 1.0, 0);
+              pushQ([x+0.15,y+0.15,dh],[x+0.85,y+0.15,dh],[x+0.85,y+0.85,dh],[x+0.15,y+0.85,dh], 0,0,1, 0,0,1,1, 12, 1.0, 0, 0);
             }
           } else if (kind === 3 && h > fh + 0.85) {
             /* Walkable Doorway Header Lintel */
@@ -719,6 +757,28 @@
         gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, bdata);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 36, bcnt);
+        gl.disable(gl.BLEND);
+      }
+
+      /* 1D. Single-Draw-Call DOOM Alpha-Cutout Pixel-Art Sprites (Soldiers, Corpses, 4-Frame Explosions, Bonfires, Flashes!) */
+      const scnt = w.web_get_gpu_sprite_count();
+      if (scnt > 0) {
+        const sptr = w.web_get_gpu_sprites();
+        const sdata = new Float32Array(w.memory.buffer, sptr, scnt * 8);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.useProgram(sprProg);
+        gl.uniformMatrix4fv(gl.getUniformLocation(sprProg, 'uVP'), false, vp);
+        gl.uniform3f(gl.getUniformLocation(sprProg, 'uRight'), -Math.sin(yaw), Math.cos(yaw), 0.0);
+        gl.uniform1i(gl.getUniformLocation(sprProg, 'uTex'), 0);
+        gl.uniform3f(gl.getUniformLocation(sprProg, 'uCam'), cx, cy, cz);
+        gl.uniform3fv(gl.getUniformLocation(sprProg, 'uFogCol'), fogCol);
+        gl.uniform1f(gl.getUniformLocation(sprProg, 'uNight'), night);
+        gl.uniform1f(gl.getUniformLocation(sprProg, 'uLightning'), lightning);
+        gl.bindVertexArray(sprVao);
+        gl.bindBuffer(gl.ARRAY_BUFFER, sprInstVbo);
+        gl.bufferSubData(gl.ARRAY_BUFFER, 0, sdata);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, scnt);
         gl.disable(gl.BLEND);
       }
 
@@ -958,7 +1018,7 @@
 
   async function boot() {
     try {
-      const resp = await fetch('frontline_v2.wasm?v=8', { cache: 'no-cache' });
+      const resp = await fetch('frontline_v2.wasm?v=10', { cache: 'no-cache' });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const bytes = await resp.arrayBuffer();
 
@@ -983,7 +1043,7 @@
         glBtn.textContent = 'SW MODE';
       }
 
-      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · 80 HD-PIXEL TEX · KAUNAS 1:1 · ${useGL2 ? '4K STYLIZED' : 'SW'}`;
+      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · 48x128px DOOM PIXEL ART · KAUNAS 1:1 · ${useGL2 ? '4K GL2' : 'SW'}`;
       loading.style.display = 'none';
       lastT = performance.now();
       requestAnimationFrame(frame);

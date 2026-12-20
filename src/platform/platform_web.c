@@ -12,7 +12,8 @@
 
 #define WASM_EXPORT(name) __attribute__((export_name(name)))
 
-#define MAX_GPU_BOXES 8192
+#define MAX_GPU_BOXES   4096
+#define MAX_GPU_SPRITES 1024
 
 static GameState *g_game = NULL;
 static Renderer  *g_rend = NULL;
@@ -24,8 +25,10 @@ static int        g_gl_mode = 0;
 static uint32_t   g_tex_tmp[TEX_SIZE * TEX_SIZE];
 static uint8_t    g_map_pack[MAP_W * MAP_H * 10];
 static float      g_gpu_hdr[112]; /* Camera, weather, sky/fog, 16 dynamic lights */
-static float      g_gpu_boxes[MAX_GPU_BOXES * 12]; /* x,y,z, sx,sy,sz, yaw,pitch, tex, light, glow, pad */
+static float      g_gpu_boxes[MAX_GPU_BOXES * 12];     /* x,y,z, sx,sy,sz, yaw,pitch, tex, light, glow, tint */
 static int        g_gpu_box_count = 0;
+static float      g_gpu_sprites[MAX_GPU_SPRITES * 8];  /* x,y,z, w,h, tex, light, flags (1=fullbright,2=hurt,4=flipX,8=smoke) */
+static int        g_gpu_sprite_count = 0;
 static float      g_net_local[8];
 
 static inline void emit_gpu_box(float x, float y, float z, float sx, float sy, float sz,
@@ -38,8 +41,18 @@ static inline void emit_gpu_box(float x, float y, float z, float sx, float sy, f
     o[8] = tex_id; o[9] = light; o[10] = glow; o[11] = tint_mode;
 }
 
+static inline void emit_gpu_sprite(float x, float y, float z, float w, float h,
+                                   float tex_id, float light, float flags) {
+    if (g_gpu_sprite_count >= MAX_GPU_SPRITES) return;
+    float *o = &g_gpu_sprites[g_gpu_sprite_count++ * 8];
+    o[0] = x; o[1] = y; o[2] = z;
+    o[3] = w; o[4] = h;
+    o[5] = tex_id; o[6] = light; o[7] = flags;
+}
+
 static void build_gpu_frame_data(const GameState *g) {
     g_gpu_box_count = 0;
+    g_gpu_sprite_count = 0;
 
     float cam_x = g->player.x;
     float cam_y = g->player.y;
@@ -137,20 +150,16 @@ static void build_gpu_frame_data(const GameState *g) {
                 break;
             }
             case PROP_SMOKE_FIRE: {
-                for (int lg = 0; lg < 6; lg++) {
-                    float a = (float)lg * (FL_TAU / 6.0f) + 0.25f;
-                    emit_gpu_box(pr->x + cosf(a) * 0.08f * s, pr->y + sinf(a) * 0.08f * s, wz + 0.08f * s,
-                                 0.54f * s, 0.10f * s, 0.10f * s, a, 0.30f, (float)TEX_BONFIRE_LOGS, 1.0f, 0.45f, 0.0f);
-                }
-                for (int f = 0; f < 24; f++) {
-                    float ph = fmodf(g->battle_time * (2.5f + (float)(f & 3) * 0.8f) + (float)f * 0.31f, 1.0f);
-                    float a = (float)f * 2.399f + g->battle_time * 1.9f;
-                    float rad = (1.0f - ph * 0.68f) * 0.24f * s + (ph > 0.72f ? (ph - 0.72f) * 0.35f : 0.0f);
-                    float sz = (f >= 18) ? (0.055f * s) : ((0.13f * (1.0f - ph * 0.65f)) * s);
-                    float tm = (f >= 18) ? 3.0f : ((ph < 0.32f) ? 3.0f : ((ph < 0.78f) ? 2.0f : 5.0f));
-                    float gl = (tm > 4.5f) ? 0.0f : (2.6f - ph * 1.4f);
-                    emit_gpu_box(pr->x + cosf(a) * rad, pr->y + sinf(a) * rad, wz + (0.10f + ph * (f >= 18 ? 1.15f : 0.72f)) * s,
-                                 sz, sz, sz * (f >= 18 ? 1.1f : 1.35f), a, ph * 0.9f, (float)TEX_BONFIRE_LOGS, 1.0f, gl, tm);
+                /* Authentic DOOM/Hexen 2-frame Animated Pixel-Art Bonfire Sprite + rising ember sparks! */
+                int ff = ((int)(g->battle_time * 8.0f + pr->x * 3.0f)) & 1;
+                float flip = (((int)(g->battle_time * 4.0f + pr->y)) & 1) ? 4.0f : 0.0f;
+                emit_gpu_sprite(pr->x, pr->y, wz + 0.56f * s, 1.15f * s, 1.22f * s,
+                                ff ? (float)TEX_SPR_FIRE1 : (float)TEX_SPR_FIRE0, 1.0f, 1.0f + flip);
+                for (int f = 0; f < 6; f++) {
+                    float ph = fmodf(g->battle_time * (1.8f + (float)(f & 3) * 0.5f) + (float)f * 0.17f, 1.0f);
+                    float a = (float)f * 2.399f + g->battle_time * 1.4f;
+                    emit_gpu_box(pr->x + cosf(a) * 0.24f * s, pr->y + sinf(a) * 0.24f * s, wz + (0.45f + ph * 1.15f) * s,
+                                 0.045f * s, 0.045f * s, 0.055f * s, a, ph, (float)TEX_GUN_GOLD, 1.0f, 2.2f * (1.0f - ph), 3.0f);
                 }
                 break;
             }
@@ -288,81 +297,31 @@ static void build_gpu_frame_data(const GameState *g) {
         }
     }
 
-    /* 4. Weapon-Grade 14-Part Sculpted Textured Soldiers, Heavy Bombers, Ace Snipers & P2P Friends! */
+    /* 4. Authentic 128x128 DOOM Hand-Drawn Pixel-Art Soldier Sprites, Heavy Bombers, Ace Snipers & P2P Friends! */
     const NpcPool *np = &g->npcs;
     for (int i = 0; i < np->count; i++) {
         if (!np->active[i] || np->state[i] == AI_DEAD) continue;
         float dx = np->x[i] - cam_x, dy = np->y[i] - cam_y;
         float d2 = dx * dx + dy * dy;
         if (d2 > max_d2) continue;
-        float sc = np->is_bomber[i] ? 1.24f : 1.0f;
+        float sc = np->is_bomber[i] ? 1.28f : 1.0f;
         float lt = (float)map_at(&g->map, (int)np->x[i], (int)np->y[i])->light * (1.0f / 255.0f);
-        float uni = np->is_bomber[i] ? (float)TEX_SOLDIER_BOMBER
-                                     : ((np->side[i] == SIDE_ATTACKER) ? (float)TEX_SOLDIER_GER : (float)TEX_SOLDIER_POL);
-        float tint = (np->hurt_t[i] > 0.0f) ? 1.0f : 0.0f;
-        float cz = np->crouching[i] ? 0.38f : 0.55f;
-        float leg_h = np->crouching[i] ? 0.28f : 0.42f;
-        float cy = cosf(np->yaw[i]), sy = sinf(np->yaw[i]);
-        float sw = sinf(np->anim_t[i] * 5.2f) * 0.09f;
-        bool hi_lod = (d2 < 34.0f * 34.0f);
-
-        /* Boots + Trousers Legs */
-        if (hi_lod) {
-            emit_gpu_box(np->x[i] - sy * 0.095f * sc + cy * sw * 1.15f, np->y[i] + cy * 0.095f * sc + sy * sw * 1.15f, np->z[i] + 0.07f * sc,
-                         0.16f * sc, 0.11f * sc, 0.13f * sc, np->yaw[i], 0.0f, (float)TEX_JEEP_TIRE, lt * 0.85f, 0.0f, tint);
-            emit_gpu_box(np->x[i] + sy * 0.095f * sc - cy * sw * 1.15f, np->y[i] - cy * 0.095f * sc - sy * sw * 1.15f, np->z[i] + 0.07f * sc,
-                         0.16f * sc, 0.11f * sc, 0.13f * sc, np->yaw[i], 0.0f, (float)TEX_JEEP_TIRE, lt * 0.85f, 0.0f, tint);
-        }
-        emit_gpu_box(np->x[i] - sy * 0.095f * sc + cy * sw, np->y[i] + cy * 0.095f * sc + sy * sw, np->z[i] + (leg_h * 0.56f) * sc,
-                     0.13f * sc, 0.12f * sc, leg_h * 0.84f * sc, np->yaw[i], 0.0f, uni, lt * 0.84f, 0.0f, tint);
-        emit_gpu_box(np->x[i] + sy * 0.095f * sc - cy * sw, np->y[i] - cy * 0.095f * sc - sy * sw, np->z[i] + (leg_h * 0.56f) * sc,
-                     0.13f * sc, 0.12f * sc, leg_h * 0.84f * sc, np->yaw[i], 0.0f, uni, lt * 0.84f, 0.0f, tint);
-        /* Tunic Torso + Combat Belt + Rear Field Pack + Twin Arms */
-        emit_gpu_box(np->x[i], np->y[i], np->z[i] + (cz + 0.07f) * sc,
-                     0.22f * sc, 0.34f * sc, 0.35f * sc, np->yaw[i], 0.0f, uni, lt, 0.0f, tint);
-        if (hi_lod) {
-            emit_gpu_box(np->x[i], np->y[i], np->z[i] + (cz - 0.09f) * sc,
-                         0.24f * sc, 0.36f * sc, 0.06f * sc, np->yaw[i], 0.0f, (float)TEX_JEEP_TIRE, lt, 0.0f, 0.0f);
-            emit_gpu_box(np->x[i] - cy * 0.15f * sc, np->y[i] - sy * 0.15f * sc, np->z[i] + (cz + 0.09f) * sc,
-                         0.12f * sc, 0.24f * sc, 0.24f * sc, np->yaw[i], 0.0f, (float)TEX_SANDBAG, lt * 0.92f, 0.0f, 0.0f);
-            /* Left & Right Arms holding weapon */
-            emit_gpu_box(np->x[i] - sy * 0.20f * sc + cy * 0.10f * sc, np->y[i] + cy * 0.20f * sc + sy * 0.10f * sc, np->z[i] + (cz + 0.08f) * sc,
-                         0.28f * sc, 0.10f * sc, 0.10f * sc, np->yaw[i] - 0.25f, 0.12f, uni, lt * 0.95f, 0.0f, tint);
-            emit_gpu_box(np->x[i] + sy * 0.20f * sc + cy * 0.10f * sc, np->y[i] - cy * 0.20f * sc + sy * 0.10f * sc, np->z[i] + (cz + 0.08f) * sc,
-                         0.28f * sc, 0.10f * sc, 0.10f * sc, np->yaw[i] + 0.25f, 0.12f, uni, lt * 0.95f, 0.0f, tint);
-        }
-        if (np->is_bomber[i]) {
-            emit_gpu_box(np->x[i] - sy * 0.23f * sc, np->y[i] + cy * 0.23f * sc, np->z[i] + (cz + 0.17f) * sc,
-                         0.22f * sc, 0.14f * sc, 0.16f * sc, np->yaw[i], 0.0f, (float)TEX_TANK_ARMOR, lt, 0.0f, 0.0f);
-            emit_gpu_box(np->x[i] + sy * 0.23f * sc, np->y[i] - cy * 0.23f * sc, np->z[i] + (cz + 0.17f) * sc,
-                         0.22f * sc, 0.14f * sc, 0.16f * sc, np->yaw[i], 0.0f, (float)TEX_TANK_ARMOR, lt, 0.0f, 0.0f);
-        }
-        /* Sculpted Face/Head + 2-Piece Steel Helmet (Crown + Flared Brim!) */
-        emit_gpu_box(np->x[i], np->y[i], np->z[i] + (cz + 0.30f) * sc,
-                     0.15f * sc, 0.15f * sc, 0.15f * sc, np->yaw[i], 0.0f, (float)TEX_PLASTER_CREAM, lt, 0.0f, tint);
-        if (!np->helmet_off[i]) {
-            emit_gpu_box(np->x[i], np->y[i], np->z[i] + (cz + 0.37f) * sc,
-                         0.21f * sc, 0.20f * sc, 0.11f * sc, np->yaw[i], 0.0f, (float)TEX_HELMET_STEEL, lt, 0.0f, tint);
-            if (hi_lod) {
-                emit_gpu_box(np->x[i] - cy * 0.02f * sc, np->y[i] - sy * 0.02f * sc, np->z[i] + (cz + 0.33f) * sc,
-                             0.24f * sc, 0.23f * sc, 0.045f * sc, np->yaw[i], 0.0f, (float)TEX_HELMET_STEEL, lt * 0.90f, 0.0f, tint);
-            }
-        }
-        /* Multi-Part Sculpted Weapon (Wood Stock + Steel Barrel + Star Muzzle Flash!) */
-        emit_gpu_box(np->x[i] + cy * 0.18f * sc + sy * 0.05f * sc, np->y[i] + sy * 0.18f * sc - cy * 0.05f * sc, np->z[i] + (cz + 0.07f) * sc,
-                     0.26f * sc, 0.06f * sc, 0.08f * sc, np->yaw[i], 0.0f, (float)TEX_GUN_WOOD, lt, 0.0f, 0.0f);
-        emit_gpu_box(np->x[i] + cy * 0.42f * sc + sy * 0.05f * sc, np->y[i] + sy * 0.42f * sc - cy * 0.05f * sc, np->z[i] + (cz + 0.09f) * sc,
-                     0.38f * sc, 0.055f * sc, 0.055f * sc, np->yaw[i], 0.0f, (float)TEX_GUN_METAL, lt, 0.0f, 0.0f);
+        float spr_id = np->is_bomber[i] ? (float)TEX_SPR_BOMBER
+                                        : ((np->side[i] == SIDE_ATTACKER) ? (float)TEX_SPR_GER : (float)TEX_SPR_POL);
+        float h = (np->crouching[i] ? 0.86f : 1.12f) * sc;
+        float w = 1.02f * sc;
+        float bob = fabsf(sinf(np->anim_t[i] * 5.2f)) * 0.035f;
+        float flags = 0.0f;
+        if (np->hurt_t[i] > 0.0f) flags += 2.0f; /* Crisp brief hit flash */
+        if (((int)(np->anim_t[i] * 3.5f) & 1) && (np->vx[i] * np->vx[i] + np->vy[i] * np->vy[i] > 0.2f)) flags += 4.0f;
+        emit_gpu_sprite(np->x[i], np->y[i], np->z[i] + h * 0.50f + bob, w, h, spr_id, lt, flags);
         if (np->flash_t[i] > 0.0f) {
-            float fx = np->x[i] + cy * 0.65f * sc, fy = np->y[i] + sy * 0.65f * sc, fz = np->z[i] + (cz + 0.09f) * sc;
-            emit_gpu_box(fx, fy, fz, 0.18f, 0.08f, 0.08f, np->yaw[i], 0.0f, (float)TEX_GUN_GOLD, 1.0f, 3.2f, 3.0f);
-            emit_gpu_box(fx, fy, fz, 0.08f, 0.18f, 0.08f, np->yaw[i] + 0.78f, 0.4f, (float)TEX_GUN_GOLD, 1.0f, 3.0f, 2.0f);
+            float cy = cosf(np->yaw[i]), sy = sinf(np->yaw[i]);
+            emit_gpu_sprite(np->x[i] + cy * 0.34f * sc, np->y[i] + sy * 0.34f * sc, np->z[i] + h * 0.62f,
+                            0.52f * sc, 0.52f * sc, (float)TEX_SPR_FLASH, 1.0f, 1.0f);
         }
         if (np->is_sniper[i]) {
-            emit_gpu_box(np->x[i] + cy * 0.34f, np->y[i] + sy * 0.34f, np->z[i] + (cz + 0.28f),
-                         0.26f, 0.06f, 0.06f, g->battle_time * 4.0f, 0.0f, (float)TEX_GUN_GOLD, 1.0f, 3.4f, 4.0f);
-            emit_gpu_box(np->x[i] + cy * 0.34f, np->y[i] + sy * 0.34f, np->z[i] + (cz + 0.28f),
-                         0.06f, 0.06f, 0.26f, g->battle_time * 4.0f, 0.0f, (float)TEX_GUN_GOLD, 1.0f, 3.4f, 4.0f);
+            emit_gpu_sprite(np->x[i], np->y[i], np->z[i] + h * 0.82f, 0.42f, 0.42f, (float)TEX_SPR_FLASH, 1.0f, 1.0f);
         }
     }
 
@@ -370,24 +329,17 @@ static void build_gpu_frame_data(const GameState *g) {
     for (int i = 0; i < MAX_REMOTE; i++) {
         const RemotePlayer *rp = &g->remote_players[i];
         if (!rp->active) continue;
-        float uni = (rp->side == SIDE_ATTACKER) ? (float)TEX_SOLDIER_GER : (float)TEX_SOLDIER_POL;
-        emit_gpu_box(rp->x, rp->y, rp->z + 0.56f, 0.24f, 0.36f, 0.52f, rp->yaw, 0.0f, uni, 1.0f, 0.1f, 0.0f);
-        emit_gpu_box(rp->x, rp->y, rp->z + 0.90f, 0.20f, 0.20f, 0.19f, rp->yaw, 0.0f, (float)TEX_HELMET_STEEL, 1.0f, 0.1f, 0.0f);
-        emit_gpu_box(rp->x, rp->y, rp->z + 1.18f, 0.12f, 0.12f, 0.12f, g->battle_time * 3.0f, 0.0f, (float)TEX_OASIS_WATER, 1.0f, 1.6f, 4.0f);
+        float spr_id = (rp->side == SIDE_ATTACKER) ? (float)TEX_SPR_GER : (float)TEX_SPR_POL;
+        emit_gpu_sprite(rp->x, rp->y, rp->z + 0.58f, 1.05f, 1.14f, spr_id, 1.0f, 0.0f);
+        if (rp->firing) emit_gpu_sprite(rp->x, rp->y, rp->z + 0.72f, 0.52f, 0.52f, (float)TEX_SPR_FLASH, 1.0f, 1.0f);
     }
 
-    /* 5. Verlet Ragdolls, Bouncing Brick Debris, Gadgets, Drops, Planes, Stuka, Convoy, Explosions & Volumetric Smoke! */
+    /* 5. DOOM Fallen Soldier Corpses, Brick Debris, Gadgets, Drops, Planes, Stuka, Convoy, 4-Frame Pixel Explosions & Smoke! */
     for (int i = 0; i < MAX_RAGDOLLS; i++) {
         const Ragdoll *rg = &g->ragdolls[i];
         if (!rg->active) continue;
-        float uni = rg->is_bomber ? (float)TEX_SOLDIER_BOMBER
-                                  : ((rg->side == SIDE_ATTACKER) ? (float)TEX_SOLDIER_GER : (float)TEX_SOLDIER_POL);
-        float by = atan2f(rg->py[1] - rg->py[0], rg->px[1] - rg->px[0]);
-        emit_gpu_box((rg->px[0] + rg->px[1]) * 0.5f, (rg->py[0] + rg->py[1]) * 0.5f, (rg->pz[0] + rg->pz[1]) * 0.5f,
-                     0.36f, 0.28f, 0.18f, by, 0.0f, uni, 0.85f, 0.0f, 0.0f);
-        emit_gpu_box(rg->px[2], rg->py[2], rg->pz[2], 0.18f, 0.18f, 0.18f, by, 0.0f, (float)TEX_HELMET_STEEL, 0.85f, 0.0f, 0.0f);
-        emit_gpu_box((rg->px[0] + rg->px[3]) * 0.5f, (rg->py[0] + rg->py[3]) * 0.5f, (rg->pz[0] + rg->pz[3]) * 0.5f,
-                     0.36f, 0.22f, 0.14f, by, 0.0f, uni, 0.72f, 0.0f, 0.0f);
+        float lt = (float)map_at(&g->map, (int)rg->px[0], (int)rg->py[0])->light * (1.0f / 255.0f);
+        emit_gpu_sprite(rg->px[0], rg->py[0], rg->pz[0] + 0.34f, 1.12f, 0.74f, (float)TEX_SPR_DEAD, lt, (i & 1) ? 4.0f : 0.0f);
     }
     for (int i = 0; i < MAX_DEBRIS; i++) {
         const DebrisChunk *db = &g->debris[i];
@@ -434,90 +386,46 @@ static void build_gpu_frame_data(const GameState *g) {
         if (!gr->active) continue;
         emit_gpu_box(gr->x, gr->y, gr->z, 0.12f, 0.12f, 0.16f, gr->spin, gr->spin * 0.7f, (float)TEX_GUN_METAL, 1.0f, 0.8f, 2.0f);
     }
-    /* Dense 38-Voxel Multi-Particle Explosions (ZERO giant blocks — fiery micro-cubes, rising mushroom plume, sparks & shockwave!) */
+    /* Authentic 4-Frame Hand-Drawn DOOM Pixel-Art Explosions + Flying Glowing Sparks! */
     for (int i = 0; i < MAX_EXPLOSIONS; i++) {
         const Explosion *ex = &g->explosions[i];
         if (!ex->active) continue;
         float u = fl_clampf(ex->age / ex->max_age, 0.0f, 1.0f);
-        float grow = sinf(fl_clampf(u * 1.65f, 0.0f, 1.0f) * FL_HALF_PI);
-        float rad = ex->radius * 0.38f;
-        /* A. 4 Incandescent White-Yellow Core Flashes (early blast) */
-        if (u < 0.42f) {
-            float cf = 1.0f - u / 0.42f;
-            for (int k = 0; k < 4; k++) {
-                float a = (float)k * 1.57f + ex->age * 5.0f;
-                float r = rad * 0.28f * grow;
-                float sz = (0.16f + 0.20f * cf);
-                emit_gpu_box(ex->x + cosf(a) * r, ex->y + sinf(a) * r, ex->z + 0.18f + (float)k * 0.09f + u * 0.6f,
-                             sz, sz, sz, a, ex->age * 4.0f, (float)TEX_GUN_GOLD, 1.0f, 3.4f * cf, 3.0f);
-            }
+        float rad = ex->radius * 0.62f;
+        int frame = fl_clampi((int)(u * 4.0f), 0, 3);
+        float spr = (float)(TEX_SPR_EXP0 + frame);
+        float sz = rad * (0.72f + 0.68f * sinf(fl_clampf(u * 1.4f, 0.0f, 1.0f) * FL_HALF_PI));
+        /* Primary blazing DOOM explosion sprite + 3 layered secondary sub-blasts for volumetric punch! */
+        emit_gpu_sprite(ex->x, ex->y, ex->z + sz * 0.42f + u * 0.65f, sz, sz, spr, 1.0f, 1.0f);
+        for (int k = 0; k < 3; k++) {
+            float a = (float)k * 2.094f + (float)i * 1.3f;
+            float rr = rad * (0.28f + u * 0.35f);
+            int sf = fl_clampi(frame + (k & 1), 0, 3);
+            emit_gpu_sprite(ex->x + cosf(a) * rr, ex->y + sinf(a) * rr, ex->z + sz * 0.34f + (float)k * 0.16f + u * 0.8f,
+                            sz * 0.68f, sz * 0.68f, (float)(TEX_SPR_EXP0 + sf), 1.0f, 1.0f + ((k & 1) ? 4.0f : 0.0f));
         }
-        /* B. 14 Tumbling Fireball Micro-Voxels bursting outward spherically */
-        if (u < 0.72f) {
-            float ff = 1.0f - u / 0.72f;
-            for (int k = 0; k < 14; k++) {
-                float a = (float)k * 2.39996f + (float)i * 1.1f;
-                float el = 0.15f + (float)(k % 5) * 0.22f;
-                float spd = (0.55f + (float)(k & 3) * 0.22f) * rad;
-                float dist = spd * (0.20f + 1.15f * grow);
-                float pz = ex->z + 0.12f + el * dist * 1.35f + u * 0.75f;
-                float sz = (0.12f + 0.16f * ff) * (0.75f + (float)(k & 1) * 0.35f);
-                float tm = (k % 3 == 0 && u < 0.38f) ? 3.0f : 2.0f;
-                emit_gpu_box(ex->x + cosf(a) * dist, ex->y + sinf(a) * dist, pz,
-                             sz, sz, sz, a + ex->age * 3.5f, ex->age * (2.0f + (float)(k & 3)),
-                             (float)TEX_BONFIRE_LOGS, 1.0f, 2.6f * ff, tm);
-            }
-        }
-        /* C. 10 Rising Billowing Charcoal/Ember Mushroom Smoke Micro-Voxels */
-        if (u > 0.08f) {
-            float sf = fl_clampf((1.0f - u) * 1.3f, 0.0f, 1.0f);
-            for (int k = 0; k < 10; k++) {
-                float a = (float)k * 2.39996f + ex->age * 0.6f + (float)i;
-                float rr = rad * (0.22f + 0.58f * u) * (0.5f + 0.5f * sinf((float)k * 1.7f));
-                float pz = ex->z + 0.35f + u * (1.55f + (float)(k % 4) * 0.45f);
-                float sz = (0.20f + 0.22f * grow) * (0.7f + 0.3f * sf);
-                emit_gpu_box(ex->x + cosf(a) * rr, ex->y + sinf(a) * rr, pz,
-                             sz, sz, sz * 0.85f, a, ex->age * 1.2f,
-                             (float)TEX_SCORCH_RUBBLE, 0.55f, (u < 0.35f && (k & 1)) ? 0.6f : 0.0f, 5.0f);
-            }
-        }
-        /* D. 10 Arcing Hot Sparks & Shrapnel Micro-Voxels */
-        for (int k = 0; k < 10; k++) {
-            float a = (float)k * 0.6283f + (float)i * 2.1f;
-            float v_h = (1.6f + (float)(k % 4) * 0.75f) * (rad * 0.85f);
-            float v_z = 2.6f + (float)(k % 3) * 1.15f;
+        /* 8 Tiny arcing shrapnel sparks */
+        for (int k = 0; k < 8; k++) {
+            float a = (float)k * (FL_TAU / 8.0f) + (float)i;
+            float v_h = (1.6f + (float)(k % 3) * 0.7f) * (rad * 0.7f);
             float t = ex->age;
-            float pz = ex->z + 0.16f + v_z * t - 4.4f * t * t;
+            float pz = ex->z + 0.18f + (2.6f + (float)(k & 1)) * t - 4.4f * t * t;
             if (pz < ex->z + 0.04f) pz = ex->z + 0.04f;
-            float sf = 1.0f - u;
             emit_gpu_box(ex->x + cosf(a) * v_h * t, ex->y + sinf(a) * v_h * t, pz,
-                         0.065f, 0.065f, 0.11f, a, t * 7.0f, (float)TEX_GUN_GOLD, 1.0f, 3.0f * sf, (k & 1) ? 3.0f : 2.0f);
-        }
-        /* E. 8 Ground Shockwave Dust Micro-Voxels */
-        if (u < 0.55f) {
-            float df = 1.0f - u / 0.55f;
-            for (int k = 0; k < 8; k++) {
-                float a = (float)k * (FL_TAU / 8.0f) + 0.35f;
-                float rr = rad * (0.35f + u * 2.2f);
-                float sz = 0.16f * df + 0.08f;
-                emit_gpu_box(ex->x + cosf(a) * rr, ex->y + sinf(a) * rr, ex->z + 0.09f,
-                             sz * 1.4f, sz, sz * 0.65f, a, 0.0f, (float)TEX_SCORCH_RUBBLE, 0.75f, 0.0f, 5.0f);
-            }
+                         0.055f, 0.055f, 0.09f, a, t * 6.0f, (float)TEX_GUN_GOLD, 1.0f, 2.8f * (1.0f - u), 3.0f);
         }
     }
-    /* Multi-Voxel Swirling Tactical Smoke Clouds (12 organic puffs per cloud instead of 1 giant cube!) */
+    /* Layered Hand-Drawn Pixel-Art Tactical Smoke Clouds! */
     for (int i = 0; i < MAX_SMOKES; i++) {
         const SmokeCloud *sm = &g->smokes[i];
         if (!sm->active) continue;
-        float r = sm->radius * (0.45f + 0.55f * (1.0f - sm->life / sm->max_life));
-        float fade = fl_clampf(sm->life / 2.2f, 0.25f, 1.0f);
-        for (int k = 0; k < 12; k++) {
-            float a = (float)k * 2.39996f + g->battle_time * (0.28f + (float)(k & 3) * 0.08f) + (float)i;
-            float ring = (k < 4) ? 0.18f : ((k < 9) ? 0.52f : 0.78f);
-            float pz = sm->z + 0.28f + (float)(k % 4) * 0.32f * (0.6f + 0.4f * fade);
-            float sz = (0.48f + (float)(k % 3) * 0.18f) * (0.65f + 0.35f * fade);
-            emit_gpu_box(sm->x + cosf(a) * r * ring, sm->y + sinf(a) * r * ring, pz,
-                         sz, sz, sz * 0.82f, a, g->battle_time * 0.3f, (float)TEX_SCORCH_RUBBLE, 0.72f, 0.0f, 5.0f);
+        float r = sm->radius * (0.50f + 0.50f * (1.0f - sm->life / sm->max_life));
+        for (int k = 0; k < 6; k++) {
+            float a = (float)k * (FL_TAU / 6.0f) + g->battle_time * 0.25f + (float)i;
+            float rr = (k == 0) ? 0.0f : r * 0.52f;
+            float pz = sm->z + 0.55f + (float)(k % 3) * 0.34f;
+            float sz = r * (0.72f + (float)(k & 1) * 0.24f);
+            emit_gpu_sprite(sm->x + cosf(a) * rr, sm->y + sinf(a) * rr, pz, sz, sz, (float)TEX_SPR_SMOKE, 0.85f, 8.0f + ((k & 1) ? 4.0f : 0.0f));
         }
     }
     for (int i = 0; i < MAX_TRACERS; i++) {
@@ -726,8 +634,8 @@ uint32_t *web_get_tex_rgba(int idx) {
     const uint32_t *src = g_game->assets.textures[idx];
     for (int i = 0; i < TEX_SIZE * TEX_SIZE; i++) {
         uint32_t c = src[i];
-        uint32_t r = (c >> 16) & 0xFFu, g = (c >> 8) & 0xFFu, b = c & 0xFFu;
-        g_tex_tmp[i] = 0xFF000000u | (b << 16) | (g << 8) | r;
+        uint32_t a = (c >> 24) & 0xFFu, r = (c >> 16) & 0xFFu, g = (c >> 8) & 0xFFu, b = c & 0xFFu;
+        g_tex_tmp[i] = (a << 24) | (b << 16) | (g << 8) | r;
     }
     return g_tex_tmp;
 }
@@ -756,9 +664,11 @@ uint8_t *web_pack_map_grid(void) {
     }
     return g_map_pack;
 }
-WASM_EXPORT("web_get_gpu_hdr")       float *web_get_gpu_hdr(void)       { return g_gpu_hdr; }
-WASM_EXPORT("web_get_gpu_boxes")     float *web_get_gpu_boxes(void)     { return g_gpu_boxes; }
-WASM_EXPORT("web_get_gpu_box_count") int    web_get_gpu_box_count(void) { return g_gpu_box_count; }
+WASM_EXPORT("web_get_gpu_hdr")          float *web_get_gpu_hdr(void)          { return g_gpu_hdr; }
+WASM_EXPORT("web_get_gpu_boxes")        float *web_get_gpu_boxes(void)        { return g_gpu_boxes; }
+WASM_EXPORT("web_get_gpu_box_count")    int    web_get_gpu_box_count(void)    { return g_gpu_box_count; }
+WASM_EXPORT("web_get_gpu_sprites")      float *web_get_gpu_sprites(void)      { return g_gpu_sprites; }
+WASM_EXPORT("web_get_gpu_sprite_count") int    web_get_gpu_sprite_count(void) { return g_gpu_sprite_count; }
 
 /* #10 Serverless Peer-to-Peer WebRTC Multiplayer Sync Exports */
 WASM_EXPORT("web_net_get_local")

@@ -13,26 +13,18 @@ static inline uint32_t rgb565_to_argb(uint16_t c) {
     return fl_rgb(r, g, b);
 }
 
-/* Unpack a 4-bit per-tile RGB565 Vibrant Pixel-Art tile (64x64) with ZERO-BLUR exact 2x2 pixel-art crispness! */
+/* Unpack a TRUE NATIVE 128x128 4-bit DOOM Pixel-Art Tile (with clean Alpha=0 for magenta-keyed sprites!) */
 static void unpack_atlas_tile(uint32_t *dst, int tile_idx) {
     uint32_t pal[16];
+    bool has_alpha = (ATLAS_PAL[tile_idx][0] == 0xF81Fu);
     for (int i = 0; i < 16; i++) {
-        pal[i] = rgb565_to_argb(ATLAS_PAL[tile_idx][i]);
+        pal[i] = (has_alpha && i == 0) ? 0x00000000u : rgb565_to_argb(ATLAS_PAL[tile_idx][i]);
     }
     const uint8_t *idx = ATLAS_IDX[tile_idx];
-    for (int y = 0; y < 64; y++) {
-        int dy0 = (y * 2) * TEX_SIZE;
-        int dy1 = (y * 2 + 1) * TEX_SIZE;
-        for (int x = 0; x < 64; x += 2) {
-            uint8_t b = idx[(y * 64 + x) >> 1];
-            uint32_t c0 = pal[b & 0x0Fu];
-            uint32_t c1 = pal[b >> 4];
-            int dx = x * 2;
-            dst[dy0 + dx]     = c0; dst[dy0 + dx + 1] = c0;
-            dst[dy1 + dx]     = c0; dst[dy1 + dx + 1] = c0;
-            dst[dy0 + dx + 2] = c1; dst[dy0 + dx + 3] = c1;
-            dst[dy1 + dx + 2] = c1; dst[dy1 + dx + 3] = c1;
-        }
+    for (int i = 0; i < (TEX_SIZE * TEX_SIZE) / 2; i++) {
+        uint8_t b = idx[i];
+        dst[i * 2 + 0] = pal[b & 0x0Fu];
+        dst[i * 2 + 1] = pal[b >> 4];
     }
 }
 
