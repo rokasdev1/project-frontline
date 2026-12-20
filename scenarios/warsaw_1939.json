@@ -1,0 +1,25 @@
+{
+  "battle_id": "warsaw_1939_001",
+  "map": "warsaw",
+  "seed": 19390901,
+  "player_side": "attacker",
+  "attacker": {
+    "country": "GER",
+    "manpower": 120,
+    "organisation": 80,
+    "equipment": 85,
+    "experience": 45,
+    "supply": 90
+  },
+  "defender": {
+    "country": "POL",
+    "manpower": 110,
+    "organisation": 85,
+    "equipment": 72,
+    "experience": 48,
+    "supply": 70
+  },
+  "weather": "clear",
+  "time_of_day": "morning",
+  "fortification": 2
+}

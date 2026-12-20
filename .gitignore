@@ -1,0 +1,9 @@
+# Build intermediates & temporary outputs
+build/
+*.o
+*.dSYM/
+battle_result.json
+.DS_Store
+
+# Native macOS release binaries (rebuild via `make all`)
+release/

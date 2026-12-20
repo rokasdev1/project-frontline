@@ -1,0 +1,612 @@
+#include "npc.h"
+#include "game.h"
+#include <stdio.h>
+#include <string.h>
+
+static inline int spatial_idx(float x, float y) {
+    int gx = fl_clampi((int)(x * 0.25f), 0, SPATIAL_DIM - 1);
+    int gy = fl_clampi((int)(y * 0.25f), 0, SPATIAL_DIM - 1);
+    return gy * SPATIAL_DIM + gx;
+}
+
+void npc_pool_reset(NpcPool *pool) {
+    memset(pool, 0, sizeof(*pool));
+    for (int i = 0; i < SPATIAL_CELLS; i++) pool->grid_head[i] = -1;
+    for (int i = 0; i < MAX_NPCS; i++) {
+        pool->target_id[i] = -1;
+        pool->grid_next[i] = -1;
+    }
+}
+
+int npc_spawn(NpcPool *pool, Side side, float x, float y, float yaw,
+              WeaponId weap, uint8_t squad, uint8_t target_obj) {
+    int slot = -1;
+    /* Prefer inactive slot; otherwise recycle oldest dead corpse */
+    float oldest_dead = -1.0f;
+    int dead_slot = -1;
+    for (int i = 0; i < MAX_NPCS; i++) {
+        if (!pool->active[i]) { slot = i; break; }
+        if (pool->state[i] == AI_DEAD && pool->dead_t[i] > oldest_dead) {
+            oldest_dead = pool->dead_t[i];
+            dead_slot = i;
+        }
+    }
+    if (slot < 0) slot = dead_slot;
+    if (slot < 0) return -1;
+
+    const WeaponDef *wd = weapon_get_def(weap);
+    pool->active[slot]      = 1;
+    pool->side[slot]        = (uint8_t)side;
+    pool->state[slot]       = (side == SIDE_ATTACKER) ? AI_ADVANCE : AI_DEFEND;
+    pool->weapon[slot]      = (uint8_t)weap;
+    pool->ammo[slot]        = (uint8_t)wd->mag_size;
+    pool->squad[slot]       = squad;
+    pool->target_obj[slot]  = target_obj;
+    pool->crouching[slot]   = 0;
+    pool->target_id[slot]   = -1;
+
+    pool->x[slot]           = x;
+    pool->y[slot]           = y;
+    pool->vx[slot]          = 0.0f;
+    pool->vy[slot]          = 0.0f;
+    pool->yaw[slot]         = yaw;
+    pool->hp[slot]          = 100.0f;
+    pool->suppression[slot] = 0.0f;
+    pool->fire_cd[slot]     = 0.35f;
+    pool->reload_t[slot]    = 0.0f;
+    pool->anim_t[slot]      = (float)(slot & 7) * 0.4f;
+    pool->flash_t[slot]     = 0.0f;
+    pool->hurt_t[slot]      = 0.0f;
+    pool->state_t[slot]     = 0.0f;
+    pool->cover_x[slot]     = x;
+    pool->cover_y[slot]     = y;
+    pool->dead_t[slot]      = 0.0f;
+
+    if (slot + 1 > pool->count) pool->count = slot + 1;
+    return slot;
+}
+
+void npc_rebuild_spatial(NpcPool *pool) {
+    for (int i = 0; i < SPATIAL_CELLS; i++) pool->grid_head[i] = -1;
+    for (int i = 0; i < pool->count; i++) {
+        if (!pool->active[i] || pool->state[i] == AI_DEAD) {
+            pool->grid_next[i] = -1;
+            continue;
+        }
+        int cell = spatial_idx(pool->x[i], pool->y[i]);
+        pool->grid_next[i] = pool->grid_head[cell];
+        pool->grid_head[cell] = (int16_t)i;
+    }
+}
+
+void npc_apply_damage(GameState *g, int idx, float dmg, float from_x, float from_y, bool by_player, bool headshot) {
+    NpcPool *p = &g->npcs;
+    if ((unsigned)idx >= (unsigned)p->count || !p->active[idx] || p->state[idx] == AI_DEAD) return;
+
+    /* Crouching behind urban cover grants authentic ballistic protection */
+    if (p->crouching[idx] && !by_player) {
+        dmg *= 0.58f;
+    }
+
+    p->hp[idx] -= dmg;
+    p->hurt_t[idx] = 0.22f;
+    p->suppression[idx] = fl_clampf(p->suppression[idx] + 0.42f, 0.0f, 1.0f);
+
+    /* Tactile ballistic hit stagger pushes enemy slightly away from shot */
+    float sdx = p->x[idx] - from_x;
+    float sdy = p->y[idx] - from_y;
+    float slen = sqrtf(sdx * sdx + sdy * sdy);
+    if (slen > 0.05f) {
+        p->vx[idx] += (sdx / slen) * 1.15f;
+        p->vy[idx] += (sdy / slen) * 1.15f;
+    }
+
+    /* Blood/dust impact feedback */
+    for (int k = 0; k < 5; k++) {
+        game_spawn_particle(g, PARTICLE_BLOOD,
+                            p->x[idx], p->y[idx], headshot ? 0.78f : 0.52f,
+                            rng_range(&g->rng, -1.6f, 1.6f),
+                            rng_range(&g->rng, -1.6f, 1.6f),
+                            rng_range(&g->rng, 0.4f, 1.9f),
+                            0.35f, fl_rgb(156, 28, 24));
+    }
+
+    if (p->hp[idx] <= 0.0f) {
+        p->hp[idx] = 0.0f;
+        p->state[idx] = AI_DEAD;
+        p->crouching[idx] = 0;
+        p->flash_t[idx] = 0.0f;
+        p->dead_t[idx] = 0.0f;
+        if (p->side[idx] == SIDE_ATTACKER) {
+            g->attacker_casualties++;
+            g->attacker_org = fl_clampf(g->attacker_org - 0.55f, 0.0f, 100.0f);
+        } else {
+            g->defender_casualties++;
+            g->defender_org = fl_clampf(g->defender_org - 0.55f, 0.0f, 100.0f);
+        }
+        if (by_player) {
+            g->player.kills++;
+            if (headshot) g->player.headshots++;
+            game_award_score(g, headshot ? 150 : 100, headshot ? "HEADSHOT KILL +150" : "ENEMY KILLED +100");
+            g->player.kill_marker_t = 0.36f;
+            g->player.kill_popup_t = 2.2f;
+            /* Rapid killstreak detection */
+            if (g->player.streak_timer > 0.0f) g->player.streak_count++;
+            else g->player.streak_count = 1;
+            g->player.streak_timer = 5.5f;
+
+            const char *enemy_tag = (p->side[idx] == SIDE_ATTACKER) ? g->cfg.attacker.country : g->cfg.defender.country;
+            if (g->player.streak_count >= 3) {
+                snprintf(g->player.kill_popup, sizeof(g->player.kill_popup),
+                         "TRIPLE KILL!  [%d]", g->player.kills);
+            } else if (g->player.streak_count == 2) {
+                snprintf(g->player.kill_popup, sizeof(g->player.kill_popup),
+                         "DOUBLE KILL!  [%d]", g->player.kills);
+            } else if (headshot) {
+                snprintf(g->player.kill_popup, sizeof(g->player.kill_popup),
+                         "HEADSHOT KILL  [%d]", g->player.kills);
+            } else {
+                snprintf(g->player.kill_popup, sizeof(g->player.kill_popup),
+                         "ENEMY KILLED  [%d]", g->player.kills);
+            }
+            char fmsg[64];
+            if (headshot) {
+                snprintf(fmsg, sizeof(fmsg), "YOU [HEADSHOT] %s SOLDIER", enemy_tag);
+                game_push_feed(g, fmsg, fl_rgb(255, 198, 96));
+            } else {
+                snprintf(fmsg, sizeof(fmsg), "YOU KILLED %s SOLDIER (%s)",
+                         enemy_tag, weapon_name_for_side(g->player.weapon, g->cfg.player_side));
+                game_push_feed(g, fmsg, fl_rgb(246, 152, 118));
+            }
+            audio_play_2d(&g->audio, SFX_KILL_CHIME, 0.78f, headshot ? 1.28f : 1.0f, 9);
+        }
+        return;
+    }
+
+    /* React to incoming fire: face threat and consider cover */
+    float dx = from_x - p->x[idx];
+    float dy = from_y - p->y[idx];
+    p->yaw[idx] = atan2f(dy, dx);
+    if (p->state[idx] == AI_ADVANCE || p->state[idx] == AI_DEFEND) {
+        if (map_find_cover(&g->map, p->x[idx], p->y[idx], from_x, from_y, 7.0f,
+                           &p->cover_x[idx], &p->cover_y[idx])) {
+            p->state[idx] = AI_SEEK_COVER;
+            p->state_t[idx] = 0.0f;
+        }
+    }
+}
+
+int npc_raycast_hit(const NpcPool *pool, float x0, float y0, float dx, float dy,
+                    float max_dist, Side ignore_side, int ignore_idx,
+                    float *out_dist, bool *out_headshot, float aim_pitch) {
+    int best = -1;
+    float best_t = max_dist;
+    bool best_head = false;
+
+    /* Walk spatial grid bounding box along ray */
+    float x1 = x0 + dx * max_dist;
+    float y1 = y0 + dy * max_dist;
+    int gx0 = fl_clampi((int)(fminf(x0, x1) * 0.25f) - 1, 0, SPATIAL_DIM - 1);
+    int gx1 = fl_clampi((int)(fmaxf(x0, x1) * 0.25f) + 1, 0, SPATIAL_DIM - 1);
+    int gy0 = fl_clampi((int)(fminf(y0, y1) * 0.25f) - 1, 0, SPATIAL_DIM - 1);
+    int gy1 = fl_clampi((int)(fmaxf(y0, y1) * 0.25f) + 1, 0, SPATIAL_DIM - 1);
+
+    for (int gy = gy0; gy <= gy1; gy++) {
+        for (int gx = gx0; gx <= gx1; gx++) {
+            for (int i = pool->grid_head[gy * SPATIAL_DIM + gx]; i >= 0; i = pool->grid_next[i]) {
+                if (i == ignore_idx) continue;
+                if (pool->side[i] == (uint8_t)ignore_side) continue;
+                float vx = pool->x[i] - x0;
+                float vy = pool->y[i] - y0;
+                float t = vx * dx + vy * dy;
+                if (t <= 0.15f || t >= best_t) continue;
+                float perp2 = (vx * vx + vy * vy) - t * t;
+                float rad = pool->crouching[i] ? 0.28f : 0.34f;
+                if (perp2 <= rad * rad) {
+                    /* Vertical pitch sanity check: allow realistic headshot bonus */
+                    float target_h = pool->crouching[i] ? 0.44f : 0.62f;
+                    float ray_z = 0.56f + aim_pitch * t * 0.65f;
+                    if (ray_z >= -0.05f && ray_z <= target_h + 0.35f) {
+                        best_t = t;
+                        best = i;
+                        best_head = (ray_z > target_h - 0.08f && perp2 < 0.04f);
+                    }
+                }
+            }
+        }
+    }
+    if (best >= 0) {
+        if (out_dist) *out_dist = best_t;
+        if (out_headshot) *out_headshot = best_head;
+    }
+    return best;
+}
+
+static uint8_t choose_objective_for_side(const GameState *g, Side side, uint8_t squad) {
+    if (side == SIDE_ATTACKER) {
+        /* Push earliest uncaptured objective; occasional flankers push next */
+        for (int i = 0; i < MAX_OBJECTIVES; i++) {
+            if (g->map.objectives[i].owner != SIDE_ATTACKER) {
+                return (uint8_t)i;
+            }
+        }
+        return MAX_OBJECTIVES - 1;
+    } else {
+        /* Defenders hold the frontline objective strongly, keeping squad 3 on rear reserve */
+        for (int i = 0; i < MAX_OBJECTIVES; i++) {
+            if (g->map.objectives[i].owner == SIDE_DEFENDER) {
+                if (squad == 3 && i + 1 < MAX_OBJECTIVES) return (uint8_t)(i + 1);
+                return (uint8_t)i;
+            }
+        }
+        return (uint8_t)(squad % MAX_OBJECTIVES);
+    }
+}
+
+static int find_visible_target(const GameState *g, int i, float detect_range, float *out_tx, float *out_ty) {
+    const NpcPool *p = &g->npcs;
+    float px = p->x[i], py = p->y[i];
+    Side my_side = (Side)p->side[i];
+    float best_d2 = detect_range * detect_range;
+    int best_id = -1;
+    float bx = 0.0f, by = 0.0f;
+
+    /* Check player first if hostile and alive */
+    if (g->player.alive && g->cfg.player_side != my_side) {
+        float dx = g->player.x - px;
+        float dy = g->player.y - py;
+        float d2 = dx * dx + dy * dy;
+        if (d2 < best_d2) {
+            if (!map_raycast(&g->map, px, py, g->player.x, g->player.y, false, NULL, NULL, NULL, NULL)) {
+                best_d2 = d2;
+                best_id = -2;
+                bx = g->player.x;
+                by = g->player.y;
+            }
+        }
+    }
+
+    /* Search spatial cells within detect_range */
+    int r_cells = (int)ceilf(detect_range * 0.25f);
+    int cx = fl_clampi((int)(px * 0.25f), 0, SPATIAL_DIM - 1);
+    int cy = fl_clampi((int)(py * 0.25f), 0, SPATIAL_DIM - 1);
+    int x0 = fl_clampi(cx - r_cells, 0, SPATIAL_DIM - 1);
+    int x1 = fl_clampi(cx + r_cells, 0, SPATIAL_DIM - 1);
+    int y0 = fl_clampi(cy - r_cells, 0, SPATIAL_DIM - 1);
+    int y1 = fl_clampi(cy + r_cells, 0, SPATIAL_DIM - 1);
+
+    int los_budget = 6; /* cap LOS raycasts per decision tick for O(1) worst-case cost */
+    for (int gy = y0; gy <= y1 && los_budget > 0; gy++) {
+        for (int gx = x0; gx <= x1 && los_budget > 0; gx++) {
+            for (int j = p->grid_head[gy * SPATIAL_DIM + gx]; j >= 0; j = p->grid_next[j]) {
+                if (p->side[j] == (uint8_t)my_side) continue;
+                float dx = p->x[j] - px;
+                float dy = p->y[j] - py;
+                float d2 = dx * dx + dy * dy;
+                if (d2 >= best_d2) continue;
+                los_budget--;
+                if (!map_raycast(&g->map, px, py, p->x[j], p->y[j], false, NULL, NULL, NULL, NULL)) {
+                    best_d2 = d2;
+                    best_id = j;
+                    bx = p->x[j];
+                    by = p->y[j];
+                }
+                if (los_budget <= 0) break;
+            }
+        }
+    }
+
+    if (best_id != -1) {
+        *out_tx = bx;
+        *out_ty = by;
+    }
+    return best_id;
+}
+
+static void npc_fire_weapon(GameState *g, int i, float tx, float ty) {
+    NpcPool *p = &g->npcs;
+    const WeaponDef *wd = weapon_get_def((WeaponId)p->weapon[i]);
+    const ForceConfig *fc = (p->side[i] == SIDE_ATTACKER) ? &g->cfg.attacker : &g->cfg.defender;
+
+    p->fire_cd[i] = wd->fire_interval * rng_range(&g->rng, 1.05f, 1.55f);
+    p->flash_t[i] = 0.08f;
+    if (p->ammo[i] > 0) p->ammo[i]--;
+    if (p->ammo[i] == 0) {
+        p->reload_t[i] = wd->reload_time * 1.15f;
+    }
+
+    float px = p->x[i], py = p->y[i];
+    float base_ang = atan2f(ty - py, tx - px);
+    /* Experience & suppression affect NPC marksmanship */
+    float exp_factor = 1.25f - (float)fc->experience * 0.006f;
+    float spread = (wd->spread_hip * 1.65f + p->suppression[i] * 0.08f) * exp_factor;
+    float ang = base_ang + rng_range(&g->rng, -spread, spread);
+    float rdx = cosf(ang);
+    float rdy = sinf(ang);
+
+    float wall_dist = wd->range;
+    float wx = px + rdx * wd->range;
+    float wy = py + rdy * wd->range;
+    bool hit_wall = map_raycast(&g->map, px, py, wx, wy, true, &wall_dist, &wx, &wy, NULL);
+
+    /* Check hostile NPCs along shot */
+    float npc_dist = wall_dist;
+    int hit_npc = npc_raycast_hit(p, px, py, rdx, rdy, wall_dist, (Side)p->side[i], i, &npc_dist, NULL, 0.0f);
+
+    /* Check player along shot */
+    bool hit_player = false;
+    float player_dist = npc_dist;
+    if (g->player.alive && g->cfg.player_side != (Side)p->side[i]) {
+        float vx = g->player.x - px;
+        float vy = g->player.y - py;
+        float t = vx * rdx + vy * rdy;
+        if (t > 0.25f && t < player_dist) {
+            float perp2 = (vx * vx + vy * vy) - t * t;
+            float prad = g->player.crouching ? 0.26f : 0.34f;
+            if (perp2 < prad * prad) {
+                hit_player = true;
+                player_dist = t;
+            } else if (perp2 < 1.35f * 1.35f) {
+                /* Classic Battlefield near-miss suppression tension! */
+                g->player.suppression = fl_clampf(g->player.suppression + 0.16f, 0.0f, 1.0f);
+            }
+        }
+    }
+
+    float end_x = px + rdx * wall_dist;
+    float end_y = py + rdy * wall_dist;
+    float muzzle_z = p->crouching[i] ? 0.36f : 0.54f;
+
+    if (hit_player) {
+        end_x = px + rdx * player_dist;
+        end_y = py + rdy * player_dist;
+        /* Slightly gentler damage on player so firefights feel tense and fair */
+        float pdmg = wd->damage * 0.34f;
+        game_damage_player(g, pdmg, px, py);
+    } else if (hit_npc >= 0) {
+        end_x = px + rdx * npc_dist;
+        end_y = py + rdy * npc_dist;
+        float equip_scale = 0.72f + (float)fc->equipment * 0.004f;
+        npc_apply_damage(g, hit_npc, wd->damage * 0.75f * equip_scale, px, py, false, false);
+    } else if (hit_wall) {
+        game_spawn_particle(g, PARTICLE_DUST, end_x - rdx * 0.08f, end_y - rdy * 0.08f, 0.50f,
+                            rng_range(&g->rng, -0.8f, 0.8f), rng_range(&g->rng, -0.8f, 0.8f),
+                            rng_range(&g->rng, 0.3f, 1.2f), 0.35f, fl_rgb(172, 162, 146));
+    }
+
+    /* Emit visible tracer (warm amber for attacker, pale gold for defender) */
+    uint32_t tcol = (p->side[i] == SIDE_ATTACKER) ? fl_rgb(255, 198, 92) : fl_rgb(255, 232, 146);
+    game_spawn_tracer(g, px + rdx * 0.35f, py + rdy * 0.35f, muzzle_z, end_x, end_y, 0.48f, tcol);
+
+    /* Spatialized 3D gunfire audio */
+    audio_play_3d(&g->audio, (SfxId)wd->sfx_id, px, py, 0.72f, 3);
+}
+
+void npc_update_all(GameState *g, float dt) {
+    NpcPool *p = &g->npcs;
+    npc_rebuild_spatial(p);
+
+    int alive_atk = 0, alive_def = 0;
+    uint32_t tick = g->tick_count;
+
+    for (int i = 0; i < p->count; i++) {
+        if (!p->active[i]) continue;
+        if (p->state[i] == AI_DEAD) {
+            p->dead_t[i] += dt;
+            continue;
+        }
+        if (p->side[i] == SIDE_ATTACKER) alive_atk++;
+        else alive_def++;
+
+        /* Timers & decay */
+        if (p->fire_cd[i] > 0.0f) p->fire_cd[i] -= dt;
+        if (p->flash_t[i] > 0.0f) p->flash_t[i] -= dt;
+        if (p->hurt_t[i] > 0.0f)  p->hurt_t[i] -= dt;
+        if (p->suppression[i] > 0.0f) {
+            p->suppression[i] = fmaxf(0.0f, p->suppression[i] - dt * 0.22f);
+        }
+        if (p->reload_t[i] > 0.0f) {
+            p->reload_t[i] -= dt;
+            if (p->reload_t[i] <= 0.0f) {
+                p->ammo[i] = (uint8_t)weapon_get_def((WeaponId)p->weapon[i])->mag_size;
+            }
+        }
+        p->state_t[i] += dt;
+
+        /* Distance-based LOD for tactical thinking (snappy 1v1 reaction when close!) */
+        float pdx = p->x[i] - g->player.x;
+        float pdy = p->y[i] - g->player.y;
+        float pdist2 = pdx * pdx + pdy * pdy;
+        bool close_duel = (pdist2 < 14.0f * 14.0f);
+        bool near_player = (pdist2 < 24.0f * 24.0f);
+        uint32_t think_period = close_duel ? 4u : (near_player ? 6u : 15u);
+
+        /* Staggered tactical decision tick */
+        if ((tick + (uint32_t)i) % think_period == 0u) {
+            p->target_obj[i] = choose_objective_for_side(g, (Side)p->side[i], p->squad[i]);
+            float tx = 0.0f, ty = 0.0f;
+            float detect = (p->weapon[i] == WEAP_RIFLE) ? 28.0f : 22.0f;
+            int tid = find_visible_target(g, i, detect, &tx, &ty);
+            p->target_id[i] = (int16_t)tid;
+
+            if (p->hp[i] < 28.0f && p->suppression[i] > 0.6f) {
+                p->state[i] = AI_RETREAT;
+                p->state_t[i] = 0.0f;
+            } else if (tid != -1) {
+                if (p->suppression[i] > 0.55f && p->state[i] != AI_SEEK_COVER && p->state[i] != AI_IN_COVER) {
+                    if (map_find_cover(&g->map, p->x[i], p->y[i], tx, ty, 6.5f, &p->cover_x[i], &p->cover_y[i])) {
+                        p->state[i] = AI_SEEK_COVER;
+                        p->state_t[i] = 0.0f;
+                    } else {
+                        p->state[i] = AI_ENGAGE;
+                    }
+                } else if (p->state[i] != AI_SEEK_COVER && p->state[i] != AI_IN_COVER) {
+                    p->state[i] = AI_ENGAGE;
+                }
+            } else {
+                if (p->state[i] == AI_ENGAGE || (p->state[i] == AI_IN_COVER && p->state_t[i] > 3.5f)) {
+                    p->state[i] = (p->side[i] == SIDE_ATTACKER) ? AI_ADVANCE : AI_DEFEND;
+                    p->state_t[i] = 0.0f;
+                } else if (p->state[i] == AI_RETREAT && p->state_t[i] > 4.0f) {
+                    p->state[i] = (p->side[i] == SIDE_ATTACKER) ? AI_ADVANCE : AI_DEFEND;
+                    p->state_t[i] = 0.0f;
+                }
+            }
+        }
+
+        /* Execute current FSM state */
+        float want_vx = 0.0f, want_vy = 0.0f;
+        float move_speed = 2.05f;
+        p->crouching[i] = 0;
+
+        /* Resolve target position if we have one */
+        bool has_target = false;
+        float tx = 0.0f, ty = 0.0f;
+        if (p->target_id[i] == -2 && g->player.alive) {
+            has_target = true; tx = g->player.x; ty = g->player.y;
+        } else if (p->target_id[i] >= 0 && p->active[p->target_id[i]] && p->state[p->target_id[i]] != AI_DEAD) {
+            has_target = true; tx = p->x[p->target_id[i]]; ty = p->y[p->target_id[i]];
+        } else {
+            p->target_id[i] = -1;
+        }
+
+        switch (p->state[i]) {
+            case AI_ADVANCE:
+            case AI_DEFEND: {
+                int obj_idx = p->target_obj[i];
+                const Objective *obj = &g->map.objectives[obj_idx];
+                float odx = obj->x - p->x[i];
+                float ody = obj->y - p->y[i];
+                float odist = sqrtf(odx * odx + ody * ody);
+                if (p->state[i] == AI_DEFEND && odist < obj->radius * 0.85f) {
+                    /* Hold defensive perimeter & crouch behind nearby cover */
+                    const MapCell *mc = map_at(&g->map, (int)p->x[i], (int)p->y[i]);
+                    if (mc->flags & CELL_FLAG_COVER_SPOT) {
+                        p->crouching[i] = 1;
+                        p->yaw[i] = FL_HALF_PI; /* face South toward advancing attackers */
+                    } else if (p->state_t[i] > 1.5f) {
+                        if (map_find_cover(&g->map, p->x[i], p->y[i], p->x[i], p->y[i] + 10.0f, 7.0f,
+                                           &p->cover_x[i], &p->cover_y[i])) {
+                            p->state[i] = AI_SEEK_COVER;
+                            p->state_t[i] = 0.0f;
+                        }
+                    }
+                } else {
+                    float fdx = 0.0f, fdy = 0.0f;
+                    map_sample_flow(&g->map, obj_idx, p->x[i], p->y[i], &fdx, &fdy);
+                    /* Squad lane offset spreads squads across parallel streets & flanks */
+                    float lane_bias = ((float)(p->squad[i] & 3) - 1.5f) * 0.22f;
+                    want_vx = (fdx + lane_bias * fabsf(fdy)) * move_speed;
+                    want_vy = fdy * move_speed;
+                    if (fabsf(want_vx) + fabsf(want_vy) > 0.1f) {
+                        p->yaw[i] = atan2f(want_vy, want_vx);
+                    }
+                }
+                break;
+            }
+            case AI_SEEK_COVER: {
+                float cdx = p->cover_x[i] - p->x[i];
+                float cdy = p->cover_y[i] - p->y[i];
+                float cd = sqrtf(cdx * cdx + cdy * cdy);
+                if (cd < 0.45f || p->state_t[i] > 3.5f) {
+                    p->state[i] = AI_IN_COVER;
+                    p->state_t[i] = 0.0f;
+                } else {
+                    want_vx = (cdx / cd) * (move_speed * 1.25f);
+                    want_vy = (cdy / cd) * (move_speed * 1.25f);
+                    p->yaw[i] = atan2f(want_vy, want_vx);
+                }
+                break;
+            }
+            case AI_IN_COVER: {
+                p->crouching[i] = 1;
+                if (has_target) {
+                    p->yaw[i] = atan2f(ty - p->y[i], tx - p->x[i]);
+                    if (p->fire_cd[i] <= 0.0f && p->reload_t[i] <= 0.0f && p->suppression[i] < 0.78f) {
+                        npc_fire_weapon(g, i, tx, ty);
+                    }
+                }
+                if (p->state_t[i] > 4.5f && !has_target) {
+                    p->state[i] = (p->side[i] == SIDE_ATTACKER) ? AI_ADVANCE : AI_DEFEND;
+                    p->state_t[i] = 0.0f;
+                }
+                break;
+            }
+            case AI_ENGAGE: {
+                if (has_target) {
+                    float dx = tx - p->x[i];
+                    float dy = ty - p->y[i];
+                    float dist = sqrtf(dx * dx + dy * dy);
+                    p->yaw[i] = atan2f(dy, dx);
+                    /* Active 1v1 street dueling: peek/strafe, close in with SMG, or toss grenade! */
+                    if (p->weapon[i] == WEAP_RIFLE && dist > 11.0f) {
+                        p->crouching[i] = 1;
+                    } else {
+                        float phase = sinf(p->state_t[i] * 2.1f + (float)i);
+                        float strafe = (phase >= 0.0f ? 1.0f : -1.0f) * (dist < 10.0f ? 1.05f : 0.65f);
+                        float adv = (p->weapon[i] == WEAP_SMG && dist > 6.5f) ? 0.55f : 0.0f;
+                        want_vx = (dx / (dist + 0.01f)) * adv + (-dy / (dist + 0.01f)) * strafe;
+                        want_vy = (dy / (dist + 0.01f)) * adv + ( dx / (dist + 0.01f)) * strafe;
+                    }
+                    if (p->fire_cd[i] <= 0.0f && p->reload_t[i] <= 0.0f) {
+                        /* Rare enemy tactical grenade lob during mid-range 1v1 duels */
+                        if (dist > 5.0f && dist < 13.0f && (tick & 31u) == 0u && rng_f01(&g->rng) < 0.035f) {
+                            game_throw_grenade(g, (Side)p->side[i], false,
+                                               p->x[i], p->y[i], 0.62f, p->yaw[i], 0.24f,
+                                               fl_clampf(dist * 0.72f, 4.5f, 8.8f));
+                            p->fire_cd[i] = 1.2f;
+                        } else {
+                            npc_fire_weapon(g, i, tx, ty);
+                        }
+                    }
+                } else {
+                    p->state[i] = (p->side[i] == SIDE_ATTACKER) ? AI_ADVANCE : AI_DEFEND;
+                }
+                break;
+            }
+            case AI_RETREAT: {
+                int base_flow = (p->side[i] == SIDE_ATTACKER) ? 3 : 4;
+                float fdx = 0.0f, fdy = 0.0f;
+                map_sample_flow(&g->map, base_flow, p->x[i], p->y[i], &fdx, &fdy);
+                want_vx = fdx * (move_speed * 1.15f);
+                want_vy = fdy * (move_speed * 1.15f);
+                if (fabsf(want_vx) + fabsf(want_vy) > 0.1f) p->yaw[i] = atan2f(want_vy, want_vx);
+                break;
+            }
+            default: break;
+        }
+
+        /* Anti-congestion separation via spatial grid (only check own cell!) */
+        int sc = spatial_idx(p->x[i], p->y[i]);
+        float sep_x = 0.0f, sep_y = 0.0f;
+        int sep_checks = 0;
+        for (int j = p->grid_head[sc]; j >= 0 && sep_checks < 6; j = p->grid_next[j]) {
+            if (j == i) continue;
+            float dx = p->x[i] - p->x[j];
+            float dy = p->y[i] - p->y[j];
+            float d2 = dx * dx + dy * dy;
+            if (d2 > 1e-4f && d2 < 0.72f * 0.72f) {
+                float inv = 1.0f / sqrtf(d2);
+                float push = (0.72f - sqrtf(d2)) * 2.2f;
+                sep_x += dx * inv * push;
+                sep_y += dy * inv * push;
+                sep_checks++;
+            }
+        }
+
+        p->vx[i] = fl_lerpf(p->vx[i], want_vx + sep_x, 0.22f);
+        p->vy[i] = fl_lerpf(p->vy[i], want_vy + sep_y, 0.22f);
+
+        float nx = p->x[i] + p->vx[i] * dt;
+        float ny = p->y[i] + p->vy[i] * dt;
+        map_resolve_circle(&g->map, &nx, &ny, 0.28f);
+        p->x[i] = nx;
+        p->y[i] = ny;
+
+        float spd = sqrtf(p->vx[i] * p->vx[i] + p->vy[i] * p->vy[i]);
+        if (spd > 0.25f) p->anim_t[i] += dt * spd * 3.2f;
+    }
+
+    g->attacker_alive = alive_atk;
+    g->defender_alive = alive_def;
+}

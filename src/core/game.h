@@ -1,0 +1,218 @@
+#ifndef FRONTLINE_GAME_H
+#define FRONTLINE_GAME_H
+
+#include "types.h"
+#include "config.h"
+#include "map.h"
+#include "assets.h"
+#include "audio.h"
+#include "weapon.h"
+#include "npc.h"
+#include "../platform/platform.h"
+
+typedef enum {
+    SCREEN_MAIN_MENU = 0,
+    SCREEN_PLAYING,
+    SCREEN_PAUSED,
+    SCREEN_SETTINGS,
+    SCREEN_VICTORY,
+    SCREEN_DEFEAT
+} ScreenMode;
+
+typedef enum {
+    PARTICLE_SPARK = 0,
+    PARTICLE_DUST,
+    PARTICLE_BLOOD,
+    PARTICLE_SMOKE
+} ParticleKind;
+
+typedef struct {
+    bool    active;
+    uint8_t kind;
+    float   x, y, z;
+    float   vx, vy, vz;
+    float   life, max_life;
+    uint32_t color;
+} Particle;
+
+typedef struct {
+    bool     active;
+    float    x0, y0, z0;
+    float    x1, y1, z1;
+    float    life;
+    uint32_t color;
+} Tracer;
+
+#define MAX_GRENADES   24
+#define MAX_EXPLOSIONS 16
+#define MAX_SHELLS     4
+
+typedef struct {
+    bool    active;
+    uint8_t side;
+    bool    by_player;
+    float   x, y, z;
+    float   vx, vy, vz;
+    float   fuse;
+    float   spin;
+} Grenade;
+
+typedef struct {
+    bool  active;
+    float x, y, z;
+    float age;
+    float max_age;
+    float radius;
+} Explosion;
+
+typedef struct {
+    bool  active;
+    float x, y;
+    float timer;
+} IncomingShell;
+
+typedef struct {
+    float x, y;
+    float vx, vy;
+    float pos_z;        /* feet height above ground (for jumping & vaulting) */
+    float vel_z;
+    bool  grounded;
+    float yaw;
+    float pitch;        /* vertical look (-0.55 .. +0.55) */
+    float eye_z;        /* pos_z + stance offset (0.60 standing, 0.33 crouching) */
+    float stance_z;
+    float hp;
+    float max_hp;
+    float stamina;
+    bool  crouching;
+    bool  sprinting;
+    bool  aiming;
+    bool  alive;
+    float death_timer;
+    float hurt_flash;
+    float hurt_dir;     /* angle toward attacker for damage indicator */
+    float hit_marker_t;
+    float kill_marker_t;
+    char  kill_popup[48];
+    float kill_popup_t;
+    int   streak_count;
+    float streak_timer;
+    float bob_phase;
+    float bob_amp;
+    float recoil_pitch;
+    float cam_shake;
+    float step_dist;
+
+    WeaponId weapon;
+    int   ammo_mag[WEAP_COUNT];
+    int   ammo_res[WEAP_COUNT];
+    int   grenades;
+    float grenade_cd;
+    float melee_t;
+    float melee_cd;
+    float suppression;
+    float bolt_sfx_t;
+    float minigun_spin_ang;
+    float minigun_spin_vel;
+    float fire_cd;
+    float reload_t;
+    float flash_t;
+    float switch_t;
+
+    int   selected_spawn; /* 0=HQ, 1=Rail, 2=Square, 3=Forward Squad */
+    bool  grenade_warn;
+
+    int   score;
+    char  score_popup[48];
+    float score_popup_t;
+    int   kills;
+    int   headshots;
+    int   deaths;
+    int   shots_fired;
+    int   shots_hit;
+    bool  ever_died;
+} Player;
+
+typedef struct {
+    char  text[64];
+    float timer;
+    uint32_t color;
+} FeedMessage;
+
+#define MAX_FEED 4
+
+typedef struct GameState {
+    BattleConfig cfg;
+    UserSettings settings;
+    ScreenMode   screen;
+    ScreenMode   settings_return;
+    int          menu_sel;
+    bool         want_quit;
+    bool         want_fullscreen;
+    bool         show_scoreboard;
+
+    GameMap      map;
+    AssetPack    assets;
+    AudioEngine  audio;
+    NpcPool      npcs;
+    Player       player;
+
+    Particle      particles[MAX_PARTICLES];
+    int           particle_cursor;
+    Tracer        tracers[MAX_TRACERS];
+    int           tracer_cursor;
+    Grenade        grenades[MAX_GRENADES];
+    Explosion      explosions[MAX_EXPLOSIONS];
+    IncomingShell  shells[MAX_SHELLS];
+
+    /* Battle strategic state */
+    Rng          rng;
+    uint32_t     tick_count;
+    float        battle_time;
+    float        reinforce_timer;
+    float        arty_timer;
+
+    int          attacker_manpower_rem;
+    int          defender_manpower_rem;
+    float        attacker_org;
+    float        defender_org;
+    int          attacker_casualties;
+    int          defender_casualties;
+    int          attacker_alive;
+    int          defender_alive;
+    int          target_active_per_side;
+    bool         battle_over;
+    Side         winner;
+    bool         result_exported;
+
+    FeedMessage  feed[MAX_FEED];
+    char         banner_text[64];
+    float        banner_timer;
+
+    /* Live telemetry */
+    float        fps_smooth;
+    double       last_sim_ms;
+    double       last_render_ms;
+} GameState;
+
+void game_init(GameState *g, const BattleConfig *cfg);
+void game_shutdown(GameState *g);
+void game_start_battle(GameState *g);
+void game_update(GameState *g, const PlatformInput *in, float dt);
+void game_step_simulation(GameState *g, const PlatformInput *in, float dt);
+void game_build_result(const GameState *g, BattleResult *out);
+
+void game_spawn_particle(GameState *g, ParticleKind kind, float x, float y, float z,
+                         float vx, float vy, float vz, float life, uint32_t color);
+void game_spawn_tracer(GameState *g, float x0, float y0, float z0,
+                       float x1, float y1, float z1, uint32_t color);
+void game_push_feed(GameState *g, const char *text, uint32_t color);
+void game_damage_player(GameState *g, float dmg, float from_x, float from_y);
+void game_throw_grenade(GameState *g, Side side, bool by_player,
+                        float x, float y, float z, float yaw, float pitch, float speed);
+void game_award_score(GameState *g, int pts, const char *reason);
+void game_trigger_explosion(GameState *g, float x, float y, float z, float radius,
+                            float max_dmg, bool by_player);
+bool game_spawn_point_available(const GameState *g, int slot, float *out_x, float *out_y, float *out_yaw);
+
+#endif /* FRONTLINE_GAME_H */
