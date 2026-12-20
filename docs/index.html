@@ -3,14 +3,18 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PROJECT FRONTLINE — Kaunas Laisvės Alėja (4K WebGL2 + Pure C11 WASM)</title>
+<title>KILL AREA — Solo Infiltration</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%;background:#0c0e0b;color:#ded8c2;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow:hidden;user-select:none}
   #wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:8px;gap:6px}
   #stage{position:relative;width:100%;max-width:1360px;aspect-ratio:16/9;max-height:calc(100vh - 46px);background:#000;border:1px solid #888062;box-shadow:0 8px 40px rgba(0,0,0,.85);overflow:hidden}
+  #gl{image-rendering:pixelated}
   #gl,#screen{position:absolute;inset:0;width:100%;height:100%;display:block}
   #gl{z-index:1}
+  #menu-hero{position:absolute;inset:0;z-index:1;display:none;flex-direction:column;align-items:center;background:#0a0a0a url('./menu_bg.jpg') center/cover no-repeat;pointer-events:none}
+  #menu-hero::after{content:'';position:absolute;inset:0;background:radial-gradient(ellipse at center,rgba(12,8,8,.22),rgba(0,0,0,.72))}
+  #menu-logo{position:relative;z-index:2;height:40%;max-height:260px;margin-top:3.5%;filter:drop-shadow(0 8px 24px rgba(0,0,0,.92));image-rendering:auto}
   #screen{z-index:2;cursor:crosshair;image-rendering:pixelated}
   #lock-hint{position:absolute;left:50%;bottom:118px;transform:translateX(-50%);z-index:4;background:rgba(14,16,13,.88);border:1px solid #d4b86a;color:#f4e6a8;padding:4px 12px;font-size:11px;letter-spacing:.6px;pointer-events:none;display:none}
   #loading{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#10120f;gap:8px;color:#e8c66c;letter-spacing:1.2px}
@@ -29,43 +33,25 @@
 <div id="wrap">
   <div id="stage">
     <canvas id="gl"></canvas>
+
     <canvas id="screen" width="800" height="450"></canvas>
     <div id="lock-hint">CLICK CANVAS TO LOCK MOUSE &amp; ENABLE AIMING (ESC TO PAUSE)</div>
     <div id="loading">
-      <div style="font-size:18px;font-weight:700">PROJECT FRONTLINE — KAUNAS LAISVĖS ALĖJA</div>
-      <div id="status" style="font-size:11px;color:#b8b29c">BOOTING NATIVE 4K WEBGL2 + PURE C11 WASM ENGINE...</div>
+      <strong style="font-size:28px">KILL AREA</strong>
+      <div id="status" style="font-size:11px;color:#b8b29c">LOADING INFILTRATION ENGINE...</div>
     </div>
   </div>
   <div id="bar">
-    <div><span class="pill">DOUBLE-W</span> Sprint &nbsp;<span class="pill">Q</span> Inspect &nbsp;<span class="pill">HOLD G</span> Aim Throw &nbsp;<span class="pill">E</span> Tank/Jeep/Chest &nbsp;<span class="pill">N</span> Weather &nbsp;<span class="pill">1-7</span> Guns &nbsp;<span class="pill">V</span> Deploy</div>
+    <div>WASD Move · RMB Aim · HOLD E Sabotage · E Loot · R Reload · F Medkit · M Map · Q Inspect</div>
     <div style="display:flex;gap:6px;align-items:center">
-      <span class="pill" id="meta">WASM · 4K WEBGL2</span>
-      <button id="gl-btn" type="button">GL2 4K: ON</button>
-      <button id="mp-btn" type="button">P2P MP</button>
-      <a class="btn" href="./legacy/">LEGACY</a>
+      <span class="pill" id="meta">ULTRA-COMPACT SOLO</span>
+      <button id="gl-btn" type="button">WEBGL: ON</button>
       <button id="fs-btn" type="button">FULLSCREEN</button>
     </div>
   </div>
 </div>
 
-<!-- Serverless Peer-to-Peer WebRTC Multiplayer Modal (Hidden unless clicked — Zero HUD Clutter!) -->
-<div id="mp-modal">
-  <div id="mp-box">
-    <div style="display:flex;justify-content:space-between;align-items:center">
-      <strong style="color:#e8c66c">SERVERLESS P2P MULTIPLAYER (WEBRTC)</strong>
-      <button id="mp-close" type="button">CLOSE</button>
-    </div>
-    <div id="mp-status" style="font-size:11px;color:#9cc892">Status: Offline (Share invite code with a friend — zero servers!)</div>
-    <div class="row">
-      <button id="mp-host" type="button">1. HOST ROOM (CREATE CODE)</button>
-      <button id="mp-join" type="button">2. JOIN FROM CODE BELOW</button>
-      <button id="mp-accept" type="button">3. HOST: ACCEPT REPLY</button>
-    </div>
-    <textarea id="mp-out" readonly placeholder="Your Invite / Reply Code will appear here (click to copy)..."></textarea>
-    <textarea id="mp-in" placeholder="Paste your friend's Invite or Reply Code here..."></textarea>
-  </div>
-</div>
-
+<script src="world_mesh.js"></script>
 <script>
 (() => {
   const glCanvas = document.getElementById('gl');
@@ -174,13 +160,7 @@
         float tid = floor(vMeta.x + 0.5);
         vec3 base = samplePixelArt(uv, tid);
 
-        /* Subtle Per-Texel Stone/Brick Relief */
-        vec2 eps = vec2(1.0 / 128.0, 0.0);
-        float hL = dot(samplePixelArt(uv - eps.xy, tid), vec3(0.3, 0.6, 0.1));
-        float hR = dot(samplePixelArt(uv + eps.xy, tid), vec3(0.3, 0.6, 0.1));
-        float hD = dot(samplePixelArt(uv - eps.yx, tid), vec3(0.3, 0.6, 0.1));
-        float hU = dot(samplePixelArt(uv + eps.yx, tid), vec3(0.3, 0.6, 0.1));
-        float bump = clamp((hR - hL) * 0.85 + (hU - hD) * 0.75, -0.22, 0.22);
+        float bump = 0.0;
 
         /* Authentic DOOM / GZDoom Lighting: Grounded Wall-Floor AO + Crisp Directional Contrast + Depth Light-Diminishing! */
         float ndl = max(dot(vNorm, uSunDir), 0.0);
@@ -265,6 +245,8 @@
       uniform sampler2DArray uTex;
       uniform vec3 uCam, uFogCol, uSunDir;
       uniform float uNight, uLightning;
+      uniform vec4 uLights[16], uLightCol[16];
+      uniform int uLightCount;
       out vec4 fragColor;
       vec3 samplePixelArt(vec2 uv, float tid) {
         vec2 p = uv * 128.0;
@@ -283,8 +265,17 @@
         float ndl = max(dot(vNorm, uSunDir), 0.0);
         float camDist = length(vPos - uCam);
         float doomDepth = clamp(1.0 / (1.0 + camDist * 0.018), 0.36, 1.0);
-        float nightDim = mix(1.0, 0.28, uNight) + uLightning * 0.80;
+        float nightDim = mix(1.0, 0.52, uNight) + uLightning * 0.80;
         vec3 col = base * (0.62 + 0.46 * ndl) * vMat.y * doomDepth * nightDim;
+        for (int i = 0; i < 16; i++) {
+          if (i >= uLightCount) break;
+          vec3 d = uLights[i].xyz - vPos;
+          float dist = length(d), rad = uLights[i].w;
+          if (dist < rad && rad > 0.1) {
+            float att = 1.0 - dist / rad;
+            col += base * uLightCol[i].rgb * att * att * uLightCol[i].w * max(dot(vNorm, d / max(dist,0.001)), 0.34) * 1.90;
+          }
+        }
         col += base * vMat.z * 1.15;
         float fog = clamp((camDist - 22.0) / 68.0, 0.0, 1.0);
         col = mix(col, uFogCol, fog * fog * 0.84);
@@ -344,102 +335,18 @@
         fragColor = vec4(col, isSmoke ? 0.62 : 1.0);
       }`);
 
-    /* 3. Procedural Cinematic Sky + Golden Sun + Volumetric Clouds + Lightning + Burning Night Backdrop! */
-    const skyProg = link(`#version 300 es
+    const screenVertex = `#version 300 es
       precision highp float;
-      const vec2 P[3] = vec2[](vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0));
+      const vec2 P[3]=vec2[](vec2(-1.,-1.),vec2(3.,-1.),vec2(-1.,3.));
       out vec2 vUV;
-      void main(){ vUV = P[gl_VertexID] * 0.5 + 0.5; gl_Position = vec4(P[gl_VertexID], 0.9999, 1.0); }`,
-      `#version 300 es
-      precision highp float;
-      in vec2 vUV;
-      uniform vec3 uSkyTop, uSkyHor, uSunDir;
-      uniform float uYaw, uPitch, uTime, uNight, uRain, uLightning;
-      out vec4 fragColor;
-      void main(){
-        float elev = clamp((vUV.y - 0.5) * 1.4 + uPitch * 0.85, -0.2, 1.0);
-        float t = clamp(1.0 - elev * 1.35, 0.0, 1.0);
-        vec3 col = mix(uSkyTop, uSkyHor, t * t);
-        float az = uYaw + (vUV.x - 0.5) * 1.35;
-        /* Soft rolling clouds */
-        float c1 = sin(az * 5.0 + uTime * 0.03) * cos(elev * 14.0 + az * 2.0);
-        float c2 = sin(az * 11.0 - uTime * 0.02) * sin(elev * 22.0);
-        float cloud = smoothstep(0.22, 0.85, (c1 * 0.65 + c2 * 0.35)) * smoothstep(0.02, 0.25, elev);
-        vec3 cCol = mix(vec3(0.95, 0.91, 0.84), vec3(0.28, 0.31, 0.36), max(uRain, uNight * 0.85));
-        col = mix(col, cCol, cloud * (0.48 - uNight * 0.22));
-        /* Glowing Golden-Hour Sun Disk & Halo (dims at night) */
-        vec3 rd = normalize(vec3(cos(az), sin(az), max(elev, -0.1)));
-        float sd = max(dot(rd, uSunDir), 0.0);
-        float sunVis = (1.0 - uNight * 0.92) * (1.0 - uRain * 0.72);
-        col += vec3(1.0, 0.88, 0.62) * pow(sd, 12.0) * 0.55 * sunVis;
-        col += vec3(1.8, 1.65, 1.30) * smoothstep(0.996, 0.9992, sd) * sunVis;
-        /* Glowing Moon & Crisp Starfield at Nighttime! */
-        if (uNight > 0.25 && elev > 0.04) {
-          vec2 sg = floor(vec2(az * 55.0, elev * 55.0));
-          float sh = fract(sin(dot(sg, vec2(127.1, 311.7))) * 43758.5453);
-          float star = step(0.992, sh) * (1.0 - cloud * 0.8) * (1.0 - uRain);
-          col += vec3(0.85, 0.90, 1.0) * star * uNight * 0.85;
-          col += vec3(0.76, 0.84, 1.0) * smoothstep(0.9955, 0.9985, sd) * uNight * (1.0 - uRain * 0.8) * 1.4;
-          col += vec3(0.32, 0.42, 0.62) * pow(sd, 10.0) * uNight * 0.35;
-        }
-        /* Lightning flash across entire storm sky */
-        col += vec3(0.85, 0.92, 1.0) * uLightning * 0.95;
-        fragColor = vec4(col, 1.0);
-      }`);
-
-    /* 4. #7 GPU Post-Processing Pass: HDR Bloom + Radial Sun God-Rays + ACES Filmic Tone-Mapping + Rain! */
-    const postProg = link(`#version 300 es
-      precision highp float;
-      const vec2 P[3] = vec2[](vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0));
-      out vec2 vUV;
-      void main(){ vUV = P[gl_VertexID] * 0.5 + 0.5; gl_Position = vec4(P[gl_VertexID], 0.0, 1.0); }`,
-      `#version 300 es
-      precision highp float;
-      in vec2 vUV;
-      uniform sampler2D uScene;
-      uniform vec2 uTexel, uSunScreen;
-      uniform float uTime, uRain, uNight, uLightning;
-      out vec4 fragColor;
-      vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
-      void main(){
-        vec3 col = texture(uScene, vUV).rgb;
-        /* Clean GZDoom HDR Bloom ONLY around blazing flames, explosions, sun & muzzle flashes (zero muddy ink smears!) */
-        vec3 bloom = vec3(0.0);
-        for (int dy = -2; dy <= 2; dy += 2) {
-          for (int dx = -2; dx <= 2; dx += 2) {
-            vec3 s = texture(uScene, vUV + vec2(float(dx), float(dy)) * uTexel * 2.4).rgb;
-            float lum = dot(s, vec3(0.299, 0.587, 0.114));
-            if (lum > 0.92) bloom += (s - 0.80) * 0.14;
-          }
-        }
-        col += bloom * 0.44;
-
-        /* Subtle Sun God-Rays peeking around Kaunas buildings! */
-        if (uSunScreen.x > -0.3 && uSunScreen.x < 1.3 && uNight < 0.7 && uRain < 0.7) {
-          vec2 delta = (vUV - uSunScreen) * 0.045;
-          vec2 p = vUV;
-          float rays = 0.0;
-          for (int i = 0; i < 6; i++) {
-            p -= delta;
-            vec3 s = texture(uScene, clamp(p, 0.0, 1.0)).rgb;
-            rays += smoothstep(0.92, 1.45, dot(s, vec3(0.3, 0.5, 0.2)));
-          }
-          col += vec3(1.0, 0.88, 0.62) * (rays / 6.0) * 0.18 * (1.0 - uNight) * (1.0 - uRain);
-        }
-
-        /* Crisp 4K Razor-Thin Slanted Rain Streaks during Thunderstorm */
-        if (uRain > 0.12) {
-          vec2 ruv = vec2(vUV.x * 260.0 + vUV.y * 42.0, vUV.y * 11.0 + uTime * 13.0);
-          float h = fract(sin(floor(ruv.x) * 127.1 + floor(ruv.y) * 311.7) * 43758.5453);
-          float streak = step(0.972, h) * smoothstep(0.0, 0.25, fract(ruv.y)) * smoothstep(1.0, 0.55, fract(ruv.y)) * smoothstep(0.0, 0.35, fract(ruv.x)) * smoothstep(1.0, 0.65, fract(ruv.x));
-          col += vec3(0.68, 0.78, 0.90) * streak * uRain * 0.42;
-        }
-
-        /* Clean Rich High-Contrast DOOM Tone-Mapping + Subtle Vignette */
-        vec2 vd = vUV - 0.5;
-        col *= 1.0 - dot(vd, vd) * 0.26;
-        fragColor = vec4(aces(col * 1.08), 1.0);
-      }`);
+      void main(){vUV=P[gl_VertexID]*.5+.5;gl_Position=vec4(P[gl_VertexID],0.,1.);}`;
+    const skyProg=link(screenVertex,`#version 300 es
+      precision highp float;out vec4 fragColor;
+      void main(){fragColor=vec4(.018,.022,.021,1.);}`);
+    const postProg=link(screenVertex,`#version 300 es
+      precision highp float;in vec2 vUV;uniform sampler2D uScene;out vec4 fragColor;
+      vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+      void main(){vec3 col=aces(texture(uScene,vUV).rgb*1.12);vec2 d=vUV-.5;fragColor=vec4(col*(1.-dot(d,d)*.18),1.);}`);
 
     /* Unit textured cube VBO for Instanced Boxes (36 vertices: pos3, norm3, uv2) */
     const CUBE_FACES = [
@@ -533,113 +440,10 @@
       const W = w.web_get_map_w(), H = w.web_get_map_h();
       const ptr = w.web_pack_map_grid();
       const cells = new Uint8Array(w.memory.buffer, ptr, W * H * 10);
-      const verts = [];
-      const pushQ = (p0,p1,p2,p3, nx,ny,nz, u0,v0,u1,v1, tex, lt, sc, wf) => {
-        verts.push(
-          p0[0],p0[1],p0[2], nx,ny,nz, u0,v1, tex,lt,sc,wf,
-          p1[0],p1[1],p1[2], nx,ny,nz, u1,v1, tex,lt,sc,wf,
-          p2[0],p2[1],p2[2], nx,ny,nz, u1,v0, tex,lt,sc,wf,
-          p0[0],p0[1],p0[2], nx,ny,nz, u0,v1, tex,lt,sc,wf,
-          p2[0],p2[1],p2[2], nx,ny,nz, u1,v0, tex,lt,sc,wf,
-          p3[0],p3[1],p3[2], nx,ny,nz, u0,v0, tex,lt,sc,wf
-        );
-      };
-      const cellAt = (x, y) => {
-        if (x < 0 || y < 0 || x >= W || y >= H) return [1, 0, 0, 0, 96, 0, 0, 200, 0, 28];
-        const o = (y * W + x) * 10;
-        return [cells[o],cells[o+1],cells[o+2],cells[o+3],cells[o+4],cells[o+5],cells[o+6],cells[o+7],cells[o+8],cells[o+9]];
-      };
-      const pushWall = (x0,y0, x1,y1, z0,z1, nx,ny, wtex,utex, lt, sc) => {
-        if (z1 <= z0 + 0.01) return;
-        if (z0 < 1.0 && z1 > 1.0) {
-          pushQ([x0,y0,z0],[x1,y1,z0],[x1,y1,1.0],[x0,y0,1.0], nx,ny,0, 0,0,1,1.0-z0, wtex, lt, sc, 0);
-          pushQ([x0,y0,1.0],[x1,y1,1.0],[x1,y1,z1],[x0,y0,z1], nx,ny,0, 0,0,1,z1-1.0, utex, lt, sc, 0);
-        } else {
-          const t = (z0 >= 1.0) ? utex : wtex;
-          pushQ([x0,y0,z0],[x1,y1,z0],[x1,y1,z1],[x0,y0,z1], nx,ny,0, 0,0,1,z1-z0, t, lt, sc, 0);
-        }
-      };
-
-      for (let y = 2; y < H - 2; y++) {
-        for (let x = 2; x < W - 2; x++) {
-          const [kind, wtex, utex, ftex, hq, fhq, flags, lightB, scorchB, rtex] = cellAt(x, y);
-          const fh = fhq * (1.0 / 32.0);
-          const h  = hq  * (1.0 / 32.0);
-          const lt = lightB * (1.0 / 255.0);
-          const sc = scorchB * (1.0 / 255.0);
-          const isWater = (flags & 32) ? 1.0 : 0.0;
-
-          if (kind !== 1) {
-            /* Walkable Floor / Water / Elevated Platform Deck */
-            pushQ([x,y,fh],[x+1,y,fh],[x+1,y+1,fh],[x,y+1,fh], 0,0,1, 0,0,1,1, ftex, lt, sc, isWater);
-            /* Real Solid Overhead Concrete/Vaulted Ceilings (Low 2.18m Bunker Corridors & 3.20m Grand Stone Sanctum!) */
-            if ((flags & 1) && fh < 1.2) {
-              const isBunker = (W === 112 && H === 112);
-              const isSanctum = isBunker && ((x >= 38 && x <= 74 && y >= 42 && y <= 72) || (x >= 38 && x <= 74 && y <= 34));
-              const cz = isBunker ? (isSanctum ? 3.22 : 2.18) : 1.88;
-              const ctex = isBunker ? (isSanctum ? 2 : 7) : 23;
-              pushQ([x,y+1,cz],[x+1,y+1,cz],[x+1,y,cz],[x,y,cz], 0,0,-1, 0,0,1,1, ctex, isBunker ? 0.78 : 0.72, 0, 0);
-            }
-            /* Elevated Platform / Staircase Risers */
-            if (fh > 0.01) {
-              const nbs = [[0,-1, x,y,x+1,y],[0,1, x+1,y+1,x,y+1],[-1,0, x,y+1,x,y],[1,0, x+1,y,x+1,y+1]];
-              for (const [dx,dy,ax,ay,bx,by] of nbs) {
-                const nb = cellAt(x+dx, y+dy);
-                const nfh = nb[5] * (1.0 / 32.0);
-                if (nb[0] !== 1 && fh > nfh + 0.01) pushWall(ax,ay,bx,by, nfh,fh, dx,dy, wtex,wtex, lt, 0);
-              }
-            }
-          }
-
-          if (kind === 1 || kind === 5) {
-            /* Solid Multi-Story Wall or Fluted Pillar + True 3D Roof Cap! */
-            const nbs = [[0,-1, x,y,x+1,y],[0,1, x+1,y+1,x,y+1],[-1,0, x,y+1,x,y],[1,0, x+1,y,x+1,y+1]];
-            for (const [dx,dy,ax,ay,bx,by] of nbs) {
-              const nb = cellAt(x+dx, y+dy);
-              if (nb[0] !== 1) {
-                const nlt = nb[7] * (1.0 / 255.0);
-                pushWall(ax,ay,bx,by, 0,h, dx,dy, wtex,utex, Math.max(0.55, nlt), 0);
-              }
-            }
-            /* Roof Cap (Copper Dome patina on Soboras/Theatre/War Museum, Slate/Modernist roofs elsewhere!) */
-            pushQ([x,y,h],[x+1,y,h],[x+1,y+1,h],[x,y+1,h], 0,0,1, 0,0,1,1, rtex || 13, 0.96, 0, 0);
-            if (rtex === 12 && ((x + y) & 3) === 0 && h > 3.8) {
-              /* Iconic Soboras Neo-Byzantine Copper Dome Crown! */
-              const dh = h + 1.15;
-              pushWall(x+0.15,y+0.15,x+0.85,y+0.15, h,dh, 0,-1, 12,12, 1.0, 0);
-              pushWall(x+0.85,y+0.85,x+0.15,y+0.85, h,dh, 0, 1, 12,12, 1.0, 0);
-              pushWall(x+0.15,y+0.85,x+0.15,y+0.15, h,dh,-1, 0, 12,12, 1.0, 0);
-              pushWall(x+0.85,y+0.15,x+0.85,y+0.85, h,dh, 1, 0, 12,12, 1.0, 0);
-              pushQ([x+0.15,y+0.15,dh],[x+0.85,y+0.15,dh],[x+0.85,y+0.85,dh],[x+0.15,y+0.85,dh], 0,0,1, 0,0,1,1, 12, 1.0, 0, 0);
-            }
-          } else if (kind === 3 && h > fh + 0.85) {
-            /* Walkable Doorway Header Lintel */
-            pushWall(x,y,x+1,y, fh+0.85,h, 0,-1, wtex,utex, lt, 0);
-            pushWall(x+1,y+1,x,y+1, fh+0.85,h, 0, 1, wtex,utex, lt, 0);
-            pushWall(x,y+1,x,y, fh+0.85,h, -1,0, wtex,utex, lt, 0);
-            pushWall(x+1,y,x+1,y+1, fh+0.85,h, 1, 0, wtex,utex, lt, 0);
-          } else if (kind === 2) {
-            /* Shooting Window Sill + Upper Header */
-            const sides = [[x,y,x+1,y,0,-1],[x+1,y+1,x,y+1,0,1],[x,y+1,x,y,-1,0],[x+1,y,x+1,y+1,1,0]];
-            for (const [ax,ay,bx,by,nx,ny] of sides) {
-              pushWall(ax,ay,bx,by, 0, fh+0.34, nx,ny, wtex,utex, lt, 0);
-              pushWall(ax,ay,bx,by, fh+0.78, h, nx,ny, wtex,utex, lt, 0);
-            }
-          } else if (kind === 4) {
-            /* Sandbag / Wooden Barricade Low Cover */
-            const top = fh + h;
-            pushWall(x,y,x+1,y, fh,top, 0,-1, wtex,wtex, lt, 0);
-            pushWall(x+1,y+1,x,y+1, fh,top, 0, 1, wtex,wtex, lt, 0);
-            pushWall(x,y+1,x,y, fh,top, -1,0, wtex,wtex, lt, 0);
-            pushWall(x+1,y,x+1,y+1, fh,top, 1, 0, wtex,wtex, lt, 0);
-            pushQ([x,y,top],[x+1,y,top],[x+1,y+1,top],[x,y+1,top], 0,0,1, 0,0,1,1, wtex, lt, 0, 0);
-          }
-        }
-      }
-
+      const verts = buildWorldMesh(cells, W, H, w.web_get_map_id());
       gl.bindVertexArray(worldVao);
       gl.bindBuffer(gl.ARRAY_BUFFER, worldVbo);
-      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(verts), gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, verts, gl.STATIC_DRAW);
       gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 48, 0);
       gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 48, 12);
       gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 48, 24);
@@ -674,9 +478,9 @@
     }
 
     function render(w) {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2.0);
-      const cw = Math.min(2560, Math.max(640, Math.round(stage.clientWidth * dpr)));
-      const ch = Math.min(1440, Math.max(360, Math.round(stage.clientHeight * dpr)));
+      const detail = w.web_get_fb_w();
+      const cw = detail <= 480 ? 640 : (detail <= 800 ? 960 : 1280);
+      const ch = Math.round(cw * stage.clientHeight / stage.clientWidth);
       if (canvasEl.width !== cw || canvasEl.height !== ch) { canvasEl.width = cw; canvasEl.height = ch; }
       ensureFBO(cw, ch);
 
@@ -767,6 +571,9 @@
         gl.uniform3fv(gl.getUniformLocation(boxProg, 'uSunDir'), sunDir);
         gl.uniform1f(gl.getUniformLocation(boxProg, 'uNight'), night);
         gl.uniform1f(gl.getUniformLocation(boxProg, 'uLightning'), lightning);
+        gl.uniform4fv(gl.getUniformLocation(boxProg, 'uLights'), lPos);
+        gl.uniform4fv(gl.getUniformLocation(boxProg, 'uLightCol'), lCol);
+        gl.uniform1i(gl.getUniformLocation(boxProg, 'uLightCount'), lc);
         gl.bindVertexArray(boxVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
         gl.bufferSubData(gl.ARRAY_BUFFER, 0, bdata);
@@ -824,75 +631,6 @@
     return { uploadTextures, render };
   }
 
-  /* ============================================================================
-     #10 SERVERLESS PEER-TO-PEER WEBRTC MULTIPLAYER (ZERO SERVERS!)
-     ============================================================================ */
-  let pc = null, dc = null, netTick = 0;
-  const mpModal = document.getElementById('mp-modal');
-  const mpStatus = document.getElementById('mp-status');
-  const mpOut = document.getElementById('mp-out');
-  const mpIn  = document.getElementById('mp-in');
-
-  function setupDC(channel) {
-    dc = channel;
-    dc.binaryType = 'arraybuffer';
-    dc.onopen = () => { mpStatus.textContent = 'Status: CONNECTED P2P! Your friend is live on Laisvės Alėja!'; };
-    dc.onclose = () => { mpStatus.textContent = 'Status: Disconnected'; dc = null; };
-    dc.onmessage = (ev) => {
-      if (!wasm || !(ev.data instanceof ArrayBuffer) || ev.data.byteLength < 28) return;
-      const f = new Float32Array(ev.data);
-      wasm.web_net_set_remote(0, f[0], f[1], f[2], f[3], Math.round(f[4]), Math.round(f[5]), Math.round(f[6]));
-    };
-  }
-  function makePC() {
-    if (pc) pc.close();
-    pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
-    pc.ondatachannel = (e) => setupDC(e.channel);
-    return pc;
-  }
-  function waitIce(conn) {
-    return new Promise((res) => {
-      if (conn.iceGatheringState === 'complete') return res();
-      const done = () => { if (conn.iceGatheringState === 'complete') { conn.removeEventListener('icegatheringstatechange', done); res(); } };
-      conn.addEventListener('icegatheringstatechange', done);
-      setTimeout(res, 1800);
-    });
-  }
-  document.getElementById('mp-btn').onclick = () => { mpModal.style.display = 'flex'; };
-  document.getElementById('mp-close').onclick = () => { mpModal.style.display = 'none'; };
-  mpOut.onclick = () => { mpOut.select(); navigator.clipboard?.writeText(mpOut.value).catch(() => {}); };
-  document.getElementById('mp-host').onclick = async () => {
-    try {
-      const c = makePC();
-      setupDC(c.createDataChannel('frontline', { ordered: false, maxRetransmits: 0 }));
-      await c.setLocalDescription(await c.createOffer());
-      mpStatus.textContent = 'Gathering P2P route...';
-      await waitIce(c);
-      mpOut.value = btoa(JSON.stringify(c.localDescription));
-      mpStatus.textContent = 'Invite Code ready! Send to friend, then paste their reply & click Accept.';
-    } catch (e) { mpStatus.textContent = 'Error: ' + e.message; }
-  };
-  document.getElementById('mp-join').onclick = async () => {
-    try {
-      const c = makePC();
-      await c.setRemoteDescription(JSON.parse(atob(mpIn.value.trim())));
-      await c.setLocalDescription(await c.createAnswer());
-      mpStatus.textContent = 'Gathering P2P route...';
-      await waitIce(c);
-      mpOut.value = btoa(JSON.stringify(c.localDescription));
-      mpStatus.textContent = 'Reply Code ready! Send this back to Host to connect!';
-    } catch (e) { mpStatus.textContent = 'Invalid Invite Code: ' + e.message; }
-  };
-  document.getElementById('mp-accept').onclick = async () => {
-    try {
-      await pc.setRemoteDescription(JSON.parse(atob(mpIn.value.trim())));
-      mpStatus.textContent = 'Connecting directly P2P...';
-    } catch (e) { mpStatus.textContent = 'Invalid Reply Code: ' + e.message; }
-  };
-
-  /* ============================================================================
-     WASI IMPORTS, AUDIO ENGINE, INPUT & MAIN LOOP
-     ============================================================================ */
   function makeWasiImports(getMem) {
     const view = () => new DataView(getMem().buffer);
     const u8   = () => new Uint8Array(getMem().buffer);
@@ -957,11 +695,11 @@
     useGL2 = !useGL2;
     wasm.web_set_render_mode(useGL2 ? 1 : 0);
     glCanvas.style.display = useGL2 ? 'block' : 'none';
-    glBtn.textContent = useGL2 ? 'GL2 4K: ON' : 'GL2 4K: OFF';
+    glBtn.textContent = useGL2 ? 'WEBGL: ON' : 'WEBGL: OFF';
   });
 
   window.addEventListener('keydown', (e) => {
-    if (!wasm || mpModal.style.display === 'flex') return;
+    if (!wasm) return;
     startAudio();
     const k = KEY_MAP[e.code];
     if (k !== undefined) {
@@ -1015,6 +753,7 @@
     if (!wantLock && document.pointerLockElement === canvas && document.exitPointerLock) document.exitPointerLock();
     hint.style.display = (wantLock && document.pointerLockElement !== canvas) ? 'block' : 'none';
 
+    const onMainMenu = (wasm.web_get_screen() === 0);
     if (useGL2 && glEngine) glEngine.render(wasm);
 
     const w = wasm.web_get_fb_w(), h = wasm.web_get_fb_h();
@@ -1023,16 +762,12 @@
     const pixels = new Uint8ClampedArray(wasm.memory.buffer, ptr, w * h * 4);
     ctx.putImageData(new ImageData(pixels, w, h), 0, 0);
 
-    if (dc && dc.readyState === 'open' && ((++netTick & 1) === 0)) {
-      const lp = new Float32Array(wasm.memory.buffer, wasm.web_net_get_local(), 8);
-      dc.send(lp.slice().buffer);
-    }
     requestAnimationFrame(frame);
   }
 
   async function boot() {
     try {
-      const resp = await fetch('frontline_v2.wasm?v=11', { cache: 'no-cache' });
+      const resp = await fetch('frontline_v2.wasm?v=solo1', { cache: 'no-cache' });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const bytes = await resp.arrayBuffer();
 
@@ -1041,15 +776,15 @@
       wasm = inst.instance.exports;
       memRef = wasm.memory;
       if (wasm._initialize) wasm._initialize();
-      wasm.web_init(19390901, 1);
+      wasm.web_init(19390901, 0);
 
-      glEngine = createGL2Engine(glCanvas);
+      try { glEngine = createGL2Engine(glCanvas); } catch (e) { console.warn("WebGL unavailable; using software renderer:",e.message); glEngine=null; }
       if (glEngine) {
         glEngine.uploadTextures(wasm);
         useGL2 = true;
         wasm.web_set_render_mode(1);
         glCanvas.style.display = 'block';
-        glBtn.textContent = 'GL2 4K: ON';
+        glBtn.textContent = 'WEBGL: ON';
       } else {
         useGL2 = false;
         wasm.web_set_render_mode(0);
@@ -1057,7 +792,7 @@
         glBtn.textContent = 'SW MODE';
       }
 
-      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · 80x128px DOOM NIGHT · 5 MAPS · ${useGL2 ? '4K GL2' : 'SW'}`;
+      metaEl.textContent = `KILL AREA · WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · SOLO · ${useGL2 ? 'WEBGL' : 'SW'}`;
       loading.style.display = 'none';
       lastT = performance.now();
       requestAnimationFrame(frame);

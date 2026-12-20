@@ -115,7 +115,25 @@ typedef enum {
     TEX_WP_TANK88 = 78,
     TEX_WP_TANK88_F = 79,
 
-    TEX_COUNT = 80,
+    /* Sheet 6 (80..95): Maintenance Bunker Concrete/Vents/Blast Doors/Catwalks/Turbines + Centered Kar98k & MP40! */
+    TEX_MAINT_WALL = 80,
+    TEX_MAINT_VENT = 81,
+    TEX_MAINT_DOOR = 82,
+    TEX_MAINT_FLOOR = 83,
+    TEX_MAINT_CEIL = 84,
+    TEX_MAINT_GRATE = 85,
+    TEX_MAINT_GEN = 86,
+    TEX_MAINT_CRATE = 87,
+    TEX_SPR_REDLIGHT = 88,
+    TEX_SPR_CEILLAMP = 89,
+    TEX_SPR_LADDER = 90,
+    TEX_SPR_TURBINE = 91,
+    TEX_WP_KAR_C = 92,
+    TEX_WP_KAR_CF = 93,
+    TEX_WP_MP40_C = 94,
+    TEX_WP_MP40_CF = 95,
+
+    TEX_COUNT = 96,
 
     /* Unified semantic aliases -> 100% cohesive DOOM pixel-art across all 4 maps! */
     TEX_PLASTER_OCHRE   = TEX_THEATRE_OCHRE,
@@ -188,6 +206,10 @@ typedef enum {
     PROP_FOUNTAIN,
     PROP_BENCH,
     PROP_BRAZIER,
+    PROP_CEILLAMP,
+    PROP_TURBINE,
+    PROP_LADDER,
+    PROP_PANEL,
     PROP_COUNT
 } PropKind;
 
@@ -268,8 +290,17 @@ typedef struct {
     uint8_t   bld_collapsed[MAX_BUILDINGS];
     int       buildings_collapsed;
     int       walls_destroyed;
+
+    /* Openable Sliding Steel Bunker Blast Doors (press [E] or approach!) */
+    int       door_tx[64];
+    int       door_ty[64];
+    uint8_t   door_ew[64];     /* 1 = spans East-West (blocks N-S passage), 0 = spans North-South (blocks E-W passage) */
+    float     door_open[64];   /* 0.0 = closed, 1.0 = slid fully open into concrete lintel! */
+    float     door_hold[64];   /* seconds remaining before smooth auto-close */
+    int       door_count;
 } GameMap;
 
+int map_theme_base(MapId id);
 void map_build(GameMap *m, MapId map_id, uint32_t seed, int fortification);
 void map_build_warsaw(GameMap *m, uint32_t seed, int fortification);
 void map_build_flow_fields(GameMap *m);
@@ -303,6 +334,30 @@ static inline float map_cell_height(const MapCell *c) {
 
 static inline float map_floor_height(const MapCell *c) {
     return (float)c->floor_h_q * (1.0f / 32.0f);
+}
+
+/* Bunker ceiling elevation is independent of machinery and floor height. */
+static inline float map_ceiling_height(const GameMap *m, int x, int y) {
+    if(m->id==MAP_FORTRESS)return (x>=41&&x<=71&&y>=43&&y<=67)?4.125f:2.375f;
+    return 2.375f;
+}
+
+/* Doors span the entire two/three-tile corridor, including adjacent open cells. */
+static inline void map_door_bounds(const GameMap *m, int d, int *x0, int *y0, int *x1, int *y1) {
+    *x0 = *x1 = m->door_tx[d]; *y0 = *y1 = m->door_ty[d];
+    int dx = m->door_ew[d] ? 1 : 0, dy = m->door_ew[d] ? 0 : 1;
+    for (int k=0;k<3 && map_is_walkable(m,*x0-dx,*y0-dy);k++) { *x0-=dx; *y0-=dy; }
+    for (int k=0;k<3 && map_is_walkable(m,*x1+dx,*y1+dy);k++) { *x1+=dx; *y1+=dy; }
+}
+
+static inline bool map_door_blocks(const GameMap *m, int x, int y) {
+    for (int d = 0; d < m->door_count; d++) {
+        if (m->door_open[d] >= 0.55f) continue;
+        if (m->door_ew[d] ? y != m->door_ty[d] : x != m->door_tx[d]) continue;
+        int x0,y0,x1,y1;map_door_bounds(m,d,&x0,&y0,&x1,&y1);
+        if (x >= x0 && x <= x1 && y >= y0 && y <= y1) return true;
+    }
+    return false;
 }
 
 bool map_resolve_circle_z(const GameMap *m, float *x, float *y, float radius, float jump_z);

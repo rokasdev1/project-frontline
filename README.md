@@ -1,66 +1,32 @@
-# PROJECT FRONTLINE — Warsaw 1939
-### Ultra-Compact WWII First-Person Combat Engine
+# KILL AREA
 
-**Project Frontline** is a standalone, zero-dependency C11 World War II tactical first-person shooter set during the **Battle of Warsaw (September 1939)**, engineered for maximum battlefield scale, responsiveness, and late-1990s retro atmosphere per byte and per CPU cycle.
+An ultra-compact C11 retro FPS: one operative infiltrates five enclosed bases, sabotages three targets, and returns to insertion to extract. No blast doors, outdoor maps, friendly armies, reinforcement waves or multiplayer interface.
 
----
+## Play
 
-## Key Highlights (Measured on Apple M4, macOS ARM64)
+Open the web version through a local HTTP server serving `docs/`, or launch `release/Frontline.app` on Apple Silicon macOS. The web release archive contains just `index.html`, `world_mesh.js` and `frontline_v2.wasm`; it needs an HTTP server rather than a file URL.
 
-| Edition | Uncompressed Binary | Gzip-9 Size | External Assets | 128 NPCs @ 480x270 | 512 NPCs @ 480x270 |
-|---|---:|---:|---:|---:|---:|
-| **Standard Edition** (`release/frontline`) | **230.5 KB** | **99.5 KB** | **0 KB** (100% procedural) | **2,592 FPS** (0.39 ms) | **2,073 FPS** (0.48 ms) |
-| **Ultra-Light Edition** (`release/frontline-ultralight`) | **149.9 KB** | **62.5 KB** | **0 KB** | — | — |
-| **Extreme Engineering Edition** (`release/frontline-extreme`) | **117.7 KB** | **52.9 KB** | **0 KB** | **1,677 FPS** (0.60 ms) | — |
+WASD moves; mouse looks; left click fires; right click aims; R reloads; hold E sabotages; tap E loots; F uses the field medkit; G throws a grenade; M toggles the map; Q inspects; Escape pauses. Crouch reduces detection range. Death ends the mission; retry starts again.
 
-- **Zero external dependencies**: links only native OS frameworks (`Cocoa`, `QuartzCore`, `AudioToolbox` on macOS; `user32`, `gdi32`, `winmm`, `psapi` on Windows).
-- **Startup + Procedural Asset Generation**: **~1.5 ms**.
-- **Engine Memory**: **2.72 MB** struct footprint / **10.86 MB** headless RSS / **76.3 MB** live windowed Cocoa RSS.
+## Five bases
 
----
+- **Maintenance Bunker:** red bulkheads, tight concrete service passages and a taller turbine hall. Sabotage power, turbines and control.
+- **Signals Headquarters:** peeling olive walls, a central spine and flanking communications rooms. Destroy intelligence, relay and transmitter.
+- **Cold Storage:** tiled vaults, refrigeration banks and looping service passages. Disable coolant, stores and compressor.
+- **Underground Rail Depot:** a covered freight hall with platforms, stationary wagon cover and side routes. Sabotage manifest, freight and charges.
+- **Reactor Vault:** a machinery hall, pump rooms and containment core. Disable pumps, containment and core.
 
-## Quick Launch (macOS Apple Silicon)
+## Build and verify
 
-Double-click **`release/Frontline.app`** in Finder, or run from a terminal:
-
-```bash
-./release/frontline
+```
+make all             # macOS standard / ultralight / extreme / app
+make web             # WASI SDK, configurable WASI_CC
+make test            # UBSan gameplay / map / weapon tests
+make test-web        # roof geometry and actual WASM bridge tests; Node required
+make visual-preview  # test-only five-map browser controls
+python3 tools/package_release.py
 ```
 
-Launch with a custom HOI4-compatible battle configuration and result output:
+The executable embeds the textures and synthesizes its audio. Materials use 64×64, 16-color tiles; shared guard/weapon sprites retain 128×128 detail. Indices use a checked LZ stream, and WebAssembly uses size optimization, link-time optimization and dead-code stripping. The packer records source hashes in `art/manifest.json`. Regenerate art with `tools/import_indoor_atlas.py`; its default input is the supplied external graphics folder. The original JPEGs are development inputs and are not shipped.
 
-```bash
-./release/frontline --config scenarios/warsaw_1939.json --result battle_result.json
-```
-
-Run the deterministic benchmark:
-
-```bash
-./release/frontline --benchmark --seed 1939 --npc-count 128 --duration 10 --res med
-```
-
----
-
-## Building from Source
-
-```bash
-make all       # Builds Standard, Ultra-Light, Extreme editions + Frontline.app
-make test      # Compiles & runs UBSan automated test suite
-make clean     # Cleans build/ and release/
-```
-
-Windows x64 cross-compilation (requires `x86_64-w64-mingw32-gcc`):
-
-```bash
-make win64
-```
-
----
-
-## Documentation
-
-- [Technical Architecture](docs/ARCHITECTURE.md)
-- [Optimization & Benchmark Report](docs/OPTIMIZATION.md)
-- [Player Manual](docs/MANUAL.md)
-- [Verified Limitations & Remaining Issues](docs/LIMITATIONS.md)
-- Gameplay screenshots in `docs/` (`01_main_menu.png` through `06_victory_report.png`)
+See [the implementation and validation report](docs/SOLO_INFILTRATION.md) for measurements and limits. Older architecture/optimization documents describe the previous battlefield prototype.

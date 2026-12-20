@@ -12,8 +12,8 @@
 
 #define WASM_EXPORT(name) __attribute__((export_name(name)))
 
-#define MAX_GPU_BOXES   4096
-#define MAX_GPU_SPRITES 1024
+#define MAX_GPU_BOXES   1024
+#define MAX_GPU_SPRITES 256
 
 static GameState *g_game = NULL;
 static Renderer  *g_rend = NULL;
@@ -29,7 +29,6 @@ static float      g_gpu_boxes[MAX_GPU_BOXES * 12];     /* x,y,z, sx,sy,sz, yaw,p
 static int        g_gpu_box_count = 0;
 static float      g_gpu_sprites[MAX_GPU_SPRITES * 8];  /* x,y,z, w,h, tex, light, flags (1=fullbright,2=hurt,4=flipX,8=smoke) */
 static int        g_gpu_sprite_count = 0;
-static float      g_net_local[8];
 
 static inline void emit_gpu_box(float x, float y, float z, float sx, float sy, float sz,
                                 float yaw, float pitch, float tex_id, float light, float glow, float tint_mode) {
@@ -63,25 +62,7 @@ static void build_gpu_frame_data(const GameState *g) {
         cam_yaw   += sinf(g->battle_time * 74.0f) * g->player.cam_shake;
         cam_pitch += cosf(g->battle_time * 61.0f) * g->player.cam_shake * 0.75f;
     }
-    if (g->screen == SCREEN_MAIN_MENU) {
-        if (g->map.id == MAP_FORTRESS) {
-            cam_x = 56.5f; cam_y = 95.5f; cam_z = 0.85f;
-            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.20f) * 0.12f;
-        } else if (g->map.id == MAP_METROPOLIS) {
-            cam_x = 64.5f; cam_y = 80.5f; cam_z = 1.38f;
-            cam_yaw = 0.0f + sinf(g->battle_time * 0.22f) * 0.16f;
-        } else if (g->map.id == MAP_ARDENNES) {
-            cam_x = 80.5f; cam_y = 112.0f; cam_z = 1.25f;
-            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.22f;
-        } else if (g->map.id == MAP_SUNSCORCH) {
-            cam_x = 80.5f; cam_y = 102.0f; cam_z = 1.38f;
-            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.22f;
-        } else {
-            cam_x = 63.5f; cam_y = 82.0f; cam_z = 1.18f;
-            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.22f;
-        }
-        cam_pitch = 0.03f;
-    }
+    if(g->screen==SCREEN_MAIN_MENU){cam_x=g->map.attacker_spawns[0].x;cam_y=g->map.attacker_spawns[0].y;cam_z=.7f;cam_yaw=-FL_HALF_PI+sinf(g->battle_time*.13f)*.1f;cam_pitch=.02f;}
 
     bool recon_scope = (g->screen == SCREEN_PLAYING && g->player.alive && g->player.vehicle_idx < 0 &&
                         g->player.pclass == CLASS_RECON && g->player.weapon == WEAP_RIFLE && g->player.aiming);
@@ -102,7 +83,7 @@ static void build_gpu_frame_data(const GameState *g) {
     g_gpu_hdr[5]  = fov_deg;
     g_gpu_hdr[6]  = roll;
     g_gpu_hdr[7]  = g->battle_time;
-    g_gpu_hdr[8]  = g->rain_intensity;
+    g_gpu_hdr[8]  = (map_at(&g->map,(int)cam_x,(int)cam_y)->flags & CELL_FLAG_INDOOR) ? 0.0f : g->rain_intensity;
     g_gpu_hdr[9]  = g->night_factor;
     g_gpu_hdr[10] = g->lightning_t;
     g_gpu_hdr[11] = (float)g->map.id;
@@ -155,28 +136,35 @@ static void build_gpu_frame_data(const GameState *g) {
                                 (float)TEX_SPR_FOUNTAIN, 1.0f, 0.0f);
                 break;
             case PROP_LAMP:
-                if (g->map.id == MAP_FORTRESS) {
-                    /* Wall-Mounted Glowing Crimson-Red Emergency Bunker Bulkhead Cage Light (Ref #3!) */
-                    emit_gpu_box(pr->x, pr->y, wz + 1.92f, 0.14f, 0.22f, 0.16f, 0.0f, 0.0f, (float)TEX_GUN_METAL, 0.8f, 0.0f, 0.0f);
-                    emit_gpu_box(pr->x, pr->y, wz + 1.90f, 0.16f, 0.16f, 0.12f, 0.0f, 0.0f, (float)TEX_GUN_GOLD, 1.0f, 3.2f, 1.0f);
-                } else {
-                    /* Hand-Drawn Ornate Cast-Iron Night Street Lamp Sprite with Glowing Golden Lantern! */
-                    emit_gpu_sprite(pr->x, pr->y, wz + 1.26f, 1.10f, 2.52f, (float)TEX_SPR_LAMP, 1.0f, 1.0f);
-                }
+                emit_gpu_sprite(pr->x, pr->y, wz + 1.96f, 0.34f, 0.42f, (float)TEX_SPR_REDLIGHT, 1.0f, 1.0f);
+                break;
+            case PROP_CEILLAMP: {
+                bool in_turbine = (g->map.id==MAP_FORTRESS && pr->x >= 41.0f && pr->x <= 71.0f && pr->y >= 43.0f && pr->y <= 67.0f);
+                float lz = in_turbine ? 3.55f : 2.02f;
+                emit_gpu_sprite(pr->x, pr->y, lz, 0.78f * s, 0.78f * s, (float)TEX_SPR_CEILLAMP, 1.0f, 1.0f);
+                break;
+            }
+            case PROP_TURBINE:
+                emit_gpu_sprite(pr->x, pr->y, wz + 1.02f * s, 2.25f * s, 2.05f * s, (float)TEX_SPR_TURBINE, lt, 0.0f);
+                break;
+            case PROP_LADDER:
+                emit_gpu_sprite(pr->x, pr->y, wz + 0.95f * s, 0.92f * s, 1.92f * s, (float)TEX_SPR_LADDER, lt, 0.0f);
                 break;
             case PROP_BENCH:
                 emit_gpu_box(pr->x, pr->y, wz + 0.20f * s, 0.88f * s, 0.32f * s, 0.07f * s, 0.0f, 0.0f, (float)TEX_GUN_WOOD, lt, 0.0f, 0.0f);
                 emit_gpu_box(pr->x, pr->y - 0.14f * s, wz + 0.34f * s, 0.88f * s, 0.06f * s, 0.22f * s, 0.0f, 0.0f, (float)TEX_GUN_WOOD, lt, 0.0f, 0.0f);
-                emit_gpu_box(pr->x - 0.34f * s, pr->y, wz + 0.10f * s, 0.07f * s, 0.32f * s, 0.20f * s, 0.0f, 0.0f, (float)TEX_GUN_METAL, lt, 0.0f, 0.0f);
-                emit_gpu_box(pr->x + 0.34f * s, pr->y, wz + 0.10f * s, 0.07f * s, 0.32f * s, 0.20f * s, 0.0f, 0.0f, (float)TEX_GUN_METAL, lt, 0.0f, 0.0f);
                 break;
-            case PROP_CRATE:
-                emit_gpu_box(pr->x, pr->y, wz + 0.28f * s, 0.58f * s, 0.58f * s, 0.56f * s, 0.08f, 0.0f, (float)TEX_CHEST_FRONT, lt, 0.0f, 0.0f);
+            case PROP_PANEL:
+                emit_gpu_box(pr->x,pr->y,wz+.65f,.7f,.28f,1.3f,0,0,(float)(map_theme_base(g->map.id)+5),lt,.06f,0);
+                break;
+            case PROP_CRATE: {
+                float ctex = (float)(map_theme_base(g->map.id)+4);
+                emit_gpu_box(pr->x, pr->y, wz + 0.28f * s, 0.58f * s, 0.58f * s, 0.56f * s, 0.06f, 0.0f, ctex, lt, 0.0f, 0.0f);
                 if (g->map.id == MAP_FORTRESS && (((int)(pr->x + pr->y)) & 1)) {
-                    /* Double-stacked bunker crates like Ref #3! */
-                    emit_gpu_box(pr->x + 0.04f, pr->y - 0.03f, wz + 0.80f * s, 0.50f * s, 0.50f * s, 0.48f * s, 0.22f, 0.0f, (float)TEX_CHEST_FRONT, lt, 0.0f, 0.0f);
+                    emit_gpu_box(pr->x + 0.04f, pr->y - 0.03f, wz + 0.80f * s, 0.50f * s, 0.50f * s, 0.48f * s, 0.18f, 0.0f, ctex, lt, 0.0f, 0.0f);
                 }
                 break;
+            }
             case PROP_BARREL:
                 emit_gpu_box(pr->x, pr->y, wz + 0.25f * s, 0.38f * s, 0.38f * s, 0.50f * s, 0.3f, 0.0f, (float)TEX_CARGO_HULL, lt, 0.0f, 1.0f);
                 emit_gpu_box(pr->x, pr->y, wz + 0.25f * s, 0.41f * s, 0.41f * s, 0.09f * s, 0.3f, 0.0f, (float)TEX_GUN_GOLD, 1.0f, 0.1f, 0.0f);
@@ -214,82 +202,35 @@ static void build_gpu_frame_data(const GameState *g) {
         emit_gpu_box(cr->x + cy * 0.22f, cr->y + sy * 0.22f, cr->z + 0.18f, 0.07f, 0.43f, 0.35f, 0.3f, 0.0f, (float)TEX_GUN_METAL, 1.0f, 0.0f, 0.0f);
         emit_gpu_box(cr->x - sy * 0.21f, cr->y + cy * 0.21f, cr->z + 0.24f, 0.12f, 0.05f, 0.11f, 0.3f, 0.0f, (float)TEX_GUN_GOLD, 1.0f, 0.9f, 3.0f);
         emit_gpu_box(cr->x, cr->y, cr->z + 0.37f + cr->open_anim * 0.14f, 0.60f, 0.44f, 0.10f, 0.3f, -cr->open_anim * 1.15f, (float)TEX_CHEST_LID, 1.0f, 0.22f, 0.0f);
-        if (!cr->opened || cr->beam_t > 0.0f) {
-            float tm = (cr->rarity >= RARITY_LEGENDARY) ? 3.0f : ((cr->rarity == RARITY_EPIC) ? 2.0f : 4.0f);
-            for (int k = 0; k < 8; k++) {
-                float ph = fmodf(g->battle_time * 1.1f + (float)k * 0.125f, 1.0f);
-                float a = g->battle_time * 2.8f + (float)k * (FL_TAU / 8.0f);
-                float rr = 0.26f * (1.0f - ph * 0.55f);
-                float sz = 0.075f * (1.0f - ph * 0.5f);
-                emit_gpu_box(cr->x + cosf(a) * rr, cr->y + sinf(a) * rr, cr->z + 0.44f + ph * 1.65f,
-                             sz, sz, sz * 1.4f, a, ph * 1.2f, (float)TEX_GUN_GOLD, 1.0f, 2.2f * (1.0f - ph * 0.5f), tm);
-            }
-        }
     }
 
     /* 3. Weapon-Grade Sculpted Vehicles: 18-Part Heavy WWII Tanks & 16-Part Scout Jeeps! */
-    for (int i = 0; i < g->vehicle_count; i++) {
-        const Vehicle *veh = &g->vehicles[i];
-        if (!veh->active) continue;
-        if (g->screen == SCREEN_PLAYING && g->player.vehicle_idx == i) continue;
-        float dx = veh->x - cam_x, dy = veh->y - cam_y;
-        if (dx * dx + dy * dy > max_d2) continue;
-        float lt = (float)map_at(&g->map, (int)veh->x, (int)veh->y)->light * (1.0f / 255.0f);
-        float cy = cosf(veh->yaw), sy = sinf(veh->yaw);
-        if (veh->kind == VEH_TANK) {
-            /* Articulated Treads + Armored Side Skirts + 4 Roadwheel Bogies per side */
-            emit_gpu_box(veh->x - sy * 0.68f, veh->y + cy * 0.68f, veh->z + 0.23f, 2.60f, 0.42f, 0.44f, veh->yaw, 0.0f, (float)TEX_TANK_TREAD, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x + sy * 0.68f, veh->y - cy * 0.68f, veh->z + 0.23f, 2.60f, 0.42f, 0.44f, veh->yaw, 0.0f, (float)TEX_TANK_TREAD, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x - sy * 0.78f, veh->y + cy * 0.78f, veh->z + 0.42f, 2.48f, 0.10f, 0.24f, veh->yaw, 0.0f, (float)TEX_TANK_ARMOR, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x + sy * 0.78f, veh->y - cy * 0.78f, veh->z + 0.42f, 2.48f, 0.10f, 0.24f, veh->yaw, 0.0f, (float)TEX_TANK_ARMOR, lt, 0.0f, 0.0f);
-            /* Main Armored Hull + Sloped Front Glacis + Rear Engine Deck + Glowing Exhaust Louvers */
-            emit_gpu_box(veh->x, veh->y, veh->z + 0.48f, 2.32f, 1.24f, 0.44f, veh->yaw, 0.0f, (float)TEX_TANK_ARMOR, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x + cy * 1.18f, veh->y + sy * 1.18f, veh->z + 0.42f, 0.56f, 1.20f, 0.34f, veh->yaw, 0.38f, (float)TEX_TANK_ARMOR, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x - cy * 0.85f, veh->y - sy * 0.85f, veh->z + 0.72f, 0.62f, 0.96f, 0.09f, veh->yaw, 0.0f, (float)TEX_GUN_METAL, lt, 0.0f, 0.0f);
-            /* Twin Glowing Front Headlights */
-            emit_gpu_box(veh->x + cy * 1.32f - sy * 0.46f, veh->y + sy * 1.32f + cy * 0.46f, veh->z + 0.56f, 0.12f, 0.14f, 0.14f, veh->yaw, 0.0f, (float)TEX_GUN_GOLD, 1.0f, 1.8f + g->night_factor * 1.2f, 3.0f);
-            emit_gpu_box(veh->x + cy * 1.32f + sy * 0.46f, veh->y + sy * 1.32f - cy * 0.46f, veh->z + 0.56f, 0.12f, 0.14f, 0.14f, veh->yaw, 0.0f, (float)TEX_GUN_GOLD, 1.0f, 1.8f + g->night_factor * 1.2f, 3.0f);
-            /* Rotating Turret + Rear Bustle + Commander Cupola + Mantlet + Stepped 88mm Barrel + Muzzle Brake */
-            float tcy = cosf(veh->turret_yaw), tsy = sinf(veh->turret_yaw);
-            emit_gpu_box(veh->x, veh->y, veh->z + 0.88f, 1.18f, 0.96f, 0.42f, veh->turret_yaw, 0.0f, (float)TEX_TANK_ARMOR, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x - tcy * 0.62f, veh->y - tsy * 0.62f, veh->z + 0.90f, 0.34f, 0.78f, 0.32f, veh->turret_yaw, 0.0f, (float)TEX_TANK_ARMOR, lt * 0.92f, 0.0f, 0.0f);
-            emit_gpu_box(veh->x - tcy * 0.15f - tsy * 0.22f, veh->y - tsy * 0.15f + tcy * 0.22f, veh->z + 1.14f, 0.34f, 0.34f, 0.16f, veh->turret_yaw, 0.0f, (float)TEX_HELMET_STEEL, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x + tcy * 0.60f, veh->y + tsy * 0.60f, veh->z + 0.88f, 0.24f, 0.56f, 0.26f, veh->turret_yaw, 0.0f, (float)TEX_GUN_METAL, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x + tcy * 1.24f, veh->y + tsy * 1.24f, veh->z + 0.89f, 1.48f, 0.13f, 0.13f, veh->turret_yaw, 0.0f, (float)TEX_GUN_METAL, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x + tcy * 2.02f, veh->y + tsy * 2.02f, veh->z + 0.89f, 0.22f, 0.19f, 0.18f, veh->turret_yaw, 0.0f, (float)TEX_GUN_METAL, lt, veh->mg_flash_t > 0.0f ? 2.5f : 0.0f, 0.0f);
-        } else {
-            /* Sculpted WWII Scout Jeep: Chassis + Bumper + Hood + Slatted Grille + Headlights + Windshield + Rollbar + Spare Tire + 4 Wheels */
-            emit_gpu_box(veh->x, veh->y, veh->z + 0.34f, 1.86f, 0.96f, 0.30f, veh->yaw, 0.0f, (float)TEX_JEEP_BODY, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x + cy * 1.00f, veh->y + sy * 1.00f, veh->z + 0.28f, 0.10f, 1.02f, 0.12f, veh->yaw, 0.0f, (float)TEX_GUN_METAL, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x + cy * 0.52f, veh->y + sy * 0.52f, veh->z + 0.54f, 0.80f, 0.78f, 0.24f, veh->yaw, 0.0f, (float)TEX_JEEP_BODY, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x + cy * 0.95f, veh->y + sy * 0.95f, veh->z + 0.48f, 0.09f, 0.76f, 0.28f, veh->yaw, 0.0f, (float)TEX_JEEP_GRILLE, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x + cy * 0.98f - sy * 0.30f, veh->y + sy * 0.98f + cy * 0.30f, veh->z + 0.52f, 0.09f, 0.12f, 0.12f, veh->yaw, 0.0f, (float)TEX_GUN_GOLD, 1.0f, 1.5f + g->night_factor * 1.4f, 3.0f);
-            emit_gpu_box(veh->x + cy * 0.98f + sy * 0.30f, veh->y + sy * 0.98f - cy * 0.30f, veh->z + 0.52f, 0.09f, 0.12f, 0.12f, veh->yaw, 0.0f, (float)TEX_GUN_GOLD, 1.0f, 1.5f + g->night_factor * 1.4f, 3.0f);
-            /* Windshield Frame + Seats + Rear Spare Tire */
-            emit_gpu_box(veh->x + cy * 0.14f, veh->y + sy * 0.14f, veh->z + 0.86f, 0.07f, 0.84f, 0.34f, veh->yaw, -0.18f, (float)TEX_OASIS_WATER, 1.0f, 0.15f, 4.0f);
-            emit_gpu_box(veh->x + cy * 0.14f, veh->y + sy * 0.14f, veh->z + 1.04f, 0.08f, 0.88f, 0.07f, veh->yaw, 0.0f, (float)TEX_JEEP_BODY, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x - cy * 0.35f, veh->y - sy * 0.35f, veh->z + 0.54f, 0.36f, 0.82f, 0.34f, veh->yaw, 0.0f, (float)TEX_JEEP_INTERIOR, lt, 0.0f, 0.0f);
-            emit_gpu_box(veh->x - cy * 0.96f, veh->y - sy * 0.96f, veh->z + 0.52f, 0.16f, 0.40f, 0.40f, veh->yaw, 0.0f, (float)TEX_JEEP_TIRE, lt, 0.0f, 0.0f);
-            const float wx_o[4] = {0.62f, 0.62f, -0.60f, -0.60f};
-            const float wy_o[4] = {-0.50f, 0.50f, -0.50f, 0.50f};
-            for (int w = 0; w < 4; w++) {
-                float px = veh->x + cy * wx_o[w] - sy * wy_o[w];
-                float py = veh->y + sy * wx_o[w] + cy * wy_o[w];
-                emit_gpu_box(px, py, veh->z + 0.22f, 0.42f, 0.18f, 0.42f, veh->yaw, 0.0f, (float)TEX_JEEP_TIRE, lt, 0.0f, 0.0f);
-            }
+    if(g->map.id!=MAP_FORTRESS){
+        for(int y=16;y<84;y+=6){
+            emit_gpu_box(45.4f,y+3,2.22f,.07f,6,.07f,0,0,map_theme_base(g->map.id)+7,.8f,0,0);
+            emit_gpu_box(48.6f,y+3,2.22f,.07f,6,.07f,0,0,map_theme_base(g->map.id)+7,.8f,0,0);
         }
     }
-
-    /* Overhead Rusted Iron Ceiling Pipes inside IX Fort Concrete Bunker Corridors (Ref #3!) */
     if (g->map.id == MAP_FORTRESS) {
-        for (int y = 72; y <= 98; y += 4) {
-            emit_gpu_box(55.4f, (float)y + 2.0f, 2.08f, 0.11f, 4.0f, 0.11f, 0.0f, 0.0f, (float)TEX_BUNKER_CONC, 0.72f, 0.0f, 0.0f);
-            emit_gpu_box(57.6f, (float)y + 2.0f, 2.08f, 0.11f, 4.0f, 0.11f, 0.0f, 0.0f, (float)TEX_BUNKER_CONC, 0.72f, 0.0f, 0.0f);
-            emit_gpu_box(59.2f, (float)y + 2.0f, 2.04f, 0.10f, 4.0f, 0.10f, 0.0f, 0.0f, (float)TEX_TANK_ARMOR, 0.85f, 0.0f, 0.0f);
+        /* Overhead twin rusted steel ceiling pipes down ALL tight maintenance corridors! */
+        for (int y = 68; y <= 98; y += 4) {
+            emit_gpu_box(55.4f, (float)y + 2.0f, 2.22f, 0.11f, 4.0f, 0.11f, 0.0f, 0.0f, (float)TEX_TANK_ARMOR, 0.82f, 0.0f, 0.0f);
+            emit_gpu_box(57.6f, (float)y + 2.0f, 2.22f, 0.11f, 4.0f, 0.11f, 0.0f, 0.0f, (float)TEX_TANK_ARMOR, 0.82f, 0.0f, 0.0f);
         }
-        for (int y = 30; y <= 42; y += 4) {
-            emit_gpu_box(55.4f, (float)y + 2.0f, 2.08f, 0.11f, 4.0f, 0.11f, 0.0f, 0.0f, (float)TEX_BUNKER_CONC, 0.72f, 0.0f, 0.0f);
-            emit_gpu_box(57.6f, (float)y + 2.0f, 2.08f, 0.11f, 4.0f, 0.11f, 0.0f, 0.0f, (float)TEX_BUNKER_CONC, 0.72f, 0.0f, 0.0f);
+        for (int y = 24; y <= 94; y += 6) {
+            emit_gpu_box(26.5f, (float)y + 3.0f, 2.22f, 0.11f, 6.0f, 0.11f, 0.0f, 0.0f, (float)TEX_TANK_ARMOR, 0.78f, 0.0f, 0.0f);
+            emit_gpu_box(85.5f, (float)y + 3.0f, 2.22f, 0.11f, 6.0f, 0.11f, 0.0f, 0.0f, (float)TEX_TANK_ARMOR, 0.78f, 0.0f, 0.0f);
+        }
+        /* Catwalk steel safety railings in the 2-Story Turbine Generator Hall (Ref #3!) */
+        const int galleries[2][2] = {{44,53},{59,62}};
+        for (int side = 0; side < 2; side++) {
+            float x = side ? 66.95f : 46.05f;
+            for (int k = 0; k < 2; k++) {
+                float y0 = (float)galleries[k][0], y1 = (float)galleries[k][1] + 1.0f;
+                emit_gpu_box(x, (y0+y1)*0.5f, 1.72f, 0.06f, y1-y0, 0.06f, 0,0, TEX_MAINT_GRATE, 0.88f,0,0);
+                for (float y = y0; y <= y1; y += 2.0f)
+                    emit_gpu_box(x,y,1.36f,0.06f,0.06f,0.72f,0,0,TEX_MAINT_GRATE,0.88f,0,0);
+            }
         }
     }
 
@@ -348,15 +289,6 @@ static void build_gpu_frame_data(const GameState *g) {
     }
 
     /* Remote P2P Friends */
-    for (int i = 0; i < MAX_REMOTE; i++) {
-        const RemotePlayer *rp = &g->remote_players[i];
-        if (!rp->active) continue;
-        float spr_id = (rp->side == SIDE_ATTACKER) ? (float)TEX_SPR_GER : (float)TEX_SPR_POL;
-        emit_gpu_sprite(rp->x, rp->y, rp->z + 0.58f, 1.05f, 1.14f, spr_id, 1.0f, 0.0f);
-        if (rp->firing) emit_gpu_sprite(rp->x, rp->y, rp->z + 0.72f, 0.52f, 0.52f, (float)TEX_SPR_FLASH, 1.0f, 1.0f);
-    }
-
-    /* 5. DOOM Fallen Soldier Corpses, Brick Debris, Gadgets, Drops, Planes, Stuka, Convoy, 4-Frame Pixel Explosions & Smoke! */
     for (int i = 0; i < MAX_RAGDOLLS; i++) {
         const Ragdoll *rg = &g->ragdolls[i];
         if (!rg->active) continue;
@@ -380,23 +312,6 @@ static void build_gpu_frame_data(const GameState *g) {
         if (!sd->active) continue;
         emit_gpu_box(sd->x, sd->y, sd->z + 0.38f, 0.86f, 0.86f, 0.76f, sd->sway_t * 0.2f, 0.0f, (float)TEX_CHEST_LEGEND, 1.0f, 0.5f, 0.0f);
         emit_gpu_box(sd->x, sd->y, sd->z + 2.35f, 2.8f, 2.8f, 0.45f, 0.0f, 0.0f, (float)TEX_SOBORAS_STONE, 1.0f, 0.15f, 0.0f);
-    }
-    for (int i = 0; i < MAX_PLANES; i++) {
-        const SkyPlane *sp = &g->planes[i];
-        if (!sp->active) continue;
-        emit_gpu_box(sp->x, sp->y, sp->z, 3.8f, 0.55f, 0.50f, sp->yaw, 0.0f, (float)TEX_TANK_ARMOR, 1.0f, 0.0f, 0.0f);
-        emit_gpu_box(sp->x, sp->y, sp->z, 1.1f, 4.90f, 0.16f, sp->yaw, 0.0f, (float)TEX_TANK_ARMOR, 1.0f, 0.0f, 0.0f);
-    }
-    if (g->stuka.active) {
-        const StukaEvent *st = &g->stuka;
-        float pt = (st->vz < 0.0f) ? 0.36f : -0.30f;
-        emit_gpu_box(st->x, st->y, st->z, 4.4f, 0.68f, 0.64f, st->yaw, pt, (float)TEX_TANK_ARMOR, 1.0f, 0.2f, 0.0f);
-        emit_gpu_box(st->x, st->y, st->z, 1.2f, 6.20f, 0.18f, st->yaw, pt, (float)TEX_TANK_ARMOR, 1.0f, 0.2f, 0.0f);
-    }
-    if (g->convoy.active) {
-        const ArmoredConvoy *cv = &g->convoy;
-        emit_gpu_box(cv->x, cv->y, cv->z + 0.46f, 2.96f, 1.36f, 0.68f, cv->yaw, 0.0f, (float)TEX_TANK_ARMOR, 1.0f, 0.1f, 1.0f);
-        emit_gpu_box(cv->x, cv->y, cv->z + 0.94f, 0.96f, 0.84f, 0.40f, cv->yaw, 0.0f, (float)TEX_GUN_METAL, 1.0f, cv->flash_t > 0.0f ? 2.0f : 0.0f, 0.0f);
     }
     for (int i = 0; i < MAX_ROCKETS; i++) {
         const Rocket *rk = &g->rockets[i];
@@ -453,10 +368,16 @@ static void build_gpu_frame_data(const GameState *g) {
     for (int i = 0; i < MAX_TRACERS; i++) {
         const Tracer *tr = &g->tracers[i];
         if (!tr->active) continue;
-        float mx = (tr->x0 + tr->x1) * 0.5f, my = (tr->y0 + tr->y1) * 0.5f, mz = (tr->z0 + tr->z1) * 0.5f;
-        float dx = tr->x1 - tr->x0, dy = tr->y1 - tr->y0;
-        float len = fminf(sqrtf(dx * dx + dy * dy), 18.0f);
-        emit_gpu_box(mx, my, mz, len, 0.035f, 0.035f, atan2f(dy, dx), 0.0f, (float)TEX_GUN_GOLD, 1.0f, 2.8f, 3.0f);
+        float dx = tr->x1 - tr->x0, dy = tr->y1 - tr->y0, dz = tr->z1 - tr->z0;
+        float full_len = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (full_len < 0.01f) continue;
+        /* A short moving streak follows the actual 3D shot, never a room-wide beam. */
+        float len = fminf(full_len, 1.25f);
+        float travel = fl_clampf(1.0f - tr->life / 0.10f, 0.0f, 1.0f);
+        float t = (len * 0.5f + travel * (full_len - len)) / full_len;
+        float mx = tr->x0 + dx * t, my = tr->y0 + dy * t, mz = tr->z0 + dz * t;
+        if ((mx-cam_x)*(mx-cam_x)+(my-cam_y)*(my-cam_y) < 0.45f*0.45f) continue;
+        emit_gpu_box(mx, my, mz, len, 0.012f, 0.012f, atan2f(dy, dx), -atan2f(dz, sqrtf(dx*dx+dy*dy)), (float)TEX_GUN_GOLD, 1.0f, 1.2f, 3.0f);
     }
 }
 
@@ -662,6 +583,7 @@ uint32_t *web_get_tex_rgba(int idx) {
     return g_tex_tmp;
 }
 WASM_EXPORT("web_get_map_rev") uint32_t web_get_map_rev(void) { return g_game ? g_game->map_rev : 0u; }
+WASM_EXPORT("web_get_map_id") int web_get_map_id(void) { return g_game ? (int)g_game->map.id : 0; }
 WASM_EXPORT("web_get_map_w")   int      web_get_map_w(void)   { return g_game ? g_game->map.width : 0; }
 WASM_EXPORT("web_get_map_h")   int      web_get_map_h(void)   { return g_game ? g_game->map.height : 0; }
 WASM_EXPORT("web_pack_map_grid")
@@ -693,25 +615,3 @@ WASM_EXPORT("web_get_gpu_sprites")      float *web_get_gpu_sprites(void)      { 
 WASM_EXPORT("web_get_gpu_sprite_count") int    web_get_gpu_sprite_count(void) { return g_gpu_sprite_count; }
 
 /* #10 Serverless Peer-to-Peer WebRTC Multiplayer Sync Exports */
-WASM_EXPORT("web_net_get_local")
-float *web_net_get_local(void) {
-    if (!g_game) return g_net_local;
-    g_net_local[0] = g_game->player.x;
-    g_net_local[1] = g_game->player.y;
-    g_net_local[2] = g_game->player.pos_z;
-    g_net_local[3] = g_game->player.yaw;
-    g_net_local[4] = (float)g_game->player.weapon;
-    g_net_local[5] = (g_game->player.flash_t > 0.0f) ? 1.0f : 0.0f;
-    g_net_local[6] = (float)g_game->cfg.player_side;
-    g_net_local[7] = g_game->player.hp;
-    return g_net_local;
-}
-WASM_EXPORT("web_net_set_remote")
-void web_net_set_remote(int slot, float x, float y, float z, float yaw, int weapon, int firing, int side) {
-    if (!g_game || slot < 0 || slot >= MAX_REMOTE) return;
-    RemotePlayer *rp = &g_game->remote_players[slot];
-    rp->active = true;
-    rp->x = x; rp->y = y; rp->z = z; rp->yaw = yaw;
-    rp->weapon = (uint8_t)weapon; rp->firing = (uint8_t)firing; rp->side = (uint8_t)side;
-    rp->hp = 100.0f; rp->timeout = 5.0f;
-}

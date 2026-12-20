@@ -177,8 +177,9 @@ def main():
     all_tiles = []
     for idx, sh in enumerate(sheets):
         # Sheet 3 (idx=2): opaque HUD/Portraits row 0, alpha sprites rows 1..3
-        # Sheets 4 & 5 (idx>=3): 100% alpha-keyed DOOM sprites (8-dir soldiers, props & 1P weapons)!
-        alpha_from = 1 if idx == 2 else (0 if idx >= 3 else 99)
+        # Sheets 4 & 5 (idx=3,4): 100% alpha-keyed DOOM sprites (8-dir soldiers, props & 1P weapons)
+        # Sheet 6 (idx=5): Maintenance Bunker opaque walls/ceil/floor rows 0..1, alpha props & centered weapons rows 2..3!
+        alpha_from = 1 if idx == 2 else (0 if idx in (3, 4) else (2 if idx == 5 else 99))
         print(f"Packing 4x4 native 128x128 sheet {idx+1}: {os.path.basename(sh)} (alpha_from_row={alpha_from})...")
         all_tiles.extend(extract_sheet_tiles(sh, alpha_rows_from=alpha_from))
 

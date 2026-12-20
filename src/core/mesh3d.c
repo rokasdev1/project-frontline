@@ -750,12 +750,15 @@ void mesh3d_draw_prop(const View3D *v, const MapProp *pr, float wz, uint32_t amb
 
     float s = pr->scale;
     switch (pr->kind) {
+        case PROP_PANEL:
+            draw_entity_box_tex(v,pr->x,pr->y,wz,0,0,0,.65f,.35f,.14f,.65f,0,pr->pad,pr->pad,pr->pad,ambient_shade,0,tz_c,false);
+            break;
         case PROP_CRATE:
             draw_ground_shadow(v, pr->x, pr->y, wz, 0.30f * s);
             draw_entity_box_tex(v, pr->x, pr->y, wz, 0.25f, 0.0f, 0.0f, 0.22f * s, 0.24f * s, 0.24f * s, 0.22f * s, 0.0f,
-                                TEX_AMMO_CRATE, TEX_AMMO_CRATE, TEX_AMMO_CRATE, ambient_shade, 0, tz_c, false);
+                                pr->pad, pr->pad, pr->pad, ambient_shade, 0, tz_c, false);
             draw_entity_box_tex(v, pr->x, pr->y, wz, 0.25f, 0.0f, 0.0f, 0.45f * s, 0.26f * s, 0.26f * s, 0.03f * s, 0.0f,
-                                TEX_GUN_WOOD, TEX_GUN_WOOD, TEX_GUN_WOOD, ambient_shade, 0, tz_c, false);
+                                pr->pad, pr->pad, pr->pad, ambient_shade, 0, tz_c, false);
             break;
 
         case PROP_BARREL:
@@ -766,19 +769,15 @@ void mesh3d_draw_prop(const View3D *v, const MapProp *pr, float wz, uint32_t amb
                                 TEX_GUN_GOLD, TEX_GUN_GOLD, TEX_GUN_GOLD, 250, 0, tz_c, true);
             break;
 
+        case PROP_CEILLAMP:{
+            float z=(float)pr->pad/32;
+            draw_entity_cyl(v,pr->x,pr->y,z-.55f,z,.018f,.018f,0,fl_rgb(45,48,43),180,0,tz_c,false);
+            draw_entity_cyl(v,pr->x,pr->y,z-.65f,z-.5f,.22f,.06f,0,fl_rgb(110,112,96),180,0,tz_c,false);
+            draw_entity_cyl(v,pr->x,pr->y,z-.67f,z-.65f,.15f,.15f,0,fl_rgb(232,218,170),256,0,tz_c,false);
+            break;}
         case PROP_LAMP:
-            /* Ornate Kaunas Cast-Iron Street Lamp with multi-pane glowing lantern */
-            draw_ground_shadow(v, pr->x, pr->y, wz, 0.18f);
-            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f, 0.0f, 0.0f, 0.16f, 0.10f, 0.10f, 0.16f, 0.0f,
-                                TEX_GUN_METAL, TEX_GUN_METAL, TEX_GUN_METAL, ambient_shade, 0, tz_c, true);
-            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f, 0.0f, 0.0f, 0.90f, 0.042f, 0.042f, 0.62f, 0.0f,
-                                TEX_GUN_METAL, TEX_GUN_METAL, TEX_GUN_METAL, ambient_shade, 0, tz_c, true);
-            draw_entity_box(v, pr->x, pr->y, wz, 0.0f, 0.0f, 0.0f, 1.60f, 0.095f, 0.095f, 0.11f, 0.0f,
-                            fl_rgb(255, 232, 162), 256, 0, tz_c);
-            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f, 0.0f, 0.0f, 1.74f, 0.13f, 0.13f, 0.035f, 0.0f,
-                                TEX_COPPER_DOME, TEX_COPPER_DOME, TEX_COPPER_DOME, ambient_shade, 0, tz_c, true);
+            draw_entity_box(v,pr->x,pr->y,wz,0,0,0,1.96f,.07f,.07f,.13f,0,fl_rgb(238,71,41),256,0,tz_c);
             break;
-
         case PROP_TREE: {
             /* Textured Kaunas Linden Tree: furrowed bark trunk + 9 layered leafy foliage micro-boxes! */
             draw_ground_shadow(v, pr->x, pr->y, wz, 0.62f * s);

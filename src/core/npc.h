@@ -73,7 +73,7 @@ void npc_update_all(struct GameState *g, float dt);
 
 int  npc_raycast_hit(const NpcPool *pool, float x0, float y0, float dx, float dy,
                      float max_dist, Side ignore_side, int ignore_idx,
-                     float *out_dist, bool *out_headshot, float aim_pitch);
+                     float *out_dist, bool *out_headshot, float aim_pitch, float shooter_z);
 
 void npc_apply_damage(struct GameState *g, int idx, float dmg, float from_x, float from_y, bool by_player, bool headshot);
 

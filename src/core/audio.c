@@ -1,40 +1,6 @@
 #include "audio.h"
-#include "bgm_data.h"
 #include <stdlib.h>
 #include <string.h>
-
-static const int16_t IMA_STEP[89] = {
-    7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,
-    50,55,60,66,73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,
-    337,371,408,449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,2066,
-    2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,7845,8630,9493,10442,11487,12635,13899,
-    15289,16818,18500,20350,22385,24623,27086,29794,32767
-};
-static const int8_t IMA_INDEX[16] = {-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8};
-
-static float bgm_decode_next(AudioEngine *ae) {
-    if (ae->bgm_sample_idx >= (uint32_t)BGM_NUM_SAMPLES) {
-        ae->bgm_sample_idx = 0;
-        ae->bgm_pred = 0;
-        ae->bgm_step_idx = 0;
-    }
-    uint32_t si = ae->bgm_sample_idx++;
-    uint8_t byte = BGM_ADPCM_DATA[si >> 1];
-    uint8_t nib = (si & 1u) ? (byte >> 4) : (byte & 0x0Fu);
-    int32_t step = IMA_STEP[ae->bgm_step_idx];
-    int32_t diff = step >> 3;
-    if (nib & 4) diff += step;
-    if (nib & 2) diff += step >> 1;
-    if (nib & 1) diff += step >> 2;
-    if (nib & 8) ae->bgm_pred -= diff;
-    else         ae->bgm_pred += diff;
-    if (ae->bgm_pred > 32767) ae->bgm_pred = 32767;
-    else if (ae->bgm_pred < -32768) ae->bgm_pred = -32768;
-    ae->bgm_step_idx += IMA_INDEX[nib];
-    if (ae->bgm_step_idx < 0) ae->bgm_step_idx = 0;
-    else if (ae->bgm_step_idx > 88) ae->bgm_step_idx = 88;
-    return (float)ae->bgm_pred * (1.0f / 32768.0f);
-}
 
 static float synth_noise(Rng *r) { return rng_f01(r) * 2.0f - 1.0f; }
 
@@ -701,24 +667,20 @@ void audio_mix(AudioEngine *ae, int16_t *out_stereo, int num_frames) {
         return;
     }
 
-    const float bgm_step = (float)BGM_SAMPLE_RATE / (float)AUDIO_SAMPLE_RATE;
 
     for (int f = 0; f < num_frames; f++) {
         float mix_l = 0.0f;
         float mix_r = 0.0f;
 
-        if (mvol > 0.001f) {
-            ae->bgm_frac += bgm_step;
-            while (ae->bgm_frac >= 1.0f) {
-                ae->bgm_frac -= 1.0f;
-                ae->bgm_prev_s = ae->bgm_curr_s;
-                ae->bgm_curr_s = bgm_decode_next(ae);
-            }
-            float raw_bgm = ae->bgm_prev_s + (ae->bgm_curr_s - ae->bgm_prev_s) * ae->bgm_frac;
-            ae->bgm_lp += (raw_bgm - ae->bgm_lp) * 0.68f;
-            float bm = ae->bgm_lp * mvol * 0.60f;
-            mix_l += bm;
-            mix_r += bm;
+        if(mvol>0.001f){
+          // Deterministic industrial drone and slow four-note pulse: no sampled music payload.
+          uint32_t n=ae->bgm_sample_idx++;
+          float t=(float)(n%(AUDIO_SAMPLE_RATE*16))/(float)AUDIO_SAMPLE_RATE;
+          static const float notes[4]={55.0f,65.406f,49.0f,58.27f};
+          float beat=fmodf(t,4.0f),hz=notes[((int)t/4)&3];
+          float drone=sinf(FL_TAU*55*t)*.018f+sinf(FL_TAU*82.5f*t)*.009f;
+          float pulse=sinf(FL_TAU*hz*t)*expf(-beat*1.6f)*.032f;
+          float bm=(drone+pulse)*mvol*master;mix_l+=bm;mix_r+=bm;
         }
 
         if (ae->ambient_enabled && master > 0.001f) {
