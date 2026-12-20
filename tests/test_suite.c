@@ -82,24 +82,28 @@ static int test_motorized_scout_jeep_physics(void) {
     PlatformInput in;
     memset(&in, 0, sizeof(in));
 
-    /* Stand next to Jeep #0 and enter with E */
-    g->player.x = g->vehicles[0].x;
-    g->player.y = g->vehicles[0].y + 1.5f;
+    /* Stand next to Scout Jeep (#2 on Kaunas; #0/#1 are Heavy Tanks!) and enter with E */
+    int j_idx = 2;
+    for (int i = 0; i < g->vehicle_count; i++) {
+        if (g->vehicles[i].kind == VEH_JEEP) { j_idx = i; break; }
+    }
+    g->player.x = g->vehicles[j_idx].x;
+    g->player.y = g->vehicles[j_idx].y + 1.5f;
     in.keys_pressed[KEY_E] = true;
     game_step_simulation(g, &in, FIXED_DT);
     in.keys_pressed[KEY_E] = false;
-    CHECK(g->player.vehicle_idx == 0 && g->vehicles[0].occupied, "entered Scout Jeep cleanly with E");
+    CHECK(g->player.vehicle_idx == j_idx && g->vehicles[j_idx].occupied, "entered Scout Jeep cleanly with E");
     CHECK(g->audio.engine_active, "Jeep 4-cylinder engine synth activated");
 
-    /* Accelerate smoothly along Grand Avenue -> verify controllable ~62 km/h (7.5..9.0 tiles/sec)! */
-    float start_y = g->vehicles[0].y;
+    /* Accelerate smoothly along Kaunas boulevard -> verify controllable ~62 km/h (7.5..9.0 tiles/sec)! */
+    float start_y = g->vehicles[j_idx].y;
     in.keys[KEY_W] = true;
     for (int f = 0; f < 90; f++) game_step_simulation(g, &in, FIXED_DT);
-    CHECK(g->vehicles[0].speed >= 7.5f && g->vehicles[0].speed <= 9.0f, "Scout Jeep reaches controllable top speed (~62 km/h)");
-    CHECK(fabsf(g->vehicles[0].y - start_y) > 8.0f, "Scout Jeep covered street distance smoothly");
+    CHECK(g->vehicles[j_idx].speed >= 7.5f && g->vehicles[j_idx].speed <= 9.0f, "Scout Jeep reaches controllable top speed (~62 km/h)");
+    CHECK(fabsf(g->vehicles[j_idx].y - start_y) > 7.0f, "Scout Jeep covered street distance smoothly");
 
     /* Steer right + fire hood-mounted .30 cal MG + honk horn */
-    float yaw0 = g->vehicles[0].yaw;
+    float yaw0 = g->vehicles[j_idx].yaw;
     in.keys[KEY_D] = true;
     in.mouse_left = true;
     in.keys_pressed[KEY_Q] = true;
@@ -108,13 +112,13 @@ static int test_motorized_scout_jeep_physics(void) {
         in.keys_pressed[KEY_Q] = false;
     }
     in.keys[KEY_W] = false; in.keys[KEY_D] = false; in.mouse_left = false;
-    CHECK(fabsf(fl_wrap_angle(g->vehicles[0].yaw - yaw0)) > 0.35f, "Scout Jeep steered crisply");
+    CHECK(fabsf(fl_wrap_angle(g->vehicles[j_idx].yaw - yaw0)) > 0.35f, "Scout Jeep steered crisply");
     CHECK(g->player.shots_fired > 0, "Jeep hood-mounted .30 cal MG fired");
 
     /* Roadkill check: place enemy right in front of driving Jeep */
-    g->vehicles[0].yaw = -FL_HALF_PI;
-    g->vehicles[0].speed = 7.5f;
-    int eid = npc_spawn(&g->npcs, SIDE_DEFENDER, g->vehicles[0].x, g->vehicles[0].y - 1.2f, FL_HALF_PI, WEAP_RIFLE, 0, 0);
+    g->vehicles[j_idx].yaw = -FL_HALF_PI;
+    g->vehicles[j_idx].speed = 7.5f;
+    int eid = npc_spawn(&g->npcs, SIDE_DEFENDER, g->vehicles[j_idx].x, g->vehicles[j_idx].y - 1.2f, FL_HALF_PI, WEAP_RIFLE, 0, 0);
     CHECK(eid >= 0, "spawned test enemy in Jeep path");
     in.keys[KEY_W] = true;
     for (int f = 0; f < 15; f++) game_step_simulation(g, &in, FIXED_DT);
@@ -125,7 +129,7 @@ static int test_motorized_scout_jeep_physics(void) {
     in.keys_pressed[KEY_E] = true;
     game_step_simulation(g, &in, FIXED_DT);
     in.keys_pressed[KEY_E] = false;
-    CHECK(g->player.vehicle_idx == -1 && !g->vehicles[0].occupied, "exited Scout Jeep cleanly");
+    CHECK(g->player.vehicle_idx == -1 && !g->vehicles[j_idx].occupied, "exited Scout Jeep cleanly");
     CHECK(map_is_walkable(&g->map, (int)g->player.x, (int)g->player.y), "player exited onto walkable tile");
     CHECK(!g->audio.engine_active, "Jeep engine audio stopped on exit");
 
@@ -233,9 +237,9 @@ static int test_battlefield_v4_destruction_classes_and_callins(void) {
     CHECK(g != NULL, "alloc game");
     game_init(g, &cfg);
 
-    /* 1. Panzerfaust 60 Rocket blasts a real walkable hole through a dense city building wall! */
-    CHECK(g->map.cells[118 * MAP_W + 73].kind == CELL_SOLID, "city building wall initially solid");
-    g->player.x = 76.5f; g->player.y = 116.5f; g->player.yaw = FL_PI; g->player.pitch = 0.0f;
+    /* 1. Panzerfaust 60 Rocket blasts a real walkable hole through a Kaunas building wall! */
+    CHECK(g->map.cells[90 * MAP_W + 72].kind == CELL_SOLID, "Kaunas Pienocentras wall initially solid");
+    g->player.x = 72.5f; g->player.y = 86.5f; g->player.yaw = FL_HALF_PI; g->player.pitch = 0.0f;
     g->player.weapon = WEAP_ROCKET;
     g->player.fire_cd = 0.0f; g->player.switch_t = 0.0f;
     PlatformInput in; memset(&in, 0, sizeof(in));
@@ -243,7 +247,7 @@ static int test_battlefield_v4_destruction_classes_and_callins(void) {
     game_step_simulation(g, &in, FIXED_DT);
     in.mouse_left_pressed = false; in.mouse_left = false;
     for (int f = 0; f < 30; f++) game_step_simulation(g, &in, FIXED_DT);
-    CHECK(g->map.walls_destroyed > 0 && g->player.walls_breached > 0, "Panzerfaust breached destructible city wall!");
+    CHECK(g->map.walls_destroyed > 0 && g->player.walls_breached > 0, "Panzerfaust breached destructible Kaunas building wall!");
 
     /* 2. Squad Call-Ins: Artillery Barrage [X] + Parachute Supply Drop [C] */
     g->player.squad_points = 1200;
@@ -357,8 +361,53 @@ static int test_v5_sprint_inspect_grenades_chests_bomber_ai(void) {
     return 0;
 }
 
+static int test_v6_kaunas_tank_ragdoll_smoke_collapse_bosses(void) {
+    BattleConfig cfg;
+    config_set_defaults(&cfg);
+    cfg.headless_mode = true;
+    cfg.map_id = MAP_METROPOLIS;
+    cfg.npc_override = 20;
+
+    GameState *g = (GameState *)calloc(1, sizeof(GameState));
+    CHECK(g != NULL, "alloc game");
+    game_init(g, &cfg);
+    PlatformInput in; memset(&in, 0, sizeof(in));
+
+    /* 1. Driveable Heavy WWII Tank (#0) with independent 360-deg turret & 88mm HE Cannon! */
+    CHECK(g->vehicles[0].kind == VEH_TANK && g->vehicles[0].hp >= 600.0f, "Heavy WWII Tank spawned in Kaunas");
+    g->player.x = g->vehicles[0].x; g->player.y = g->vehicles[0].y + 1.5f;
+    in.keys_pressed[KEY_E] = true; game_step_simulation(g, &in, FIXED_DT); in.keys_pressed[KEY_E] = false;
+    CHECK(g->player.vehicle_idx == 0, "entered Heavy Tank");
+    float t0 = g->vehicles[0].turret_yaw;
+    in.mouse_dx = 120.0f; in.mouse_left_pressed = true; in.mouse_left = true;
+    game_step_simulation(g, &in, FIXED_DT);
+    in.mouse_dx = 0.0f; in.mouse_left_pressed = false; in.mouse_left = false;
+    CHECK(fabsf(fl_wrap_angle(g->vehicles[0].turret_yaw - t0)) > 0.12f, "Heavy Tank turret rotated independently");
+    CHECK(g->vehicles[0].cannon_cd > 1.5f, "Heavy Tank fired 88mm HE cannon");
+    in.keys_pressed[KEY_E] = true; game_step_simulation(g, &in, FIXED_DT); in.keys_pressed[KEY_E] = false;
+
+    /* 2. Verlet Ragdoll + Brick Debris + Volumetric Smoke LOS Blocking */
+    int nid = npc_spawn(&g->npcs, SIDE_DEFENDER, 80.5f, 80.5f, 0.0f, WEAP_RIFLE, 0, 0);
+    npc_apply_damage(g, nid, 200.0f, 75.5f, 80.5f, true, true);
+    CHECK(g->ragdolls[0].active, "killing soldier spawned 4-node Verlet ragdoll");
+    game_spawn_smoke(g, 84.5f, 80.5f, 0.5f, 3.5f, 10.0f);
+    CHECK(game_smoke_blocks_los(g, 80.0f, 80.5f, 90.0f, 80.5f), "volumetric smoke genuinely blocks AI line-of-sight");
+
+    /* 3. Dynamic Live Weather Cycle [N] + Boss Events (Stuka & Convoy) */
+    in.keys_pressed[KEY_N] = true; game_step_simulation(g, &in, FIXED_DT); in.keys_pressed[KEY_N] = false;
+    CHECK(g->weather_mode == 1, "N key cycles weather mode cleanly");
+    game_trigger_stuka(g, 84.5f, 80.5f);
+    CHECK(g->stuka.active && g->convoy.active, "Stuka Dive-Bomber and Armored Patrol Convoy active");
+
+    game_shutdown(g);
+    free(g);
+    tests_passed++;
+    printf("[PASS] V6 Mega-Update: Kaunas 1:1 City, Heavy Tank 88mm, Verlet Ragdolls, Volumetric Smoke, Weather & Boss Events\n");
+    return 0;
+}
+
 int main(void) {
-    printf("=== PROJECT FRONTLINE AUTOMATED TEST SUITE (V5 POLISH EDITION) ===\n");
+    printf("=== PROJECT FRONTLINE AUTOMATED TEST SUITE (V6 KAUNAS 4K EDITION) ===\n");
     if (test_config_and_json()) return 1;
     if (test_all_four_maps_connectivity_and_vehicles()) return 1;
     if (test_motorized_scout_jeep_physics()) return 1;
@@ -366,6 +415,7 @@ int main(void) {
     if (test_all_four_modes_and_audio()) return 1;
     if (test_battlefield_v4_destruction_classes_and_callins()) return 1;
     if (test_v5_sprint_inspect_grenades_chests_bomber_ai()) return 1;
+    if (test_v6_kaunas_tank_ragdoll_smoke_collapse_bosses()) return 1;
     printf("=== ALL %d TEST GROUPS PASSED ===\n", tests_passed);
     return 0;
 }

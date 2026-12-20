@@ -105,6 +105,125 @@ void game_spawn_helmet(GameState *g, Side side, float x, float y, float z, float
     fh->spin = 0.0f; fh->life = 3.2f;
 }
 
+void game_spawn_ragdoll(GameState *g, Side side, bool is_bomber, float x, float y, float z,
+                        float from_x, float from_y, float impulse) {
+    Ragdoll *rg = &g->ragdolls[g->ragdoll_cursor];
+    g->ragdoll_cursor = (g->ragdoll_cursor + 1) % MAX_RAGDOLLS;
+    float dx = x - from_x, dy = y - from_y;
+    float d = sqrtf(dx * dx + dy * dy) + 0.01f;
+    float ix = (dx / d) * impulse * FIXED_DT;
+    float iy = (dy / d) * impulse * FIXED_DT;
+    float iz = fl_clampf(impulse * 0.42f, 1.4f, 5.4f) * FIXED_DT;
+    rg->active = true;
+    rg->side = (uint8_t)side;
+    rg->is_bomber = is_bomber ? 1 : 0;
+    rg->life = 9.0f;
+    const float zoffs[4] = { 0.42f, 0.68f, 0.90f, 0.08f };
+    for (int n = 0; n < 4; n++) {
+        float sc = (n == 2) ? 1.25f : ((n == 3) ? 0.55f : 1.0f);
+        rg->px[n] = x + rng_range(&g->rng, -0.05f, 0.05f);
+        rg->py[n] = y + rng_range(&g->rng, -0.05f, 0.05f);
+        rg->pz[n] = z + zoffs[n];
+        rg->ox[n] = rg->px[n] - ix * sc;
+        rg->oy[n] = rg->py[n] - iy * sc;
+        rg->oz[n] = rg->pz[n] - iz * sc;
+    }
+}
+
+void game_spawn_debris(GameState *g, uint8_t tex_id, float x, float y, float z,
+                       float vx, float vy, float vz, float sz) {
+    DebrisChunk *db = &g->debris[g->debris_cursor];
+    g->debris_cursor = (g->debris_cursor + 1) % MAX_DEBRIS;
+    db->active = true;
+    db->tex_id = tex_id;
+    db->x = x; db->y = y; db->z = z;
+    db->vx = vx; db->vy = vy; db->vz = vz;
+    db->rot = rng_range(&g->rng, 0.0f, FL_TAU);
+    db->vrot = rng_range(&g->rng, -9.0f, 9.0f);
+    db->size = sz;
+    db->life = rng_range(&g->rng, 3.5f, 7.0f);
+}
+
+void game_spawn_smoke(GameState *g, float x, float y, float z, float radius, float life) {
+    SmokeCloud *sm = &g->smokes[g->smoke_cursor];
+    g->smoke_cursor = (g->smoke_cursor + 1) % MAX_SMOKES;
+    sm->active = true;
+    sm->x = x; sm->y = y; sm->z = z;
+    sm->radius = radius;
+    sm->life = life;
+    sm->max_life = life;
+}
+
+bool game_smoke_blocks_los(const GameState *g, float x0, float y0, float x1, float y1) {
+    float dx = x1 - x0, dy = y1 - y0;
+    float len2 = dx * dx + dy * dy;
+    if (len2 < 1.0f) return false;
+    float inv_len2 = 1.0f / len2;
+    for (int i = 0; i < MAX_SMOKES; i++) {
+        const SmokeCloud *sm = &g->smokes[i];
+        if (!sm->active || sm->life < 1.2f) continue;
+        float t = fl_clampf(((sm->x - x0) * dx + (sm->y - y0) * dy) * inv_len2, 0.0f, 1.0f);
+        float px = x0 + dx * t - sm->x;
+        float py = y0 + dy * t - sm->y;
+        float r = sm->radius * 0.72f;
+        if (px * px + py * py < r * r) return true;
+    }
+    return false;
+}
+
+void game_trigger_stuka(GameState *g, float tx, float ty) {
+    StukaEvent *st = &g->stuka;
+    st->active = true;
+    st->target_x = fl_clampf(tx, 14.0f, (float)(g->map.width - 14));
+    st->target_y = fl_clampf(ty, 14.0f, (float)(g->map.height - 14));
+    st->yaw = 0.0f; /* Swoops straight East down Laisves Aleja! */
+    st->x = st->target_x - 46.0f;
+    st->y = st->target_y;
+    st->z = 22.0f;
+    st->vx = 24.0f;
+    st->vy = 0.0f;
+    st->vz = -8.5f;
+    st->bomb_dropped = false;
+    st->siren_cd = 0.0f;
+    audio_play_2d(&g->audio, SFX_STUKA_SIREN, 0.92f, 1.0f, 10);
+    set_banner(g, "WARNING: STUKA DIVE-BOMBER INBOUND!", 3.0f);
+    game_push_feed(g, "BOSS EVENT: STUKA SIREN OVERHEAD - TAKE COVER!", fl_rgb(255, 118, 72));
+}
+
+void game_spawn_ace_sniper(GameState *g) {
+    Side eside = (g->cfg.player_side == SIDE_ATTACKER) ? SIDE_DEFENDER : SIDE_ATTACKER;
+    int oi = (int)(rng_f01(&g->rng) * (float)g->map.obj_count);
+    if (oi >= g->map.obj_count) oi = g->map.obj_count - 1;
+    float sx = fl_clampf(g->map.objectives[oi].x + rng_range(&g->rng, -5.0f, 5.0f), 10.0f, (float)(g->map.width - 10));
+    float sy = fl_clampf(g->map.objectives[oi].y + rng_range(&g->rng, -5.0f, 5.0f), 10.0f, (float)(g->map.height - 10));
+    map_resolve_circle_z(&g->map, &sx, &sy, 0.35f, map_floor_height(map_at(&g->map, (int)sx, (int)sy)));
+    int id = npc_spawn(&g->npcs, eside, sx, sy, FL_PI, WEAP_RIFLE, 0, (uint8_t)oi);
+    if (id >= 0) {
+        g->npcs.is_sniper[id] = 1;
+        g->npcs.hp[id] = 175.0f;
+        g->npcs.z[id] = map_floor_height(map_at(&g->map, (int)sx, (int)sy));
+        g->npcs.spotted_t[id] = 14.0f;
+        game_push_feed(g, "BOSS EVENT: ENEMY ACE SNIPER SPOTTED (WATCH GLINT)!", fl_rgb(255, 224, 96));
+    }
+}
+
+void game_spawn_convoy(GameState *g) {
+    ArmoredConvoy *cv = &g->convoy;
+    cv->active = true;
+    cv->max_hp = 480.0f;
+    cv->hp = 480.0f;
+    cv->dir = -1.0f;
+    if (g->map.id == MAP_METROPOLIS) {
+        cv->x = 124.0f; cv->y = 80.5f; cv->yaw = FL_PI; /* Patrols right down Laisves Aleja! */
+    } else {
+        cv->x = (float)g->map.width * 0.5f; cv->y = 32.0f; cv->yaw = FL_HALF_PI;
+    }
+    cv->z = map_floor_height(map_at(&g->map, (int)cv->x, (int)cv->y));
+    cv->fire_cd = 1.2f;
+    cv->flash_t = 0.0f;
+    game_push_feed(g, "BOSS EVENT: ARMORED PATROL CONVOY ON AVENUE!", fl_rgb(255, 162, 72));
+}
+
 static void spawn_loot_crates(GameState *g) {
     memset(g->crates, 0, sizeof(g->crates));
     int count = g->map.chest_spawn_count;
@@ -137,14 +256,18 @@ static void spawn_vehicles(GameState *g) {
         const MapCell *mc = map_at(&g->map, (int)vx, (int)vy);
         v->active = true;
         v->occupied = false;
+        v->kind = g->map.vehicle_kinds[i];
         v->x = vx; v->y = vy; v->z = map_floor_height(mc);
         v->yaw = g->map.vehicle_yaws[i];
+        v->turret_yaw = v->yaw;
         v->speed = 0.0f;
         v->steer_vis = 0.0f;
         v->wheel_spin = 0.0f;
-        v->hp = 250.0f;
+        v->max_hp = (v->kind == VEH_TANK) ? 650.0f : 250.0f;
+        v->hp = v->max_hp;
         v->mg_cd = 0.0f;
         v->mg_flash_t = 0.0f;
+        v->cannon_cd = 0.0f;
     }
 }
 
@@ -546,20 +669,56 @@ void game_trigger_explosion(GameState *g, float x, float y, float z, float radiu
         }
     }
 
+    /* Damage Boss Armored Convoy if caught in blast! */
+    if (g->convoy.active) {
+        float cdx = g->convoy.x - x, cdy = g->convoy.y - y;
+        float cd = sqrtf(cdx * cdx + cdy * cdy);
+        if (cd < radius + 1.4f) {
+            g->convoy.hp -= max_dmg * (1.0f - cd / (radius + 1.6f));
+            if (g->convoy.hp <= 0.0f) {
+                g->convoy.active = false;
+                if (by_player) {
+                    game_award_score(g, 500, "ARMORED CONVOY DESTROYED! +500");
+                    g->player.shield = 100.0f;
+                    g->hitstop_t = 0.055f;
+                }
+                set_banner(g, "ARMORED PATROL CONVOY DESTROYED!", 3.0f);
+                game_push_feed(g, "CONVOY KNOCKED OUT! +500 PTS + FULL SHIELD", fl_rgb(255, 214, 72));
+                game_spawn_smoke(g, g->convoy.x, g->convoy.y, g->convoy.z + 0.7f, 4.4f, 16.0f);
+            }
+        }
+    }
+
     if (g->player.alive && pdist < radius) {
-        float mult = (g->player.vehicle_idx >= 0) ? 0.38f : 0.65f; /* Jeep armor mitigates blast! */
+        float mult = (g->player.vehicle_idx >= 0) ? ((g->vehicles[g->player.vehicle_idx].kind == VEH_TANK) ? 0.18f : 0.38f) : 0.65f;
         game_damage_player_ex(g, max_dmg * mult * (1.0f - pdist / radius), x, y, z + 0.3f, "EXPLOSIVE BLAST");
     }
 
-    /* BATTLEFIELD DESTRUCTIBLE WALLS & COVER: Blast real walkable holes through masonry! */
-    Vec2 broken[36];
+    /* #8 Tactical Volumetric Smoke Cloud that genuinely blocks AI vision! */
+    if (radius >= 4.4f) {
+        game_spawn_smoke(g, x, y, z + 0.65f, fl_clampf(radius * 0.52f, 2.5f, 4.8f), 11.5f);
+    }
+
+    /* BATTLEFIELD DESTRUCTIBLE WALLS + LIVE SUNLIGHT RADIANCE + FULL BUILDING COLLAPSE! */
+    Vec2 broken[48];
+    int collapsed_bld = 0;
     float breach_r = (radius >= 7.0f) ? (radius * 0.72f) : (radius * 0.56f);
-    int n_broken = map_blast_radius(&g->map, x, y, breach_r, broken, 36);
+    int n_broken = map_blast_radius(&g->map, x, y, breach_r, broken, 48, &collapsed_bld);
     if (n_broken > 0) {
         g->map_rev++;
-        audio_play_3d(&g->audio, SFX_WALL_CRUMBLE, x, y, 1.15f, 9);
-        for (int b = 0; b < n_broken; b++) {
-            for (int k = 0; k < 5; k++) {
+        audio_play_3d(&g->audio, SFX_WALL_CRUMBLE, x, y, 1.20f, 9);
+        int db_lim = (n_broken > 28) ? 28 : n_broken;
+        for (int b = 0; b < db_lim; b++) {
+            /* #4 Bouncing Textured Masonry Brick Chunks! */
+            for (int k = 0; k < 2; k++) {
+                float a = rng_range(&g->rng, 0.0f, FL_TAU);
+                float sp = rng_range(&g->rng, 1.8f, 6.2f);
+                game_spawn_debris(g, (k == 0) ? TEX_KAUNAS_BRICK : TEX_SCORCH_RUBBLE,
+                                  broken[b].x, broken[b].y, z + rng_range(&g->rng, 0.3f, 1.9f),
+                                  cosf(a) * sp, sinf(a) * sp, rng_range(&g->rng, 2.0f, 6.4f),
+                                  rng_range(&g->rng, 0.11f, 0.22f));
+            }
+            for (int k = 0; k < 3; k++) {
                 float a = rng_range(&g->rng, 0.0f, FL_TAU);
                 float sp = rng_range(&g->rng, 1.0f, 4.2f);
                 game_spawn_particle(g, PARTICLE_DUST, broken[b].x, broken[b].y, z + rng_range(&g->rng, 0.2f, 1.4f),
@@ -567,7 +726,22 @@ void game_trigger_explosion(GameState *g, float x, float y, float z, float radiu
                                     rng_range(&g->rng, 0.6f, 1.25f), fl_rgb(154, 92, 72));
             }
         }
-        if (by_player) {
+        if (collapsed_bld > 0) {
+            /* #3 FULL STRUCTURAL BUILDING COLLAPSE AVALANCHE! */
+            g->player.cam_shake = fmaxf(g->player.cam_shake, 0.12f);
+            game_spawn_smoke(g, x, y, z + 1.4f, 5.2f, 15.0f);
+            set_banner(g, "BUILDING COLLAPSED!", 2.8f);
+            game_push_feed(g, "STRUCTURAL COLLAPSE! BUILDING DEMOLISHED!", fl_rgb(255, 198, 76));
+            if (by_player) game_award_score(g, 200, "BUILDING COLLAPSED! +200");
+            /* Crush any enemy soldiers trapped inside the collapsing building! */
+            for (int i = 0; i < g->npcs.count; i++) {
+                if (!g->npcs.active[i] || g->npcs.state[i] == AI_DEAD) continue;
+                const MapCell *nc = map_at(&g->map, (int)g->npcs.x[i], (int)g->npcs.y[i]);
+                if (nc->bld_id == (uint8_t)collapsed_bld) {
+                    npc_apply_damage(g, i, 350.0f, x, y, by_player, false);
+                }
+            }
+        } else if (by_player) {
             g->player.walls_breached += n_broken;
             game_award_score(g, 40 * n_broken, "WALL BREACHED! +40");
         }
@@ -749,6 +923,15 @@ void game_start_battle(GameState *g) {
     memset(g->gadgets, 0, sizeof(g->gadgets));
     memset(g->drops, 0, sizeof(g->drops));
     memset(g->planes, 0, sizeof(g->planes));
+    memset(g->ragdolls, 0, sizeof(g->ragdolls));
+    memset(g->debris, 0, sizeof(g->debris));
+    memset(g->smokes, 0, sizeof(g->smokes));
+    memset(&g->stuka, 0, sizeof(g->stuka));
+    memset(&g->convoy, 0, sizeof(g->convoy));
+    g->ragdoll_cursor = 0; g->debris_cursor = 0; g->smoke_cursor = 0;
+    g->boss_event_t = 22.0f;
+    g->weather_phase = 0.0f; g->rain_intensity = 0.0f; g->night_factor = 0.0f;
+    g->lightning_t = 0.0f; g->lightning_cd = 6.0f; g->hitstop_t = 0.0f;
     g->dyn_light_count = 0;
     g->decal_cursor = 0; g->helmet_cursor = 0;
     g->map_rev++;
@@ -821,9 +1004,11 @@ void game_start_battle(GameState *g) {
     } else {
         spawn_wave_for_side(g, SIDE_ATTACKER, g->target_active_per_side, true);
         spawn_wave_for_side(g, SIDE_DEFENDER, g->target_active_per_side, true);
+        game_spawn_convoy(g);
+        game_spawn_ace_sniper(g);
         set_banner(g, config_map_name(g->cfg.map_id), 3.6f);
-        game_push_feed(g, "[5]RPG [F]GADGET [Q]SPOT [V]DEPLOY", fl_rgb(232, 206, 134));
-        game_push_feed(g, "[X]ARTY 500 | [C]DROP 350 | [E]JEEP", fl_rgb(122, 198, 255));
+        game_push_feed(g, "[E]DRIVE TANK/JEEP  [N]WEATHER  [I]INSPECT", fl_rgb(232, 206, 134));
+        game_push_feed(g, "KAUNAS LAISVES ALEJA: BLOW WALLS TO COLLAPSE!", fl_rgb(122, 198, 255));
     }
 }
 
@@ -1104,20 +1289,23 @@ static void player_fire_weapon(GameState *g) {
 static void update_player_driving(GameState *g, const PlatformInput *in, float dt) {
     Player *pl = &g->player;
     Vehicle *v = &g->vehicles[pl->vehicle_idx];
+    bool is_tank = (v->kind == VEH_TANK);
 
     if (v->mg_cd > 0.0f)      v->mg_cd -= dt;
     if (v->mg_flash_t > 0.0f) v->mg_flash_t -= dt;
+    if (v->cannon_cd > 0.0f)  v->cannon_cd -= dt;
 
-    /* Exit Scout Jeep cleanly onto a guaranteed walkable tile beside the vehicle (E)! */
+    /* Exit Vehicle cleanly onto a guaranteed walkable tile beside hull (E)! */
     if (in->keys_pressed[KEY_E]) {
         const float exit_angs[8] = {
             -FL_HALF_PI, FL_HALF_PI, -2.35f, 2.35f, FL_PI, -0.78f, 0.78f, 0.0f
         };
         float ex = v->x, ey = v->y;
+        float exit_r = is_tank ? 1.85f : 1.45f;
         for (int k = 0; k < 8; k++) {
             float a = v->yaw + exit_angs[k];
-            float tx = v->x + cosf(a) * 1.45f;
-            float ty = v->y + sinf(a) * 1.45f;
+            float tx = v->x + cosf(a) * exit_r;
+            float ty = v->y + sinf(a) * exit_r;
             if (map_is_walkable(&g->map, (int)tx, (int)ty)) {
                 float tfh = map_floor_height(map_at(&g->map, (int)tx, (int)ty));
                 if (fabsf(tfh - v->z) <= 0.45f) { ex = tx; ey = ty; break; }
@@ -1128,38 +1316,38 @@ static void update_player_driving(GameState *g, const PlatformInput *in, float d
         map_resolve_circle_z(&g->map, &ex, &ey, 0.32f, efz);
         pl->x = ex; pl->y = ey; pl->pos_z = efz; pl->eye_z = efz + 0.60f;
         pl->vx = 0.0f; pl->vy = 0.0f; pl->grounded = true;
-        pl->yaw = fl_wrap_angle(v->yaw + pl->veh_look_yaw);
+        pl->yaw = is_tank ? v->turret_yaw : fl_wrap_angle(v->yaw + pl->veh_look_yaw);
         pl->veh_look_yaw = 0.0f;
         pl->vehicle_idx = -1;
         v->occupied = false;
         audio_set_engine(&g->audio, false, 0.0f);
         audio_play_2d(&g->audio, SFX_UI_CLICK, 0.65f, 0.85f, 8);
-        game_push_feed(g, "EXITED SCOUT JEEP", fl_rgb(186, 214, 174));
+        game_push_feed(g, is_tank ? "EXITED HEAVY TANK" : "EXITED SCOUT JEEP", fl_rgb(186, 214, 174));
         return;
     }
 
-    /* Smooth Throttle / Brake / Reverse / Handbrake */
+    float max_fwd = is_tank ? 5.6f : 8.8f;
+    float max_rev = is_tank ? -3.2f : -4.5f;
+    float acc     = is_tank ? 6.2f : 10.5f;
+
     float throttle = 0.0f;
     if (in->keys[KEY_W]) throttle += 1.0f;
     if (in->keys[KEY_S]) throttle -= 1.0f;
 
     if (in->keys[KEY_SPACE]) {
-        /* Crisp handbrake */
         if (v->speed > 0.0f) v->speed = fmaxf(0.0f, v->speed - 26.0f * dt);
         else                 v->speed = fminf(0.0f, v->speed + 26.0f * dt);
     } else if (throttle > 0.1f) {
-        if (v->speed < 0.0f) v->speed += 20.0f * dt;
-        else                 v->speed = fminf(8.8f, v->speed + 10.5f * dt);
+        if (v->speed < 0.0f) v->speed += 18.0f * dt;
+        else                 v->speed = fminf(max_fwd, v->speed + acc * dt);
     } else if (throttle < -0.1f) {
-        if (v->speed > 0.0f) v->speed -= 20.0f * dt;
-        else                 v->speed = fmaxf(-4.5f, v->speed - 8.5f * dt);
+        if (v->speed > 0.0f) v->speed -= 18.0f * dt;
+        else                 v->speed = fmaxf(max_rev, v->speed - acc * 0.8f * dt);
     } else {
-        /* Natural rolling coast friction */
         if (v->speed > 0.0f) v->speed = fmaxf(0.0f, v->speed - 4.8f * dt);
         else                 v->speed = fminf(0.0f, v->speed + 4.8f * dt);
     }
 
-    /* Responsive arcade-crisp steering (A/D or Left/Right) */
     float steer = 0.0f;
     if (in->keys[KEY_D] || in->keys[KEY_RIGHT]) steer += 1.0f;
     if (in->keys[KEY_A] || in->keys[KEY_LEFT])  steer -= 1.0f;
@@ -1167,81 +1355,134 @@ static void update_player_driving(GameState *g, const PlatformInput *in, float d
 
     if (fabsf(steer) > 0.01f) {
         float dir_sign = (v->speed < -0.25f) ? -1.0f : 1.0f;
-        float speed_fac = 0.45f + 0.55f * fminf(1.0f, fabsf(v->speed) / 3.2f);
-        v->yaw = fl_wrap_angle(v->yaw + steer * 2.05f * speed_fac * dir_sign * dt);
+        float speed_fac = is_tank ? 1.0f : (0.45f + 0.55f * fminf(1.0f, fabsf(v->speed) / 3.2f));
+        float turn_rate = is_tank ? 1.28f : 2.05f;
+        v->yaw = fl_wrap_angle(v->yaw + steer * turn_rate * speed_fac * dir_sign * dt);
     }
 
-    /* Smooth sliding circle collision (ZERO corner-snagging, climbs all ramps & bridges!) */
     float fwd_x = cosf(v->yaw), fwd_y = sinf(v->yaw);
+    float right_x = -fwd_y, right_y = fwd_x;
     float old_x = v->x, old_y = v->y;
     float nx = old_x + fwd_x * v->speed * dt;
     float ny = old_y + fwd_y * v->speed * dt;
-    bool bumped = map_resolve_circle_z(&g->map, &nx, &ny, 0.68f, v->z + 0.06f);
+
+    /* Heavy Tank crushes sandbags & wooden barricades cleanly! */
+    if (is_tank && fabsf(v->speed) > 1.2f) {
+        int tx = (int)floorf(nx + fwd_x * 0.9f), ty = (int)floorf(ny + fwd_y * 0.9f);
+        if (map_in_world(&g->map, tx, ty)) {
+            MapCell *mc = &g->map.cells[ty * MAP_W + tx];
+            if (mc->kind == CELL_LOW_COVER && (mc->flags & CELL_FLAG_DESTRUCTIBLE)) {
+                mc->kind = CELL_OPEN; mc->height_q = 0; mc->floor_tex = TEX_SCORCH_RUBBLE;
+                g->map_rev++;
+                audio_play_2d(&g->audio, SFX_WALL_CRUMBLE, 0.7f, 1.15f, 7);
+            }
+        }
+    }
+
+    float col_r = is_tank ? 0.92f : 0.68f;
+    bool bumped = map_resolve_circle_z(&g->map, &nx, &ny, col_r, v->z + 0.06f);
     v->x = nx; v->y = ny;
 
     if (bumped && dt > 0.0001f) {
-        /* Retain sliding speed along obstacle instead of snapping/jittering */
         float adx = nx - old_x, ady = ny - old_y;
         float proj_spd = (adx * fwd_x + ady * fwd_y) / dt;
-        if (fabsf(v->speed - proj_spd) > 7.5f) {
+        if (fabsf(v->speed - proj_spd) > 6.5f) {
             audio_play_2d(&g->audio, SFX_VEHICLE_IMPACT, 0.55f, 1.05f, 6);
             pl->cam_shake = fmaxf(pl->cam_shake, 0.018f);
         }
         v->speed = fl_lerpf(v->speed, proj_spd, 0.55f);
     }
 
-    /* Track ramp/bridge/hill elevation smoothly */
     const MapCell *under = map_at(&g->map, (int)floorf(v->x), (int)floorf(v->y));
     v->z = fl_lerpf(v->z, map_floor_height(under), fminf(1.0f, dt * 18.0f));
     v->wheel_spin += v->speed * dt * 3.8f;
 
-    /* Tire dust rooster-tail at speed */
-    if (fabsf(v->speed) > 4.6f && (g->tick_count & 3u) == 0u) {
+    /* #8 Stamp Persistent Twin Tire & Tank Tread Tracks into the city streets! */
+    if (fabsf(v->speed) > 1.2f && (g->tick_count & 3u) == 0u) {
+        float tr_w = is_tank ? 0.72f : 0.45f;
+        uint8_t amt = is_tank ? 24 : 12;
+        map_stamp_track(&g->map, v->x + right_x * tr_w, v->y + right_y * tr_w, amt);
+        map_stamp_track(&g->map, v->x - right_x * tr_w, v->y - right_y * tr_w, amt);
+    }
+
+    if (fabsf(v->speed) > 4.2f && (g->tick_count & 3u) == 0u) {
         game_spawn_particle(g, PARTICLE_DUST,
-                            v->x - fwd_x * 0.85f + rng_range(&g->rng, -0.35f, 0.35f),
-                            v->y - fwd_y * 0.85f + rng_range(&g->rng, -0.35f, 0.35f),
+                            v->x - fwd_x * 0.95f + rng_range(&g->rng, -0.35f, 0.35f),
+                            v->y - fwd_y * 0.95f + rng_range(&g->rng, -0.35f, 0.35f),
                             v->z + 0.08f,
                             rng_range(&g->rng, -0.6f, 0.6f), rng_range(&g->rng, -0.6f, 0.6f),
                             rng_range(&g->rng, 0.4f, 1.2f), 0.55f, fl_rgb(168, 152, 126));
     }
 
-    /* Free mouse head-look inside open-top Jeep (gently centers when cruising straight) */
     float sens = 0.0022f * g->settings.mouse_sensitivity;
-    if (fabsf(in->mouse_dx) > 0.01f) {
-        pl->veh_look_yaw = fl_clampf(pl->veh_look_yaw + in->mouse_dx * sens, -1.15f, 1.15f);
-    } else if (fabsf(v->speed) > 3.5f) {
-        pl->veh_look_yaw = fl_lerpf(pl->veh_look_yaw, 0.0f, fminf(1.0f, dt * 1.8f));
+    if (is_tank) {
+        /* Independent 360-deg Rotating Heavy Tank Turret! */
+        v->turret_yaw = fl_wrap_angle(v->turret_yaw + in->mouse_dx * sens * 0.85f);
+        pl->veh_look_yaw = fl_wrap_angle(v->turret_yaw - v->yaw);
+    } else {
+        if (fabsf(in->mouse_dx) > 0.01f) {
+            pl->veh_look_yaw = fl_clampf(pl->veh_look_yaw + in->mouse_dx * sens, -1.15f, 1.15f);
+        } else if (fabsf(v->speed) > 3.5f) {
+            pl->veh_look_yaw = fl_lerpf(pl->veh_look_yaw, 0.0f, fminf(1.0f, dt * 1.8f));
+        }
     }
     float dy_sign = g->settings.invert_y ? 1.0f : -1.0f;
-    pl->pitch = fl_clampf(pl->pitch + in->mouse_dy * sens * 0.80f * dy_sign, -0.35f, 0.38f);
+    pl->pitch = fl_clampf(pl->pitch + in->mouse_dy * sens * 0.80f * dy_sign, -0.26f, 0.36f);
 
-    /* Sync player position/camera to Jeep driver seat */
     pl->x = v->x; pl->y = v->y; pl->pos_z = v->z;
-    pl->eye_z = v->z + 0.80f;
-    pl->yaw = fl_wrap_angle(v->yaw + pl->veh_look_yaw);
+    pl->eye_z = v->z + (is_tank ? 1.08f : 0.80f);
+    pl->yaw = is_tank ? v->turret_yaw : fl_wrap_angle(v->yaw + pl->veh_look_yaw);
     pl->vx = fwd_x * v->speed; pl->vy = fwd_y * v->speed;
     pl->grounded = true; pl->crouching = false; pl->sprinting = false; pl->aiming = false;
-    pl->bob_amp = fl_clampf(fabsf(v->speed) / 8.8f, 0.0f, 0.28f);
+    pl->bob_amp = fl_clampf(fabsf(v->speed) / max_fwd, 0.0f, 0.28f);
     pl->bob_phase += dt * (4.0f + fabsf(v->speed) * 1.6f);
 
-    /* Update live 4-cylinder engine RPM sound! */
-    audio_set_engine(&g->audio, true, fabsf(v->speed) / 8.8f);
+    audio_set_engine(&g->audio, true, fabsf(v->speed) / max_fwd);
 
-    /* Vintage Dual-Tone Jeep Horn (Q key)! */
     if (in->keys_pressed[KEY_Q]) {
-        audio_play_2d(&g->audio, SFX_VEHICLE_HORN, 0.78f, 1.0f, 9);
+        audio_play_2d(&g->audio, SFX_VEHICLE_HORN, 0.78f, is_tank ? 0.65f : 1.0f, 9);
     }
 
-    /* Hood-Mounted .30 Cal Pintle Machine Gun (LMB / F while driving!) */
-    if ((in->mouse_left || in->keys[KEY_F]) && v->mg_cd <= 0.0f) {
+    /* HEAVY TANK 88mm HIGH-EXPLOSIVE CANNON (LMB)! */
+    if (is_tank && (in->mouse_left_pressed || in->mouse_left) && v->cannon_cd <= 0.0f) {
+        v->cannon_cd = 2.15f;
+        v->mg_flash_t = 0.14f;
+        pl->shots_fired++;
+        pl->cam_shake = fmaxf(pl->cam_shake, 0.075f);
+        audio_play_2d(&g->audio, SFX_TANK_CANNON, 1.15f, rng_range(&g->rng, 0.96f, 1.04f), 10);
+        float c_yaw = v->turret_yaw;
+        for (int i = 0; i < MAX_ROCKETS; i++) {
+            if (!g->rockets[i].active) {
+                Rocket *rk = &g->rockets[i];
+                float cp = cosf(pl->pitch), sp = sinf(pl->pitch);
+                rk->active = true; rk->by_player = true; rk->side = (uint8_t)g->cfg.player_side;
+                rk->x = v->x + cosf(c_yaw) * 1.55f;
+                rk->y = v->y + sinf(c_yaw) * 1.55f;
+                rk->z = v->z + 0.95f;
+                rk->vx = cosf(c_yaw) * cp * 42.0f;
+                rk->vy = sinf(c_yaw) * cp * 42.0f;
+                rk->vz = sp * 42.0f + 0.15f;
+                rk->yaw = c_yaw; rk->pitch = pl->pitch;
+                rk->life = 4.0f;
+                break;
+            }
+        }
+        game_spawn_smoke(g, v->x + cosf(c_yaw) * 1.8f, v->y + sinf(c_yaw) * 1.8f, v->z + 0.9f, 2.2f, 3.2f);
+    }
+
+    /* Coaxial .30 MG (Tank: RMB/F; Jeep: LMB/F) */
+    bool fire_mg = is_tank ? (in->mouse_right || in->keys[KEY_F]) : (in->mouse_left || in->keys[KEY_F]);
+    if (fire_mg && v->mg_cd <= 0.0f) {
         v->mg_cd = 0.105f;
         v->mg_flash_t = 0.055f;
         pl->shots_fired++;
         audio_play_2d(&g->audio, SFX_SMG, 0.88f, rng_range(&g->rng, 0.86f, 0.94f), 9);
 
-        float ang = v->yaw + rng_range(&g->rng, -0.022f, 0.022f);
+        float m_yaw = is_tank ? v->turret_yaw : v->yaw;
+        float ang = m_yaw + rng_range(&g->rng, -0.022f, 0.022f);
         float rdx = cosf(ang), rdy = sinf(ang);
-        float mx = v->x + fwd_x * 0.95f, my = v->y + fwd_y * 0.95f;
+        float mx = v->x + cosf(m_yaw) * (is_tank ? 1.35f : 0.95f);
+        float my = v->y + sinf(m_yaw) * (is_tank ? 1.35f : 0.95f);
         float wall_d = 46.0f, wx = mx + rdx * 46.0f, wy = my + rdy * 46.0f;
         map_raycast(&g->map, mx, my, wx, wy, true, &wall_d, &wx, &wy, NULL);
 
@@ -1254,20 +1495,22 @@ static void update_player_driving(GameState *g, const PlatformInput *in, float d
             pl->shots_hit++; pl->hit_marker_t = 0.16f;
             npc_apply_damage(g, hit, hs ? 78.0f : 42.0f, mx, my, true, hs);
         }
-        game_spawn_tracer(g, mx, my, v->z + 0.62f, ex, ey, v->z + 0.56f, fl_rgb(255, 224, 112));
+        game_spawn_tracer(g, mx, my, v->z + (is_tank ? 0.92f : 0.62f), ex, ey, v->z + 0.56f, fl_rgb(255, 224, 112));
     }
 
-    /* High-Speed Roadkill / Ramming Enemy Infantry! */
-    if (fabsf(v->speed) > 3.4f) {
+    /* Roadkill / Heavy Tank Crush! */
+    float crush_spd = is_tank ? 1.8f : 3.4f;
+    float crush_r   = is_tank ? 1.48f : 1.12f;
+    if (fabsf(v->speed) > crush_spd) {
         bool is_br = (g->cfg.mode == MODE_BATTLE_ROYALE);
         for (int i = 0; i < g->npcs.count; i++) {
             if (!g->npcs.active[i] || g->npcs.state[i] == AI_DEAD) continue;
             if (!is_br && g->npcs.side[i] == (uint8_t)g->cfg.player_side) continue;
             float dx = g->npcs.x[i] - v->x, dy = g->npcs.y[i] - v->y;
-            if (dx * dx + dy * dy < 1.12f * 1.12f) {
-                npc_apply_damage(g, i, 180.0f, v->x, v->y, true, false);
+            if (dx * dx + dy * dy < crush_r * crush_r) {
+                npc_apply_damage(g, i, is_tank ? 380.0f : 180.0f, v->x, v->y, true, false);
                 audio_play_2d(&g->audio, SFX_VEHICLE_IMPACT, 0.92f, 1.0f, 10);
-                game_award_score(g, 125, "ROADKILL! +125");
+                game_award_score(g, 125, is_tank ? "TANK CRUSH! +125" : "ROADKILL! +125");
                 pl->cam_shake = fmaxf(pl->cam_shake, 0.025f);
             }
         }
@@ -1360,9 +1603,15 @@ static void update_player(GameState *g, const PlatformInput *in, float dt) {
         pl->hp = fminf(pl->max_hp, pl->hp + dt * regen);
     }
 
-    /* Battlefield Squad Call-Ins ([X] Artillery Barrage, [C] Supply Drop) work both on foot & in Jeep! */
+    /* Battlefield Squad Call-Ins ([X] Artillery, [C] Supply Drop) + [N] Live Weather Cycle! */
     if (in->keys_pressed[KEY_X]) game_call_artillery(g);
     if (in->keys_pressed[KEY_C]) game_call_supply_drop(g);
+    if (in->keys_pressed[KEY_N]) {
+        g->weather_mode = (g->weather_mode + 1) % 4;
+        const char *wn[4] = { "WEATHER: DYNAMIC LIVE CYCLE", "WEATHER: GOLDEN HOUR", "WEATHER: THUNDERSTORM", "WEATHER: BURNING NIGHT" };
+        game_push_feed(g, wn[g->weather_mode], fl_rgb(138, 212, 255));
+        audio_play_2d(&g->audio, SFX_UI_CLICK, 0.50f, 1.12f, 7);
+    }
 
     /* If currently driving a Motorized WWII Scout Jeep, run clean Vehicle Physics! */
     if (pl->vehicle_idx >= 0 && pl->vehicle_idx < g->vehicle_count) {
@@ -1574,10 +1823,13 @@ static void update_player(GameState *g, const PlatformInput *in, float dt) {
             v->occupied = true;
             pl->vehicle_idx = best_veh;
             pl->veh_look_yaw = 0.0f;
+            if (v->kind == VEH_TANK) v->turret_yaw = v->yaw;
             pl->reload_t = 0.0f;
             audio_play_2d(&g->audio, SFX_UI_CLICK, 0.75f, 1.1f, 8);
             audio_set_engine(&g->audio, true, 0.08f);
-            game_push_feed(g, "DRIVING SCOUT JEEP: WASD DRIVE | LMB MG | Q HORN | E EXIT", fl_rgb(138, 224, 152));
+            game_push_feed(g, (v->kind == VEH_TANK)
+                           ? "HEAVY TANK: WASD HULL | MOUSE TURRET | LMB 88MM | RMB MG | E EXIT"
+                           : "SCOUT JEEP: WASD DRIVE | LMB MG | Q HORN | E EXIT", fl_rgb(138, 224, 152));
         } else {
             bool near_supply = false;
             for (int i = 0; i < g->map.prop_count; i++) {
@@ -1999,8 +2251,9 @@ static void update_fx(GameState *g, float dt) {
         }
         if (boom) {
             rk->active = false;
-            float rad = rk->by_player ? 8.0f : 5.8f;
-            float dmg = rk->by_player ? 260.0f : 145.0f;
+            bool is_tank_shell = (rk->vx * rk->vx + rk->vy * rk->vy > 1400.0f);
+            float rad = is_tank_shell ? 9.5f : (rk->by_player ? 8.0f : 5.8f);
+            float dmg = is_tank_shell ? 340.0f : (rk->by_player ? 260.0f : 145.0f);
             game_trigger_explosion(g, rk->x, rk->y, fmaxf(0.24f, rk->z), rad, dmg, rk->by_player);
         } else {
             rk->x = nx; rk->y = ny; rk->z = nz;
@@ -2089,14 +2342,185 @@ static void update_fx(GameState *g, float dt) {
         }
     }
 
-    /* Collect Real-Time Dynamic Point Lights (Explosions, Flying Rockets, Player Muzzle Flash, Fires!) */
+    /* #4 Update 4-Node Verlet Physics Ragdolls! */
+    for (int i = 0; i < MAX_RAGDOLLS; i++) {
+        Ragdoll *rg = &g->ragdolls[i];
+        if (!rg->active) continue;
+        rg->life -= dt;
+        if (rg->life <= 0.0f) { rg->active = false; continue; }
+        for (int n = 0; n < 4; n++) {
+            float vx = (rg->px[n] - rg->ox[n]) * 0.96f;
+            float vy = (rg->py[n] - rg->oy[n]) * 0.96f;
+            float vz = (rg->pz[n] - rg->oz[n]) * 0.98f - 11.5f * dt * dt;
+            rg->ox[n] = rg->px[n]; rg->oy[n] = rg->py[n]; rg->oz[n] = rg->pz[n];
+            float nx = rg->px[n] + vx, ny = rg->py[n] + vy, nz = rg->pz[n] + vz;
+            if (!map_is_walkable(&g->map, (int)floorf(nx), (int)floorf(ny))) {
+                nx = rg->px[n] - vx * 0.35f; ny = rg->py[n] - vy * 0.35f;
+            }
+            float fh = map_floor_height(map_at(&g->map, (int)floorf(nx), (int)floorf(ny))) + 0.07f;
+            if (nz < fh) {
+                nz = fh;
+                rg->ox[n] = nx - vx * 0.58f;
+                rg->oy[n] = ny - vy * 0.58f;
+            }
+            rg->px[n] = nx; rg->py[n] = ny; rg->pz[n] = nz;
+        }
+        /* Distance stick constraints: pelvis(0)-torso(1), torso(1)-head(2), pelvis(0)-feet(3) */
+        static const int EA[3] = {0, 1, 0};
+        static const int EB[3] = {1, 2, 3};
+        static const float EL[3] = {0.28f, 0.24f, 0.36f};
+        for (int it = 0; it < 2; it++) {
+            for (int e = 0; e < 3; e++) {
+                int a = EA[e], b = EB[e];
+                float dx = rg->px[b] - rg->px[a], dy = rg->py[b] - rg->py[a], dz = rg->pz[b] - rg->pz[a];
+                float d = sqrtf(dx * dx + dy * dy + dz * dz) + 1e-4f;
+                float diff = (d - EL[e]) / d * 0.5f;
+                rg->px[a] += dx * diff; rg->py[a] += dy * diff; rg->pz[a] += dz * diff;
+                rg->px[b] -= dx * diff; rg->py[b] -= dy * diff; rg->pz[b] -= dz * diff;
+            }
+        }
+    }
+
+    /* #4 Update Bouncing Textured Masonry Brick Debris Chunks! */
+    for (int i = 0; i < MAX_DEBRIS; i++) {
+        DebrisChunk *db = &g->debris[i];
+        if (!db->active) continue;
+        db->life -= dt;
+        if (db->life <= 0.0f) { db->active = false; continue; }
+        db->vz -= 12.5f * dt;
+        db->rot += db->vrot * dt;
+        float nx = db->x + db->vx * dt, ny = db->y + db->vy * dt, nz = db->z + db->vz * dt;
+        if (!map_is_walkable(&g->map, (int)floorf(nx), (int)floorf(ny))) {
+            db->vx = -db->vx * 0.45f; db->vy = -db->vy * 0.45f;
+        } else { db->x = nx; db->y = ny; }
+        float fh = map_floor_height(map_at(&g->map, (int)floorf(db->x), (int)floorf(db->y))) + db->size * 0.5f;
+        if (nz < fh) {
+            nz = fh;
+            if (fabsf(db->vz) > 0.7f) { db->vz = -db->vz * 0.38f; db->vx *= 0.65f; db->vy *= 0.65f; db->vrot *= 0.6f; }
+            else { db->vz = 0.0f; db->vx *= 0.78f; db->vy *= 0.78f; db->vrot *= 0.75f; }
+        }
+        db->z = nz;
+    }
+
+    /* #8 Update Tactical Volumetric Smoke Clouds! */
+    for (int i = 0; i < MAX_SMOKES; i++) {
+        if (!g->smokes[i].active) continue;
+        g->smokes[i].life -= dt;
+        g->smokes[i].z += dt * 0.08f;
+        if (g->smokes[i].life <= 0.0f) g->smokes[i].active = false;
+    }
+
+    /* #6 Dynamic Live Weather & Burning Night Cycle (Golden Hour -> Thunderstorm -> Burning Night!) */
+    if (g->weather_mode == 0) {
+        g->weather_phase = fmodf(g->battle_time * 0.011f, 3.0f); /* 90s per cinematic phase */
+    } else {
+        float target_p = (float)(g->weather_mode - 1);
+        g->weather_phase = fl_lerpf(g->weather_phase, target_p, fminf(1.0f, dt * 1.8f));
+    }
+    float w_storm = fl_clampf(1.0f - fabsf(g->weather_phase - 1.0f), 0.0f, 1.0f);
+    float w_night = fl_clampf(1.0f - fabsf(g->weather_phase - 2.0f), 0.0f, 1.0f);
+    g->rain_intensity = w_storm;
+    g->night_factor   = w_night;
+    if (g->lightning_t > 0.0f) g->lightning_t = fmaxf(0.0f, g->lightning_t - dt * 3.8f);
+    if (g->rain_intensity > 0.35f) {
+        g->lightning_cd -= dt;
+        if (g->lightning_cd <= 0.0f) {
+            g->lightning_cd = rng_range(&g->rng, 5.0f, 11.0f);
+            g->lightning_t = 1.0f;
+            audio_play_2d(&g->audio, SFX_THUNDER, 0.85f, rng_range(&g->rng, 0.90f, 1.08f), 7);
+        }
+    }
+    /* Glowing drifting embers during Burning Night battles! */
+    if (g->night_factor > 0.35f && (g->tick_count & 3u) == 0u) {
+        game_spawn_particle(g, PARTICLE_SPARK,
+                            g->player.x + rng_range(&g->rng, -16.0f, 16.0f),
+                            g->player.y + rng_range(&g->rng, -16.0f, 16.0f),
+                            g->player.pos_z + rng_range(&g->rng, 0.4f, 4.0f),
+                            rng_range(&g->rng, -0.4f, 0.8f), rng_range(&g->rng, -0.4f, 0.4f),
+                            rng_range(&g->rng, 0.5f, 1.4f), 2.0f, fl_rgb(255, 164, 52));
+    }
+
+    /* #9 Mid-Match Dynamic Boss Events: Stuka Dive-Bomber, Armored Patrol Convoy & Ace Sniper! */
+    g->boss_event_t -= dt;
+    if (g->boss_event_t <= 0.0f && !g->cfg.benchmark_mode) {
+        g->boss_event_t = 48.0f;
+        int ev = (int)(rng_f01(&g->rng) * 3.0f);
+        if (ev == 0 && !g->stuka.active) {
+            int oi = (int)(rng_f01(&g->rng) * (float)g->map.obj_count);
+            if (oi >= g->map.obj_count) oi = 0;
+            game_trigger_stuka(g, g->map.objectives[oi].x, g->map.objectives[oi].y);
+        } else if (ev == 1 && !g->convoy.active) {
+            game_spawn_convoy(g);
+        } else {
+            game_spawn_ace_sniper(g);
+        }
+    }
+    if (g->stuka.active) {
+        StukaEvent *st = &g->stuka;
+        st->x += st->vx * dt; st->y += st->vy * dt; st->z += st->vz * dt;
+        if (!st->bomb_dropped && st->x >= st->target_x - 3.0f) {
+            st->bomb_dropped = true;
+            st->vz = 11.5f; /* Dramatic pull-up climb after releasing 250kg bomb! */
+            float bz = map_floor_height(map_at(&g->map, (int)st->target_x, (int)st->target_y));
+            game_trigger_explosion(g, st->target_x, st->target_y, bz + 0.3f, 9.2f, 240.0f, false);
+        }
+        if (st->x > (float)g->map.width + 32.0f || st->z > 34.0f) st->active = false;
+    }
+    if (g->convoy.active) {
+        ArmoredConvoy *cv = &g->convoy;
+        if (cv->flash_t > 0.0f) cv->flash_t -= dt;
+        if (cv->fire_cd > 0.0f) cv->fire_cd -= dt;
+        float spd = 2.6f * cv->dir;
+        if (g->map.id == MAP_METROPOLIS) {
+            cv->x += spd * dt;
+            if (cv->x < 22.0f) { cv->dir = 1.0f; cv->yaw = 0.0f; }
+            if (cv->x > 128.0f) { cv->dir = -1.0f; cv->yaw = FL_PI; }
+        } else {
+            cv->y += spd * dt;
+            if (cv->y < 24.0f) { cv->dir = 1.0f; cv->yaw = FL_HALF_PI; }
+            if (cv->y > (float)(g->map.height - 28)) { cv->dir = -1.0f; cv->yaw = -FL_HALF_PI; }
+        }
+        cv->z = map_floor_height(map_at(&g->map, (int)cv->x, (int)cv->y));
+        /* Fire bursts at player if visible & within 26 tiles */
+        if (cv->fire_cd <= 0.0f && g->player.alive) {
+            float pdx = g->player.x - cv->x, pdy = g->player.y - cv->y;
+            float pd2 = pdx * pdx + pdy * pdy;
+            if (pd2 < 26.0f * 26.0f && !map_raycast(&g->map, cv->x, cv->y, g->player.x, g->player.y, false, NULL, NULL, NULL, NULL)) {
+                cv->fire_cd = 0.55f;
+                cv->flash_t = 0.08f;
+                game_spawn_tracer(g, cv->x, cv->y, cv->z + 0.9f, g->player.x, g->player.y, g->player.eye_z, fl_rgb(255, 186, 62));
+                audio_play_3d(&g->audio, SFX_MINIGUN, cv->x, cv->y, 0.95f, 6);
+                if (rng_f01(&g->rng) < 0.25f) {
+                    game_damage_player_ex(g, 9.0f, cv->x, cv->y, cv->z + 0.9f, "ARMORED CONVOY");
+                }
+            }
+        }
+    }
+
+    /* Expire stale P2P remote players */
+    for (int i = 0; i < MAX_REMOTE; i++) {
+        if (!g->remote_players[i].active) continue;
+        g->remote_players[i].timeout -= dt;
+        if (g->remote_players[i].timeout <= 0.0f) g->remote_players[i].active = false;
+    }
+
+    /* Collect Real-Time Dynamic Point Lights (Muzzle, Explosions, Rockets, Tank/Jeep Headlights, Bonfires, Night Street Lamps!) */
     g->dyn_light_count = 0;
     if (g->player.flash_t > 0.0f && g->dyn_light_count < MAX_DYN_LIGHTS) {
         DynamicLight *dl = &g->dyn_lights[g->dyn_light_count++];
         dl->x = g->player.x + cosf(g->player.yaw) * 0.7f;
         dl->y = g->player.y + sinf(g->player.yaw) * 0.7f;
         dl->z = g->player.eye_z;
-        dl->radius = 7.5f; dl->intensity = 0.85f; dl->color = fl_rgb(255, 208, 118);
+        dl->radius = 8.5f; dl->intensity = 0.95f; dl->color = fl_rgb(255, 208, 118);
+    }
+    /* Vehicle Headlight Beam illuminating dark Burning Night streets! */
+    if (g->player.vehicle_idx >= 0 && g->player.vehicle_idx < g->vehicle_count && g->dyn_light_count < MAX_DYN_LIGHTS) {
+        const Vehicle *v = &g->vehicles[g->player.vehicle_idx];
+        DynamicLight *dl = &g->dyn_lights[g->dyn_light_count++];
+        dl->x = v->x + cosf(v->yaw) * 5.2f;
+        dl->y = v->y + sinf(v->yaw) * 5.2f;
+        dl->z = v->z + 0.75f;
+        dl->radius = 12.5f; dl->intensity = 0.65f + g->night_factor * 0.55f; dl->color = fl_rgb(255, 244, 212);
     }
     for (int i = 0; i < MAX_EXPLOSIONS && g->dyn_light_count < MAX_DYN_LIGHTS; i++) {
         if (!g->explosions[i].active) continue;
@@ -2104,23 +2528,27 @@ static void update_fx(GameState *g, float dt) {
         if (fade <= 0.05f) continue;
         DynamicLight *dl = &g->dyn_lights[g->dyn_light_count++];
         dl->x = g->explosions[i].x; dl->y = g->explosions[i].y; dl->z = g->explosions[i].z + 0.5f;
-        dl->radius = g->explosions[i].radius * 2.2f; dl->intensity = fade * 1.15f; dl->color = fl_rgb(255, 162, 64);
+        dl->radius = g->explosions[i].radius * 2.4f; dl->intensity = fade * 1.25f; dl->color = fl_rgb(255, 162, 64);
     }
     for (int i = 0; i < MAX_ROCKETS && g->dyn_light_count < MAX_DYN_LIGHTS; i++) {
         if (!g->rockets[i].active) continue;
         DynamicLight *dl = &g->dyn_lights[g->dyn_light_count++];
         dl->x = g->rockets[i].x; dl->y = g->rockets[i].y; dl->z = g->rockets[i].z;
-        dl->radius = 6.5f; dl->intensity = 0.90f; dl->color = fl_rgb(255, 186, 82);
+        dl->radius = 7.0f; dl->intensity = 0.95f; dl->color = fl_rgb(255, 186, 82);
     }
     for (int i = 0; i < g->map.prop_count && g->dyn_light_count < MAX_DYN_LIGHTS; i++) {
-        if (g->map.props[i].kind != PROP_SMOKE_FIRE) continue;
+        uint8_t pk = g->map.props[i].kind;
+        if (pk != PROP_SMOKE_FIRE && !(pk == PROP_LAMP && g->night_factor > 0.15f)) continue;
         float dx = g->map.props[i].x - g->player.x, dy = g->map.props[i].y - g->player.y;
-        if (dx * dx + dy * dy > 30.0f * 30.0f) continue;
+        if (dx * dx + dy * dy > 32.0f * 32.0f) continue;
         DynamicLight *dl = &g->dyn_lights[g->dyn_light_count++];
-        dl->x = g->map.props[i].x; dl->y = g->map.props[i].y; dl->z = 0.8f;
-        dl->radius = 6.0f;
-        dl->intensity = 0.45f + 0.14f * sinf(g->battle_time * 13.0f + (float)i);
-        dl->color = fl_rgb(255, 146, 56);
+        dl->x = g->map.props[i].x; dl->y = g->map.props[i].y;
+        dl->z = (pk == PROP_LAMP) ? 2.2f : 0.7f;
+        dl->radius = (pk == PROP_LAMP) ? 9.5f : 7.5f;
+        dl->intensity = (pk == PROP_LAMP)
+                        ? (0.65f * g->night_factor)
+                        : (0.62f + 0.18f * sinf(g->battle_time * 15.0f + (float)i));
+        dl->color = (pk == PROP_LAMP) ? fl_rgb(255, 214, 138) : fl_rgb(255, 136, 44);
     }
 
     for (int i = 0; i < MAX_FEED; i++) if (g->feed[i].timer > 0.0f) g->feed[i].timer -= dt;
@@ -2141,6 +2569,10 @@ static void update_fx(GameState *g, float dt) {
 }
 
 void game_step_simulation(GameState *g, const PlatformInput *in, float dt) {
+    if (g->hitstop_t > 0.0f) {
+        g->hitstop_t = fmaxf(0.0f, g->hitstop_t - dt);
+        dt *= 0.22f; /* Crisp cinematic micro slow-mo impact feel! */
+    }
     g->tick_count++;
     g->battle_time += dt;
     update_player(g, in, dt);

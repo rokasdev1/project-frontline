@@ -752,63 +752,143 @@ void mesh3d_draw_prop(const View3D *v, const MapProp *pr, float wz, uint32_t amb
     switch (pr->kind) {
         case PROP_CRATE:
             draw_ground_shadow(v, pr->x, pr->y, wz, 0.30f * s);
-            draw_entity_box(v, pr->x, pr->y, wz, 0.25f, 0.0f, 0.0f, 0.22f * s, 0.24f * s, 0.24f * s, 0.22f * s, 0.0f,
-                            fl_rgb(122, 92, 58), ambient_shade, 0, tz_c);
-            draw_entity_box(v, pr->x, pr->y, wz, 0.25f, 0.0f, 0.0f, 0.44f * s, 0.26f * s, 0.26f * s, 0.03f * s, 0.0f,
-                            fl_rgb(142, 110, 72), ambient_shade, 0, tz_c);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.25f, 0.0f, 0.0f, 0.22f * s, 0.24f * s, 0.24f * s, 0.22f * s, 0.0f,
+                                TEX_AMMO_CRATE, TEX_AMMO_CRATE, TEX_AMMO_CRATE, ambient_shade, 0, tz_c, false);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.25f, 0.0f, 0.0f, 0.45f * s, 0.26f * s, 0.26f * s, 0.03f * s, 0.0f,
+                                TEX_GUN_WOOD, TEX_GUN_WOOD, TEX_GUN_WOOD, ambient_shade, 0, tz_c, false);
             break;
 
         case PROP_BARREL:
             draw_ground_shadow(v, pr->x, pr->y, wz, 0.26f * s);
-            draw_entity_cyl(v, pr->x, pr->y, wz, wz + 0.49f * s, 0.20f * s, 0.20f * s, 0.2f,
-                            fl_rgb(178, 36, 32), ambient_shade, 0, tz_c, true);
-            draw_entity_cyl(v, pr->x, pr->y, wz + 0.20f * s, wz + 0.29f * s, 0.215f * s, 0.215f * s, 0.2f,
-                            fl_rgb(236, 196, 60), 252, 0, tz_c, true);
-            draw_entity_cyl(v, pr->x, pr->y, wz + 0.47f * s, wz + 0.51f * s, 0.212f * s, 0.205f * s, 0.2f,
-                            fl_rgb(56, 56, 58), ambient_shade, 0, tz_c, true);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.35f, 0.0f, 0.0f, 0.25f * s, 0.19f * s, 0.19f * s, 0.25f * s, 0.0f,
+                                TEX_CARGO_HULL, TEX_CARGO_HULL, TEX_GUN_METAL, ambient_shade, fl_rgb(176, 32, 28), tz_c, true);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.35f, 0.0f, 0.0f, 0.25f * s, 0.205f * s, 0.205f * s, 0.045f * s, 0.0f,
+                                TEX_GUN_GOLD, TEX_GUN_GOLD, TEX_GUN_GOLD, 250, 0, tz_c, true);
             break;
 
         case PROP_LAMP:
-            draw_ground_shadow(v, pr->x, pr->y, wz, 0.16f);
-            draw_entity_cyl(v, pr->x, pr->y, wz, wz + 0.32f, 0.11f, 0.07f, 0.0f, fl_rgb(46, 50, 48), ambient_shade, 0, tz_c, true);
-            draw_entity_cyl(v, pr->x, pr->y, wz + 0.32f, wz + 1.48f, 0.045f, 0.035f, 0.0f, fl_rgb(52, 56, 54), ambient_shade, 0, tz_c, true);
-            draw_entity_cyl(v, pr->x, pr->y, wz + 1.48f, wz + 1.68f, 0.08f, 0.115f, 0.0f, fl_rgb(238, 220, 156), 256, 0, tz_c, false);
-            draw_entity_cyl(v, pr->x, pr->y, wz + 1.68f, wz + 1.76f, 0.135f, 0.025f, 0.0f, fl_rgb(42, 44, 44), ambient_shade, 0, tz_c, true);
+            /* Ornate Kaunas Cast-Iron Street Lamp with multi-pane glowing lantern */
+            draw_ground_shadow(v, pr->x, pr->y, wz, 0.18f);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f, 0.0f, 0.0f, 0.16f, 0.10f, 0.10f, 0.16f, 0.0f,
+                                TEX_GUN_METAL, TEX_GUN_METAL, TEX_GUN_METAL, ambient_shade, 0, tz_c, true);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f, 0.0f, 0.0f, 0.90f, 0.042f, 0.042f, 0.62f, 0.0f,
+                                TEX_GUN_METAL, TEX_GUN_METAL, TEX_GUN_METAL, ambient_shade, 0, tz_c, true);
+            draw_entity_box(v, pr->x, pr->y, wz, 0.0f, 0.0f, 0.0f, 1.60f, 0.095f, 0.095f, 0.11f, 0.0f,
+                            fl_rgb(255, 232, 162), 256, 0, tz_c);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f, 0.0f, 0.0f, 1.74f, 0.13f, 0.13f, 0.035f, 0.0f,
+                                TEX_COPPER_DOME, TEX_COPPER_DOME, TEX_COPPER_DOME, ambient_shade, 0, tz_c, true);
             break;
 
-        case PROP_TREE:
-            draw_ground_shadow(v, pr->x, pr->y, wz, 0.56f * s);
-            draw_entity_cyl(v, pr->x, pr->y, wz, wz + 0.90f * s, 0.13f * s, 0.09f * s, 0.0f, fl_rgb(82, 60, 42), ambient_shade, 0, tz_c, false);
-            draw_entity_cyl(v, pr->x, pr->y, wz + 0.80f * s, wz + 1.32f * s, 0.56f * s, 0.42f * s, 0.35f, fl_rgb(58, 84, 48), ambient_shade, 0, tz_c, false);
-            draw_entity_cyl(v, pr->x, pr->y, wz + 1.24f * s, wz + 1.64f * s, 0.44f * s, 0.26f * s, 0.70f, fl_rgb(76, 98, 52), ambient_shade, 0, tz_c, false);
-            draw_entity_cyl(v, pr->x, pr->y, wz + 1.56f * s, wz + 1.84f * s, 0.28f * s, 0.08f * s, 0.15f, fl_rgb(138, 102, 50), ambient_shade, 0, tz_c, false);
-            break;
-
-        case PROP_RUBBLE_PILE:
-            draw_entity_box(v, pr->x, pr->y, wz, 0.4f,  0.00f,  0.00f, 0.10f * s, 0.28f * s, 0.24f * s, 0.10f * s, 0.0f, fl_rgb(112, 106, 98), ambient_shade, 0, tz_c);
-            draw_entity_box(v, pr->x, pr->y, wz, 1.1f,  0.10f, -0.08f, 0.18f * s, 0.16f * s, 0.14f * s, 0.09f * s, 0.2f, fl_rgb(142, 78, 62), ambient_shade, 0, tz_c);
-            draw_entity_box(v, pr->x, pr->y, wz, 2.0f, -0.12f,  0.09f, 0.15f * s, 0.14f * s, 0.15f * s, 0.08f * s, -0.15f, fl_rgb(94, 90, 84), ambient_shade, 0, tz_c);
-            break;
-
-        case PROP_SMOKE_FIRE: {
-            float flk = 0.06f * sinf(v->time * 14.0f + pr->x);
-            draw_entity_box(v, pr->x, pr->y, wz, 0.5f, 0.0f, 0.0f, 0.10f, 0.30f, 0.26f, 0.10f, 0.0f, fl_rgb(46, 44, 42), ambient_shade, 0, tz_c);
-            draw_entity_box(v, pr->x, pr->y, wz, v->time * 2.5f, 0.0f, 0.0f, 0.28f + flk, 0.16f, 0.16f, 0.18f + flk, 0.0f, fl_rgb(236, 114, 34), 256, 0, tz_c);
-            draw_entity_box(v, pr->x, pr->y, wz, -v->time * 3.0f, 0.0f, 0.0f, 0.22f, 0.10f, 0.10f, 0.12f, 0.0f, fl_rgb(255, 224, 110), 256, 0, tz_c);
+        case PROP_TREE: {
+            /* Textured Kaunas Linden Tree: furrowed bark trunk + 9 layered leafy foliage micro-boxes! */
+            draw_ground_shadow(v, pr->x, pr->y, wz, 0.62f * s);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.2f, 0.0f, 0.0f, 0.48f * s, 0.11f * s, 0.11f * s, 0.48f * s, 0.0f,
+                                TEX_LINDEN_BARK, TEX_LINDEN_BARK, TEX_LINDEN_BARK, ambient_shade, 0, tz_c, false);
+            static const float LO[9][4] = {
+                { 0.00f,  0.00f, 1.18f, 0.36f },
+                { 0.28f,  0.16f, 1.06f, 0.26f },
+                {-0.28f,  0.18f, 1.08f, 0.26f },
+                { 0.18f, -0.28f, 1.05f, 0.25f },
+                {-0.22f, -0.24f, 1.10f, 0.25f },
+                { 0.16f,  0.14f, 1.42f, 0.24f },
+                {-0.18f, -0.14f, 1.44f, 0.24f },
+                { 0.00f,  0.00f, 1.64f, 0.20f },
+                {-0.06f,  0.22f, 1.34f, 0.22f }
+            };
+            float rot = pr->x * 0.7f + pr->y * 0.4f;
+            int nleaf = (tz_c < 22.0f) ? 9 : 4;
+            for (int k = 0; k < nleaf; k++) {
+                float r = LO[k][3] * s;
+                draw_entity_box_tex(v, pr->x, pr->y, wz, rot + (float)k * 0.6f,
+                                    LO[k][0] * s, LO[k][1] * s, LO[k][2] * s,
+                                    r, r, r * 0.78f, 0.0f,
+                                    TEX_LINDEN_LEAF, TEX_LINDEN_LEAF, TEX_LINDEN_LEAF,
+                                    (uint32_t)fl_clampi((int)ambient_shade + ((k & 1) ? 14 : -10), 110, 256), 0, tz_c, false);
+            }
             break;
         }
 
+        case PROP_RUBBLE_PILE:
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.4f,  0.00f,  0.00f, 0.09f * s, 0.24f * s, 0.20f * s, 0.09f * s, 0.0f,
+                                TEX_SCORCH_RUBBLE, TEX_SCORCH_RUBBLE, TEX_SCORCH_RUBBLE, ambient_shade, 0, tz_c, false);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 1.1f,  0.11f, -0.09f, 0.16f * s, 0.13f * s, 0.11f * s, 0.08f * s, 0.2f,
+                                TEX_KAUNAS_BRICK, TEX_KAUNAS_BRICK, TEX_KAUNAS_BRICK, ambient_shade, 0, tz_c, false);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 2.0f, -0.13f,  0.10f, 0.13f * s, 0.12f * s, 0.12f * s, 0.07f * s, -0.15f,
+                                TEX_SCORCH_RUBBLE, TEX_SCORCH_RUBBLE, TEX_SCORCH_RUBBLE, ambient_shade, 0, tz_c, false);
+            break;
+
+        case PROP_SMOKE_FIRE: {
+            /* MULTI-BOX MICRO-VOXEL BONFIRE: 5 crossed charred logs + 16 tiny flickering rising flame/spark micro-boxes! */
+            draw_ground_shadow(v, pr->x, pr->y, wz, 0.44f * s);
+            for (int lg = 0; lg < 5; lg++) {
+                float a = (float)lg * (FL_TAU / 5.0f) + 0.3f;
+                draw_entity_box_tex(v, pr->x, pr->y, wz, a, 0.06f * s, 0.0f, 0.08f * s,
+                                    0.26f * s, 0.055f * s, 0.055f * s, 0.26f,
+                                    TEX_BONFIRE_LOGS, TEX_BONFIRE_LOGS, TEX_BONFIRE_LOGS, 238, 0, tz_c, false);
+            }
+            int nfl = (tz_c < 20.0f) ? 16 : 8;
+            for (int f = 0; f < nfl; f++) {
+                float ph = fmodf(v->time * (2.6f + (float)(f & 3) * 0.7f) + (float)f * 0.37f, 1.0f);
+                float ang = (float)f * 2.399f + v->time * 1.4f;
+                float rad = (1.0f - ph * 0.65f) * 0.20f * s;
+                float ox = cosf(ang) * rad;
+                float oy = sinf(ang) * rad;
+                float oz = (0.10f + ph * 0.56f) * s;
+                float sz = (0.068f * (1.0f - ph * 0.68f)) * s;
+                uint32_t fc = (ph < 0.28f) ? fl_rgb(255, 242, 148)
+                            : ((ph < 0.62f) ? fl_rgb(255, 134, 32) : fl_rgb(218, 48, 22));
+                draw_entity_box(v, pr->x, pr->y, wz, ang, ox, oy, oz, sz, sz, sz * 1.35f, ph * 0.8f, fc, 256, 0, tz_c);
+            }
+            break;
+        }
+
+        case PROP_FOUNTAIN: {
+            /* Iconic Kaunas Laisves Aleja Circular Granite Fountain with animated turquoise water jets! */
+            draw_ground_shadow(v, pr->x, pr->y, wz, 1.45f * s);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f, 0.0f, 0.0f, 0.16f * s, 1.15f * s, 1.15f * s, 0.16f * s, 0.0f,
+                                TEX_LAISVES_PAVE, TEX_LAISVES_PAVE, TEX_OASIS_WATER, ambient_shade, 0, tz_c, false);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.78f, 0.0f, 0.0f, 0.16f * s, 1.12f * s, 1.12f * s, 0.16f * s, 0.0f,
+                                TEX_SOBORAS_STONE, TEX_SOBORAS_STONE, TEX_OASIS_WATER, ambient_shade, 0, tz_c, false);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f, 0.0f, 0.0f, 0.44f * s, 0.34f * s, 0.34f * s, 0.24f * s, 0.0f,
+                                TEX_SOBORAS_STONE, TEX_SOBORAS_STONE, TEX_SOBORAS_STONE, ambient_shade, 0, tz_c, false);
+            int nj = (tz_c < 26.0f) ? 12 : 6;
+            for (int j = 0; j < nj; j++) {
+                float ph = fmodf(v->time * 2.2f + (float)j * (1.0f / (float)nj), 1.0f);
+                float a = (float)j * (FL_TAU / (float)nj);
+                float r = (0.14f + ph * 0.65f) * s;
+                float h = (0.58f + sinf(ph * FL_PI) * 0.68f) * s;
+                uint32_t wc = (ph < 0.5f) ? fl_rgb(176, 238, 255) : fl_rgb(96, 198, 234);
+                draw_entity_box(v, pr->x, pr->y, wz, a, cosf(a) * r, sinf(a) * r, h,
+                                0.055f * s, 0.055f * s, 0.085f * s, 0.0f, wc, 252, 0, tz_c);
+            }
+            break;
+        }
+
+        case PROP_BENCH:
+            /* Kaunas Promenade Wooden Park Bench with cast-iron frame */
+            draw_ground_shadow(v, pr->x, pr->y, wz, 0.36f * s);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f, 0.0f, 0.0f, 0.19f * s, 0.42f * s, 0.16f * s, 0.035f * s, 0.0f,
+                                TEX_GUN_WOOD, TEX_GUN_WOOD, TEX_GUN_WOOD, ambient_shade, 0, tz_c, false);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f, 0.0f, -0.14f * s, 0.32f * s, 0.42f * s, 0.03f * s, 0.11f * s, 0.0f,
+                                TEX_GUN_WOOD, TEX_GUN_WOOD, TEX_GUN_WOOD, ambient_shade, 0, tz_c, false);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f, -0.34f * s, 0.0f, 0.10f * s, 0.035f * s, 0.16f * s, 0.10f * s, 0.0f,
+                                TEX_GUN_METAL, TEX_GUN_METAL, TEX_GUN_METAL, ambient_shade, 0, tz_c, true);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.0f,  0.34f * s, 0.0f, 0.10f * s, 0.035f * s, 0.16f * s, 0.10f * s, 0.0f,
+                                TEX_GUN_METAL, TEX_GUN_METAL, TEX_GUN_METAL, ambient_shade, 0, tz_c, true);
+            break;
+
         case PROP_PALM:
-            /* Sun-baked Mediterranean / Sahara Oasis Palm Tree! */
+            /* Textured Mediterranean / Sahara Oasis Palm Tree! */
             draw_ground_shadow(v, pr->x, pr->y, wz, 0.52f * s);
-            draw_entity_cyl(v, pr->x, pr->y, wz, wz + 0.90f * s, 0.12f * s, 0.08f * s, 0.1f, fl_rgb(122, 92, 58), ambient_shade, 0, tz_c, false);
-            draw_entity_cyl(v, pr->x + 0.06f, pr->y, wz + 0.85f * s, wz + 1.75f * s, 0.08f * s, 0.06f * s, 0.3f, fl_rgb(138, 106, 68), ambient_shade, 0, tz_c, false);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.1f, 0.0f, 0.0f, 0.45f * s, 0.10f * s, 0.10f * s, 0.45f * s, 0.05f,
+                                TEX_LINDEN_BARK, TEX_LINDEN_BARK, TEX_LINDEN_BARK, ambient_shade, 0, tz_c, false);
+            draw_entity_box_tex(v, pr->x, pr->y, wz, 0.2f, 0.06f * s, 0.0f, 1.30f * s, 0.075f * s, 0.075f * s, 0.45f * s, 0.08f,
+                                TEX_LINDEN_BARK, TEX_LINDEN_BARK, TEX_LINDEN_BARK, ambient_shade, 0, tz_c, false);
             for (int f = 0; f < 6; f++) {
                 float a = (float)f * (FL_TAU / 6.0f) + pr->x * 0.7f;
-                draw_entity_limb(v, pr->x + 0.06f, pr->y, wz, a,
-                                 0.0f, 0.0f, 1.72f * s, 0.065f * s,
-                                 0.65f * s, 0.0f, 1.48f * s, 0.020f * s,
-                                 (f & 1) ? fl_rgb(66, 128, 54) : fl_rgb(84, 146, 62), ambient_shade, 0, tz_c, false);
+                draw_entity_box_tex(v, pr->x + 0.06f * s, pr->y, wz, a, 0.34f * s, 0.0f, 1.66f * s,
+                                    0.36f * s, 0.09f * s, 0.04f * s, -0.32f,
+                                    TEX_LINDEN_LEAF, TEX_LINDEN_LEAF, TEX_LINDEN_LEAF, ambient_shade, 0, tz_c, false);
             }
             break;
 
@@ -1377,6 +1457,26 @@ void mesh3d_draw_vehicle(const View3D *v, const Vehicle *veh, uint32_t ambient_s
     uint32_t olive_dk = fl_rgb(58, 70, 48);
     uint32_t steel    = fl_rgb(56, 60, 64);
 
+    if (veh->kind == VEH_TANK) {
+        /* #5 HEAVY WWII TANK: Riveted Rolled Steel Hull + Muddy Caterpillar Treads + 360-deg Turret + 88mm Cannon! */
+        draw_ground_shadow(v, veh->x, veh->y, veh->z, 1.35f);
+        draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->yaw, 0.0f, -0.68f, 0.24f, 1.28f, 0.22f, 0.24f, 0.0f,
+                            TEX_TANK_TREAD, TEX_TANK_TREAD, TEX_TANK_TREAD, ambient_shade, 0, tz_c, false);
+        draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->yaw, 0.0f,  0.68f, 0.24f, 1.28f, 0.22f, 0.24f, 0.0f,
+                            TEX_TANK_TREAD, TEX_TANK_TREAD, TEX_TANK_TREAD, ambient_shade, 0, tz_c, false);
+        draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->yaw, 0.0f, 0.0f, 0.48f, 1.22f, 0.62f, 0.24f, 0.0f,
+                            TEX_TANK_ARMOR, TEX_TANK_ARMOR, TEX_TANK_ARMOR, ambient_shade, 0, tz_c, true);
+        draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->turret_yaw, -0.05f, 0.0f, 0.88f, 0.58f, 0.48f, 0.22f, 0.0f,
+                            TEX_TANK_ARMOR, TEX_TANK_ARMOR, TEX_TANK_ARMOR, ambient_shade, 0, tz_c, true);
+        draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->turret_yaw, -0.18f, -0.18f, 1.14f, 0.16f, 0.16f, 0.08f, 0.0f,
+                            TEX_GUN_METAL, TEX_GUN_METAL, TEX_GUN_METAL, ambient_shade, 0, tz_c, true);
+        draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->turret_yaw, 1.15f, 0.0f, 0.90f, 0.78f, 0.068f, 0.068f, 0.0f,
+                            TEX_GUN_METAL, TEX_GUN_METAL, TEX_GUN_METAL, ambient_shade, 0, tz_c, true);
+        draw_entity_box_tex(v, veh->x, veh->y, veh->z, veh->turret_yaw, 1.94f, 0.0f, 0.90f, 0.11f, 0.105f, 0.095f, 0.0f,
+                            TEX_GUN_METAL, TEX_GUN_METAL, TEX_GUN_METAL, ambient_shade, 0, tz_c, true);
+        return;
+    }
+
     draw_ground_shadow(v, veh->x, veh->y, veh->z, 0.96f);
 
     /* NANO BANANA 3 UV-TEXTURED WWII SCOUT JEEP!
@@ -1433,6 +1533,18 @@ void mesh3d_draw_vehicle_cockpit(const View3D *v, const GameState *g, const Vehi
     uint32_t wheel_c  = fl_rgb(30, 32, 34);
     uint32_t skin     = fl_rgb(204, 160, 128);
     uint32_t sleeve   = (g->cfg.player_side == SIDE_ATTACKER) ? fl_rgb(88, 104, 88) : fl_rgb(136, 124, 76);
+
+    if (veh->kind == VEH_TANK) {
+        /* 1st-Person Heavy Tank Commander/Gunner View: Armored Glacis + Long 88mm Cannon Barrel! */
+        vm_taper_tex(v, &rig, 0.0f, -0.18f, 0.18f, 0.46f, 0.05f, 0.0f, -0.16f, 0.56f, 0.40f, 0.04f, TEX_TANK_ARMOR, 0, 1.0f);
+        float kick = (veh->cannon_cd > 1.75f) ? ((veh->cannon_cd - 1.75f) * 0.25f) : 0.0f;
+        vm_taper_tex(v, &rig, 0.0f, -0.06f, 0.30f - kick, 0.044f, 0.044f, 0.0f, -0.04f, 1.12f - kick, 0.032f, 0.032f, TEX_GUN_METAL, 0, 1.3f);
+        vm_taper_tex(v, &rig, 0.0f, -0.04f, 1.10f - kick, 0.058f, 0.048f, 0.0f, -0.04f, 1.20f - kick, 0.054f, 0.044f, TEX_GUN_METAL, 0, 1.4f);
+        if (veh->mg_flash_t > 0.0f) {
+            vm_muzzle_flash(v, &rig, 0.0f, -0.04f, 1.26f, 0.18f, g->battle_time * 42.0f);
+        }
+        return;
+    }
 
     /* 1. Nano Banana 3 UV-Textured Riveted Military Jeep Hood & Fenders! */
     vm_taper_tex(v, &rig, 0.0f, -0.02f, 0.16f, 0.34f, 0.05f, 0.0f, -0.03f, 0.72f, 0.25f, 0.04f, TEX_JEEP_BODY, 0, 0.55f);
@@ -1554,4 +1666,132 @@ void mesh3d_draw_sky_plane(const View3D *v, const SkyPlane *sp) {
     draw_entity_box(v, sp->x, sp->y, sp->z, sp->yaw, -1.55f, 0.0f, 0.12f, 0.35f, 0.90f, 0.06f, 0.0f, wing, 235, 0, tz_c);
     draw_entity_box(v, sp->x, sp->y, sp->z, sp->yaw, -1.65f, 0.0f, 0.42f, 0.32f, 0.06f, 0.42f, 0.0f, body, 228, 0, tz_c);
     draw_entity_box(v, sp->x, sp->y, sp->z, sp->yaw,  1.98f, 0.0f, 0.0f,  0.22f, 0.24f, 0.24f, 0.0f, nose, 250, 0, tz_c);
+}
+
+/* ============================================================================
+   7. V6 TECH-BREAKING 3D ENTITIES: VERLET RAGDOLLS, BRICK DEBRIS, SMOKE, STUKA & CONVOY
+   ============================================================================ */
+void mesh3d_draw_ragdoll(const View3D *v, const Ragdoll *rg, uint32_t ambient_shade) {
+    if (!rg->active) return;
+    float cx = rg->px[0], cy = rg->py[0];
+    float dx = cx - v->cam_x, dy = cy - v->cam_y;
+    float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
+    if (tz_c <= 0.25f || tz_c > M3D_MAX_DIST) return;
+
+    TexId uni = rg->is_bomber ? TEX_SOLDIER_BOMBER
+                              : ((rg->side == SIDE_ATTACKER) ? TEX_SOLDIER_GER : TEX_SOLDIER_POL);
+    float body_yaw = atan2f(rg->py[1] - rg->py[0], rg->px[1] - rg->px[0]);
+    float tx = (rg->px[0] + rg->px[1]) * 0.5f;
+    float ty = (rg->py[0] + rg->py[1]) * 0.5f;
+    float tz = (rg->pz[0] + rg->pz[1]) * 0.5f;
+    draw_entity_box_tex(v, tx, ty, tz, body_yaw, 0.0f, 0.0f, 0.0f, 0.18f, 0.15f, 0.10f, 0.0f,
+                        uni, uni, uni, ambient_shade, 0, tz_c, false);
+    draw_entity_box_tex(v, rg->px[2], rg->py[2], rg->pz[2], body_yaw, 0.0f, 0.0f, 0.0f, 0.09f, 0.09f, 0.09f, 0.0f,
+                        TEX_HELMET_STEEL, TEX_HELMET_STEEL, TEX_HELMET_STEEL, ambient_shade, 0, tz_c, true);
+    float lx = (rg->px[0] + rg->px[3]) * 0.5f;
+    float ly = (rg->py[0] + rg->py[3]) * 0.5f;
+    float lz = (rg->pz[0] + rg->pz[3]) * 0.5f;
+    draw_entity_box_tex(v, lx, ly, lz, body_yaw, 0.0f, 0.0f, 0.0f, 0.18f, 0.11f, 0.07f, 0.0f,
+                        uni, uni, uni, (ambient_shade * 200) >> 8, 0, tz_c, false);
+}
+
+void mesh3d_draw_debris(const View3D *v, const DebrisChunk *db, uint32_t ambient_shade) {
+    if (!db->active) return;
+    float dx = db->x - v->cam_x, dy = db->y - v->cam_y;
+    float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
+    if (tz_c <= 0.20f || tz_c > 32.0f) return;
+    float s = db->size;
+    draw_entity_box_tex(v, db->x, db->y, db->z, db->rot, 0.0f, 0.0f, 0.0f,
+                        s, s * 0.72f, s * 0.58f, db->rot * 0.6f,
+                        (TexId)db->tex_id, (TexId)db->tex_id, (TexId)db->tex_id,
+                        ambient_shade, 0, tz_c, false);
+}
+
+void mesh3d_draw_smoke(const View3D *v, const SmokeCloud *sm) {
+    if (!sm->active) return;
+    float dx = sm->x - v->cam_x, dy = sm->y - v->cam_y;
+    float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
+    if (tz_c <= 0.45f || tz_c > M3D_MAX_DIST) return;
+    float fade = fl_clampf(sm->life / 2.2f, 0.0f, 1.0f);
+    float r = sm->radius * (0.45f + 0.55f * (1.0f - sm->life / sm->max_life));
+    static const float OFFS[5][3] = {
+        { 0.00f,  0.00f,  0.20f }, { 0.42f,  0.24f,  0.10f },
+        {-0.40f,  0.26f,  0.35f }, { 0.22f, -0.42f,  0.48f },
+        {-0.26f, -0.34f,  0.75f }
+    };
+    for (int k = 0; k < 5; k++) {
+        float px = sm->x + OFFS[k][0] * r;
+        float py = sm->y + OFFS[k][1] * r;
+        float pz = sm->z + OFFS[k][2] * r;
+        ProjV p;
+        if (!project_world(v, (V3){px, py, pz}, &p)) continue;
+        int sz = fl_clampi((int)(r * 0.46f * v->proj_scale / p.tz), 4, 58);
+        int cx = (int)p.sx, cy = (int)p.sy;
+        uint16_t zq = m3d_encode_z(p.tz);
+        uint32_t scol = fl_rgb(86 + k * 6, 84 + k * 6, 82 + k * 5);
+        uint32_t alpha = (uint32_t)(fade * 110.0f);
+        int x0 = fl_clampi(cx - sz, 0, v->w - 1), x1 = fl_clampi(cx + sz, 0, v->w - 1);
+        int y0 = fl_clampi(cy - sz, 0, v->h - 1), y1 = fl_clampi(cy + sz, 0, v->h - 1);
+        int r2 = sz * sz;
+        for (int yy = y0; yy <= y1; yy += 2) {
+            int ddy = yy - cy;
+            uint32_t *row = &v->fb[yy * v->w];
+            uint16_t *zrow = &v->zbuf[yy * v->w];
+            for (int xx = x0; xx <= x1; xx += 2) {
+                int ddx = xx - cx;
+                if (ddx * ddx + ddy * ddy <= r2 && zq < zrow[xx]) {
+                    uint32_t bl = fl_lerp_rgb(row[xx], scol, alpha);
+                    row[xx] = bl;
+                    if (xx + 1 < v->w) row[xx + 1] = bl;
+                    if (yy + 1 < v->h) {
+                        v->fb[(yy + 1) * v->w + xx] = bl;
+                        if (xx + 1 < v->w) v->fb[(yy + 1) * v->w + xx + 1] = bl;
+                    }
+                }
+            }
+        }
+    }
+}
+
+void mesh3d_draw_stuka(const View3D *v, const StukaEvent *st) {
+    if (!st->active) return;
+    float dx = st->x - v->cam_x, dy = st->y - v->cam_y;
+    float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
+    if (tz_c <= 1.5f || tz_c > 120.0f) return;
+    float pitch = (st->vz < 0.0f) ? 0.36f : -0.30f;
+    draw_entity_box_tex(v, st->x, st->y, st->z, st->yaw, 0.0f, 0.0f, 0.0f, 2.2f, 0.34f, 0.32f, pitch,
+                        TEX_TANK_ARMOR, TEX_TANK_ARMOR, TEX_TANK_ARMOR, 240, 0, tz_c, true);
+    draw_entity_box_tex(v, st->x, st->y, st->z, st->yaw, 0.35f, 0.0f, -0.14f, 0.62f, 3.10f, 0.09f, pitch,
+                        TEX_TANK_ARMOR, TEX_TANK_ARMOR, TEX_TANK_ARMOR, 245, 0, tz_c, true);
+    draw_entity_box(v, st->x, st->y, st->z, st->yaw, 2.25f, 0.0f, 0.0f, 0.25f, 0.28f, 0.28f, pitch,
+                    fl_rgb(244, 198, 52), 256, 0, tz_c);
+}
+
+void mesh3d_draw_convoy(const View3D *v, const ArmoredConvoy *cv, uint32_t ambient_shade) {
+    if (!cv->active) return;
+    float dx = cv->x - v->cam_x, dy = cv->y - v->cam_y;
+    float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
+    if (tz_c <= 0.45f || tz_c > M3D_MAX_DIST + 14.0f) return;
+    draw_ground_shadow(v, cv->x, cv->y, cv->z, 1.35f);
+    draw_entity_box_tex(v, cv->x, cv->y, cv->z, cv->yaw, 0.0f, 0.0f, 0.46f, 1.48f, 0.68f, 0.34f, 0.0f,
+                        TEX_TANK_ARMOR, TEX_TANK_ARMOR, TEX_TANK_ARMOR, ambient_shade, fl_rgb(122, 34, 28), tz_c, true);
+    draw_entity_box_tex(v, cv->x, cv->y, cv->z, cv->yaw, 0.0f, -0.72f, 0.24f, 1.42f, 0.16f, 0.22f, 0.0f,
+                        TEX_TANK_TREAD, TEX_TANK_TREAD, TEX_TANK_TREAD, ambient_shade, 0, tz_c, false);
+    draw_entity_box_tex(v, cv->x, cv->y, cv->z, cv->yaw, 0.0f,  0.72f, 0.24f, 1.42f, 0.16f, 0.22f, 0.0f,
+                        TEX_TANK_TREAD, TEX_TANK_TREAD, TEX_TANK_TREAD, ambient_shade, 0, tz_c, false);
+    draw_entity_box_tex(v, cv->x, cv->y, cv->z, cv->yaw, 0.0f, 0.0f, 0.94f, 0.48f, 0.42f, 0.20f, 0.0f,
+                        TEX_GUN_METAL, TEX_GUN_METAL, TEX_GUN_METAL, ambient_shade, 0, tz_c, true);
+    /* Boss Health Bar above Armored Convoy */
+    ProjV top_p;
+    if (project_world(v, (V3){cv->x, cv->y, cv->z + 1.55f}, &top_p)) {
+        int cx = (int)top_p.sx, cy = (int)top_p.sy - 6;
+        int bw = 48;
+        if (cx > bw && cx < v->w - bw && cy > 14 && cy < v->h - 10) {
+            int fill = (int)(fl_clampf(cv->hp / cv->max_hp, 0.0f, 1.0f) * (float)(bw - 2));
+            for (int yy = cy - 3; yy <= cy + 2; yy++)
+                for (int xx = cx - bw / 2; xx < cx + bw / 2; xx++) v->fb[yy * v->w + xx] = fl_rgb(24, 14, 14);
+            for (int yy = cy - 2; yy <= cy + 1; yy++)
+                for (int xx = cx - bw / 2 + 1; xx < cx - bw / 2 + 1 + fill; xx++) v->fb[yy * v->w + xx] = fl_rgb(255, 142, 42);
+        }
+    }
 }

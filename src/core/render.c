@@ -67,9 +67,15 @@ static void ui_rect_alpha(Renderer *r, int x, int y, int w, int h, uint32_t col,
     int y0 = fl_clampi(y, 0, r->height);
     int x1 = fl_clampi(x + w, 0, r->width);
     int y1 = fl_clampi(y + h, 0, r->height);
+    uint32_t a_byte = (alpha256 >= 255u) ? 255u : alpha256;
+    uint32_t col_a  = (a_byte << 24) | (col & 0x00FFFFFFu);
     for (int yy = y0; yy < y1; yy++) {
         uint32_t *row = &r->fb[yy * r->width];
-        for (int xx = x0; xx < x1; xx++) row[xx] = fl_lerp_rgb(row[xx], col, alpha256);
+        for (int xx = x0; xx < x1; xx++) {
+            uint32_t dst = row[xx];
+            if ((dst >> 24) == 0u) row[xx] = col_a;
+            else                   row[xx] = fl_lerp_rgb(dst, col, alpha256);
+        }
     }
 }
 
@@ -154,36 +160,41 @@ static void apply_camera_roll_inplace(Renderer *r, float angle_rad) {
    ============================================================================ */
 static void get_atmosphere(const GameState *g, uint32_t *sky_top, uint32_t *sky_hor, uint32_t *fog_col) {
     const BattleConfig *cfg = &g->cfg;
+    uint32_t st, sh, fc;
     if (g->map.id == MAP_SUNSCORCH) {
-        /* Sun-drenched Mediterranean / Sahara Desert sky + warm golden sand horizon! */
-        *sky_top = fl_rgb(44, 118, 198);
-        *sky_hor = fl_rgb(232, 212, 164);
-        *fog_col = fl_rgb(208, 186, 144);
-        return;
-    }
-    if (g->map.id == MAP_ARDENNES) {
-        /* Cool misty Ardennes pine forest sky + woodland autumn mist! */
-        *sky_top = fl_rgb(76, 102, 124);
-        *sky_hor = fl_rgb(168, 178, 168);
-        *fog_col = fl_rgb(138, 148, 138);
-        return;
-    }
-    if (g->map.id == MAP_METROPOLIS) {
-        /* Rich cinematic European Grand Metropolis sky + warm golden horizon! */
-        *sky_top = fl_rgb(56, 94, 146);
-        *sky_hor = fl_rgb(206, 196, 174);
-        *fog_col = fl_rgb(164, 158, 144);
-        return;
-    }
-    if (cfg->time_of_day == TIME_DAWN) {
-        *sky_top = fl_rgb(76, 86, 108); *sky_hor = fl_rgb(184, 152, 128); *fog_col = fl_rgb(156, 138, 124);
+        st = fl_rgb(44, 118, 198); sh = fl_rgb(232, 212, 164); fc = fl_rgb(208, 186, 144);
+    } else if (g->map.id == MAP_ARDENNES) {
+        st = fl_rgb(76, 102, 124); sh = fl_rgb(168, 178, 168); fc = fl_rgb(138, 148, 138);
+    } else if (g->map.id == MAP_METROPOLIS) {
+        /* Golden-Hour Kaunas Laisves Aleja Sky! */
+        st = fl_rgb(48, 86, 142); sh = fl_rgb(228, 196, 154); fc = fl_rgb(176, 162, 142);
+    } else if (cfg->time_of_day == TIME_DAWN) {
+        st = fl_rgb(76, 86, 108); sh = fl_rgb(184, 152, 128); fc = fl_rgb(156, 138, 124);
     } else if (cfg->time_of_day == TIME_DUSK) {
-        *sky_top = fl_rgb(54, 58, 76); *sky_hor = fl_rgb(162, 114, 88); *fog_col = fl_rgb(124, 98, 84);
-    } else if (cfg->weather == WEATHER_OVERCAST || cfg->weather == WEATHER_SMOKE) {
-        *sky_top = fl_rgb(92, 96, 100); *sky_hor = fl_rgb(154, 150, 140); *fog_col = fl_rgb(136, 132, 124);
+        st = fl_rgb(54, 58, 76); sh = fl_rgb(162, 114, 88); fc = fl_rgb(124, 98, 84);
     } else {
-        *sky_top = fl_rgb(86, 118, 152); *sky_hor = fl_rgb(192, 184, 162); *fog_col = fl_rgb(162, 156, 142);
+        st = fl_rgb(86, 118, 152); sh = fl_rgb(192, 184, 162); fc = fl_rgb(162, 156, 142);
     }
+
+    /* #6 Live Weather & Burning Night Cycle (Thunderstorm + Lightning + Burning Night!) */
+    if (g->rain_intensity > 0.02f) {
+        uint32_t a = (uint32_t)(g->rain_intensity * 210.0f);
+        st = fl_lerp_rgb(st, fl_rgb(38, 44, 54), a);
+        sh = fl_lerp_rgb(sh, fl_rgb(92, 98, 106), a);
+        fc = fl_lerp_rgb(fc, fl_rgb(76, 82, 90), a);
+    }
+    if (g->night_factor > 0.02f) {
+        uint32_t a = (uint32_t)(g->night_factor * 242.0f);
+        st = fl_lerp_rgb(st, fl_rgb(10, 14, 28), a);
+        sh = fl_lerp_rgb(sh, fl_rgb(56, 30, 22), a); /* Warm burning-city horizon glow! */
+        fc = fl_lerp_rgb(fc, fl_rgb(24, 20, 22), a);
+    }
+    if (g->lightning_t > 0.02f) {
+        uint32_t la = (uint32_t)(fl_clampf(g->lightning_t, 0.0f, 1.0f) * 210.0f);
+        st = fl_lerp_rgb(st, fl_rgb(236, 244, 255), la);
+        sh = fl_lerp_rgb(sh, fl_rgb(242, 248, 255), la);
+    }
+    *sky_top = st; *sky_hor = sh; *fog_col = fc;
 }
 
 static void draw_sky_and_planes(Renderer *r, const GameState *g,
@@ -338,6 +349,15 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
                 }
             } else {
                 col = g->assets.textures[TEX_COBBLE][ty * TEX_SIZE + tx];
+            }
+            if ((unsigned)cx < (unsigned)g->map.width && (unsigned)cy < (unsigned)g->map.height) {
+                uint8_t sc_trk = g->map.cells[cy * MAP_W + cx].scorch;
+                if (sc_trk > 0) light = (light * (uint32_t)(256 - (sc_trk >> 1))) >> 8;
+            }
+            if (g->night_factor > 0.02f) {
+                uint32_t nm = (uint32_t)(256.0f - g->night_factor * 158.0f + g->lightning_t * 140.0f);
+                if (nm > 256u) nm = 256u;
+                light = (light * nm) >> 8;
             }
             uint32_t lit = fl_shade(col, light);
             row[x] = fog_t ? fl_lerp_rgb(lit, fog_col, fog_t) : lit;
@@ -576,6 +596,11 @@ static void draw_walls(Renderer *r, const GameState *g,
 
             uint32_t shade = (side == 1) ? 190 : 256;
             if (mc->flags & CELL_FLAG_INDOOR) shade = (shade * 192) >> 8;
+            if (g->night_factor > 0.02f) {
+                uint32_t nm = (uint32_t)(256.0f - g->night_factor * 165.0f + g->lightning_t * 155.0f);
+                if (nm > 256u) nm = 256u;
+                shade = (shade * nm) >> 8;
+            }
 
             if (mc->kind == CELL_PILLAR) {
                 float flt = sinf(wall_x * FL_TAU * 3.0f);
@@ -974,9 +999,10 @@ static void draw_hud(Renderer *r, const GameState *g) {
             ui_text_centered(r, cy + 44, 1, fl_rgb(255, 236, 148), "! GRENADE !");
         }
 
-        /* Show crisp [E] OPEN LOOT CHEST or [E] DRIVE SCOUT JEEP prompt */
+        /* Show crisp [E] OPEN LOOT CHEST or [E] DRIVE HEAVY TANK / SCOUT JEEP prompt */
         if (pl->vehicle_idx < 0) {
-            bool near_chest = false, near_jeep = false;
+            bool near_chest = false;
+            int near_veh = -1;
             for (int i = 0; i < MAX_CRATES; i++) {
                 if (!g->crates[i].active || g->crates[i].opened) continue;
                 float dx = g->crates[i].x - pl->x, dy = g->crates[i].y - pl->y;
@@ -986,17 +1012,19 @@ static void draw_hud(Renderer *r, const GameState *g) {
                 for (int i = 0; i < g->vehicle_count; i++) {
                     if (!g->vehicles[i].active || g->vehicles[i].occupied) continue;
                     float dx = g->vehicles[i].x - pl->x, dy = g->vehicles[i].y - pl->y;
-                    if (dx * dx + dy * dy < 3.8f * 3.8f) { near_jeep = true; break; }
+                    if (dx * dx + dy * dy < 3.8f * 3.8f) { near_veh = i; break; }
                 }
             }
             if (near_chest) {
                 ui_rect_alpha(r, cx - 76, cy + 56, 152, 16, fl_rgb(26, 22, 12), 215);
                 ui_box_border(r, cx - 76, cy + 56, 152, 16, fl_rgb(255, 206, 62));
                 ui_text_centered(r, cy + 60, 1, fl_rgb(255, 232, 128), "[E] OPEN LOOT CHEST");
-            } else if (near_jeep) {
-                ui_rect_alpha(r, cx - 80, cy + 56, 160, 16, fl_rgb(14, 24, 28), 215);
-                ui_box_border(r, cx - 80, cy + 56, 160, 16, fl_rgb(76, 224, 255));
-                ui_text_centered(r, cy + 60, 1, fl_rgb(172, 242, 255), "[E] DRIVE SCOUT JEEP");
+            } else if (near_veh >= 0) {
+                bool is_tk = (g->vehicles[near_veh].kind == VEH_TANK);
+                ui_rect_alpha(r, cx - 86, cy + 56, 172, 16, fl_rgb(14, 24, 28), 215);
+                ui_box_border(r, cx - 86, cy + 56, 172, 16, is_tk ? gold_col : fl_rgb(76, 224, 255));
+                ui_text_centered(r, cy + 60, 1, is_tk ? fl_rgb(255, 232, 138) : fl_rgb(172, 242, 255),
+                                 is_tk ? "[E] DRIVE HEAVY TANK" : "[E] DRIVE SCOUT JEEP");
             }
         }
     }
@@ -1164,23 +1192,31 @@ static void draw_hud(Renderer *r, const GameState *g) {
         }
 
         if (pl->vehicle_idx >= 0 && pl->vehicle_idx < g->vehicle_count) {
-            /* Crisp Motorized Scout Jeep Speedometer & Controls Panel! */
+            /* Crisp Heavy Tank / Motorized Scout Jeep Speedometer & Weapon Status Panel! */
             const Vehicle *veh = &g->vehicles[pl->vehicle_idx];
+            bool is_tk = (veh->kind == VEH_TANK);
             int kmh = (int)(fabsf(veh->speed) * 7.0f + 0.5f);
-            int br_w = (sc == 2) ? 210 : 176;
+            int br_w = (sc == 2) ? 216 : 180;
             int br_h = (sc == 2) ? 56  : 46;
             int br_x = W - br_w - 6;
             int br_y = H - br_h - 6;
+            uint32_t vc = is_tk ? gold_col : fl_rgb(76, 224, 255);
             ui_rect_alpha(r, br_x, br_y, br_w, br_h, bg_col, 222);
-            ui_box_border(r, br_x, br_y, br_w, br_h, fl_rgb(76, 224, 255));
-            ui_rect(r, br_x, br_y, br_w, 2, fl_rgb(76, 224, 255));
-            ui_text(r, br_x + 6, br_y + 5, 1, fl_rgb(138, 232, 255), "SCOUT JEEP  .30 MG READY");
+            ui_box_border(r, br_x, br_y, br_w, br_h, vc);
+            ui_rect(r, br_x, br_y, br_w, 2, vc);
+            if (is_tk) {
+                ui_text(r, br_x + 6, br_y + 5, 1, (veh->cannon_cd <= 0.0f) ? gold_col : en_col,
+                        (veh->cannon_cd <= 0.0f) ? "HEAVY TANK  88MM READY" : "HEAVY TANK  LOADING 88MM");
+            } else {
+                ui_text(r, br_x + 6, br_y + 5, 1, fl_rgb(138, 232, 255), "SCOUT JEEP  .30 MG READY");
+            }
             snprintf(buf, sizeof(buf), "%3d KM/H", kmh);
             ui_text(r, br_x + 6, br_y + 16, sc, gold_col, buf);
-            int sw = (int)(fl_clampf(fabsf(veh->speed) / 8.8f, 0.0f, 1.0f) * (float)(br_w - 12));
+            int sw = (int)(fl_clampf(fabsf(veh->speed) / (is_tk ? 5.6f : 8.8f), 0.0f, 1.0f) * (float)(br_w - 12));
             ui_rect(r, br_x + 6, br_y + br_h - 17, br_w - 12, 4, fl_rgb(32, 38, 42));
-            if (sw > 0) ui_rect(r, br_x + 6, br_y + br_h - 17, sw, 4, fl_rgb(76, 224, 255));
-            ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(168, 174, 158), "WASD DRIVE  LMB MG  Q HORN  E EXIT");
+            if (sw > 0) ui_rect(r, br_x + 6, br_y + br_h - 17, sw, 4, vc);
+            ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(168, 174, 158),
+                    is_tk ? "LMB 88MM  RMB MG  WASD HULL  E EXIT" : "WASD DRIVE  LMB MG  Q HORN  E EXIT");
         } else {
             uint8_t wrar = pl->weapon_rarity[pl->weapon];
             uint32_t rar_col = game_rarity_color(wrar);
@@ -1543,17 +1579,20 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
     }
 
     if (g->screen == SCREEN_MAIN_MENU) {
-        /* Bespoke sweeping live-preview vista camera down dense streets/forest/kasbah! */
+        /* Bespoke sweeping live-preview vista camera down Kaunas Laisves Aleja! */
         if (g->map.id == MAP_METROPOLIS) {
-            cam_x = 80.5f; cam_y = 118.0f; cam_z = 1.35f; /* Looking down Grand Avenue lined by multi-story buildings! */
+            cam_x = 64.5f; cam_y = 80.5f; cam_z = 1.35f; /* Looking straight East down Laisves Aleja -> Fountain -> Soboras! */
+            cam_yaw = 0.0f + sinf(g->battle_time * 0.22f) * 0.16f;
         } else if (g->map.id == MAP_ARDENNES) {
-            cam_x = 80.5f; cam_y = 112.0f; cam_z = 1.20f; /* Looking into Crossroads Forest Village & Stone Chapel! */
+            cam_x = 80.5f; cam_y = 112.0f; cam_z = 1.20f;
+            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.22f;
         } else if (g->map.id == MAP_SUNSCORCH) {
-            cam_x = 80.5f; cam_y = 102.0f; cam_z = 1.35f; /* Looking across Turquoise Palm Oasis & Kasbah Bazaar! */
+            cam_x = 80.5f; cam_y = 102.0f; cam_z = 1.35f;
+            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.22f;
         } else {
-            cam_x = 63.5f; cam_y = 82.0f;  cam_z = 1.15f; /* Operation Citadel Iron Viaduct Vista! */
+            cam_x = 63.5f; cam_y = 82.0f;  cam_z = 1.15f;
+            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.22f;
         }
-        cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.22f;
         cam_pitch = 0.04f;
     }
 
@@ -1684,6 +1723,25 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
     for (int i = 0; i < MAX_EXPLOSIONS; i++) {
         if (g->explosions[i].active) mesh3d_draw_explosion(&v3d, &g->explosions[i]);
     }
+    /* V6 Entities: Verlet Ragdolls, Bouncing Textured Brick Debris, Volumetric Smoke, Stuka, Convoy & P2P Friends! */
+    for (int i = 0; i < MAX_RAGDOLLS; i++) {
+        if (g->ragdolls[i].active) mesh3d_draw_ragdoll(&v3d, &g->ragdolls[i], 230);
+    }
+    for (int i = 0; i < MAX_DEBRIS; i++) {
+        if (g->debris[i].active) mesh3d_draw_debris(&v3d, &g->debris[i], 235);
+    }
+    for (int i = 0; i < MAX_SMOKES; i++) {
+        if (g->smokes[i].active) mesh3d_draw_smoke(&v3d, &g->smokes[i]);
+    }
+    if (g->stuka.active)  mesh3d_draw_stuka(&v3d, &g->stuka);
+    if (g->convoy.active) mesh3d_draw_convoy(&v3d, &g->convoy, 232);
+    for (int i = 0; i < MAX_REMOTE; i++) {
+        const RemotePlayer *rp = &g->remote_players[i];
+        if (!rp->active) continue;
+        mesh3d_draw_soldier(&v3d, rp->x, rp->y, rp->z, rp->yaw, (Side)rp->side,
+                            rp->firing ? POSE_FIRE : POSE_IDLE, g->battle_time * 4.0f,
+                            245, 0, true, rp->weapon == WEAP_SMG, false, false, 1.0f);
+    }
 
     /* 4C. Battle Royale Glowing 3D Shrinking Storm Curtain! */
     draw_storm_wall(r, g, cam_x, cam_y, cam_z, dir_x, dir_y, plane_x, plane_y, horizon_y, proj_scale);
@@ -1691,6 +1749,40 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
     /* 5. Tracers & Particles */
     draw_tracers_and_particles(r, g, cam_x, cam_y, cam_z, dir_x, dir_y, plane_x, plane_y,
                                inv_det, horizon_y, proj_scale, fog_col);
+
+    /* 5A-0. #6 Slanted 3D Storm Rain Streaks + #9 Enemy Ace Sniper Scope Glint! */
+    if (g->rain_intensity > 0.12f) {
+        int drops = (int)(g->rain_intensity * 140.0f);
+        uint32_t rcol = fl_rgb(176, 194, 214);
+        uint32_t seed_r = (uint32_t)(g->battle_time * 60.0f) * 2654435761u;
+        for (int k = 0; k < drops; k++) {
+            seed_r = seed_r * 1664525u + 1013904223u;
+            int rx = (int)(seed_r % (uint32_t)r->width);
+            int ry = (int)((seed_r >> 12) % (uint32_t)r->height);
+            for (int s = 0; s < 7; s++) {
+                int xx = rx - (s >> 1), yy = ry + s;
+                if ((unsigned)xx < (unsigned)r->width && (unsigned)yy < (unsigned)r->height) {
+                    r->fb[yy * r->width + xx] = fl_lerp_rgb(r->fb[yy * r->width + xx], rcol, 88);
+                }
+            }
+        }
+    }
+    if (g->screen == SCREEN_PLAYING && g->player.alive) {
+        for (int i = 0; i < np->count; i++) {
+            if (!np->active[i] || np->state[i] == AI_DEAD || !np->is_sniper[i]) continue;
+            float dx = np->x[i] - cam_x, dy = np->y[i] - cam_y;
+            float tz = inv_det * (-plane_y * dx + plane_x * dy);
+            if (tz <= 1.0f || tz > 75.0f) continue;
+            float tx = inv_det * (dir_y * dx - dir_x * dy);
+            int sx = (int)((float)r->width * 0.5f * (1.0f + tx / tz));
+            int sy = horizon_y - (int)((np->z[i] + 0.78f - cam_z) * proj_scale / tz);
+            if (sx < 12 || sx >= r->width - 12 || sy < 24 || sy >= r->height - 24) continue;
+            int gl = 4 + (int)(fabsf(sinf(g->battle_time * 6.0f)) * 5.0f);
+            ui_rect(r, sx - gl, sy, gl * 2 + 1, 1, fl_rgb(255, 255, 240));
+            ui_rect(r, sx, sy - gl, 1, gl * 2 + 1, fl_rgb(255, 255, 240));
+            ui_rect(r, sx - 2, sy - 2, 5, 5, fl_rgb(255, 246, 200));
+        }
+    }
 
     /* 5A. Battlefield 3D [Q] Spotted Enemy Overhead Red Diamond Markers! */
     if (g->screen == SCREEN_PLAYING && g->player.alive) {
@@ -1718,7 +1810,50 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
         apply_camera_roll_inplace(r, g->player.slide_roll);
     }
 
-    /* 6. True 3D Weapon Viewmodel / Recon Optical Sniper Scope / Scout Jeep Cockpit + HUD */
+    /* 5C. #7 Fast Quarter-Res Software HDR Bloom Glow (Fireballs, Bonfires, Muzzle Flash, Lightning!) */
+    {
+        int W = r->width, H = r->height;
+        int bw = W >> 2, bh = H >> 2;
+        static uint16_t br_r[MAX_FB_W / 4 * MAX_FB_H / 4];
+        static uint16_t br_g[MAX_FB_W / 4 * MAX_FB_H / 4];
+        static uint16_t br_b[MAX_FB_W / 4 * MAX_FB_H / 4];
+        for (int by = 0; by < bh; by++) {
+            const uint32_t *src = &r->fb[(by << 2) * W];
+            int ro = by * bw;
+            for (int bx = 0; bx < bw; bx++) {
+                uint32_t c = src[bx << 2];
+                int rr = (int)((c >> 16) & 255u), gg = (int)((c >> 8) & 255u), bb = (int)(c & 255u);
+                int lum = (rr * 3 + gg * 4 + bb) >> 3;
+                if (lum > 205) {
+                    int k = (lum - 205) * 3;
+                    br_r[ro + bx] = (uint16_t)((rr * k) >> 8);
+                    br_g[ro + bx] = (uint16_t)((gg * k) >> 8);
+                    br_b[ro + bx] = (uint16_t)((bb * k) >> 8);
+                } else {
+                    br_r[ro + bx] = 0; br_g[ro + bx] = 0; br_b[ro + bx] = 0;
+                }
+            }
+        }
+        for (int y = 0; y < H; y++) {
+            int by = fl_clampi(y >> 2, 1, bh - 2);
+            uint32_t *row = &r->fb[y * W];
+            for (int x = 0; x < W; x++) {
+                int bx = fl_clampi(x >> 2, 1, bw - 2);
+                int idx = by * bw + bx;
+                uint32_t ar = (uint32_t)(br_r[idx] + br_r[idx - 1] + br_r[idx + 1] + br_r[idx - bw] + br_r[idx + bw]) / 9u;
+                if (ar < 2u) continue;
+                uint32_t ag = (uint32_t)(br_g[idx] + br_g[idx - 1] + br_g[idx + 1] + br_g[idx - bw] + br_g[idx + bw]) / 9u;
+                uint32_t ab = (uint32_t)(br_b[idx] + br_b[idx - 1] + br_b[idx + 1] + br_b[idx - bw] + br_b[idx + bw]) / 9u;
+                uint32_t c = row[x];
+                uint32_t nr = ((c >> 16) & 255u) + ar; if (nr > 255u) nr = 255u;
+                uint32_t ng = ((c >> 8)  & 255u) + ag; if (ng > 255u) ng = 255u;
+                uint32_t nb = (c & 255u) + ab;         if (nb > 255u) nb = 255u;
+                row[x] = 0xFF000000u | (nr << 16) | (ng << 8) | nb;
+            }
+        }
+    }
+
+    /* 6. True 3D Weapon Viewmodel / Recon Optical Sniper Scope / Vehicle Cockpit + HUD */
     const MapCell *pmc = map_at(&g->map, (int)g->player.x, (int)g->player.y);
     uint32_t vm_shade = (g->player.flash_t > 0.0f) ? 256u : (uint32_t)fl_clampi(pmc->light + 24, 150, 256);
     if (g->screen == SCREEN_PLAYING) {
@@ -1759,6 +1894,48 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
                 mesh3d_draw_viewmodel(&v3d, g, vm_shade);
             }
         }
+        draw_menu_overlay(r, g);
+    }
+}
+
+/* Transparent HUD/Menu-Only pass for compositing over our Native 4K WebGL2 3D Engine! */
+void renderer_draw_hud_only(Renderer *r, const GameState *g) {
+    memset(r->fb, 0, (size_t)(r->width * r->height) * sizeof(uint32_t));
+    memset(r->zbuf, 0xFF, (size_t)(r->width * r->height) * sizeof(uint16_t));
+    if (g->screen == SCREEN_PLAYING) {
+        bool recon_scope = (g->player.alive && g->player.vehicle_idx < 0 &&
+                            g->player.pclass == CLASS_RECON && g->player.weapon == WEAP_RIFLE && g->player.aiming);
+        if (recon_scope) {
+            int cx = r->width / 2, cy = r->height / 2;
+            int rad = (r->height * 43) / 100;
+            int r2 = rad * rad, r2_rim = (rad + 4) * (rad + 4);
+            for (int y = 0; y < r->height; y++) {
+                int dy = y - cy, dy2 = dy * dy;
+                uint32_t *row = &r->fb[y * r->width];
+                for (int x = 0; x < r->width; x++) {
+                    int dx = x - cx, d2 = dx * dx + dy2;
+                    if (d2 > r2_rim) row[x] = fl_rgb(8, 10, 8);
+                    else if (d2 > r2) row[x] = fl_rgb(42, 46, 40);
+                }
+            }
+            ui_rect(r, cx - rad, cy, rad * 2, 1, fl_rgb(16, 18, 16));
+            ui_rect(r, cx, cy - rad, 1, rad * 2, fl_rgb(16, 18, 16));
+            ui_text_centered(r, cy + rad - 14, 1, fl_rgb(232, 206, 118), "ZF-39 3.5X OPTICS");
+        } else {
+            View3D v3d = {
+                .w = r->width, .h = r->height, .fb = r->fb, .zbuf = r->zbuf,
+                .assets = &g->assets, .fog_col = 0, .time = g->battle_time
+            };
+            const MapCell *pmc = map_at(&g->map, (int)g->player.x, (int)g->player.y);
+            uint32_t vm_shade = (g->player.flash_t > 0.0f) ? 256u : (uint32_t)fl_clampi(pmc->light + 24, 150, 256);
+            if (g->player.vehicle_idx >= 0 && g->player.vehicle_idx < g->vehicle_count) {
+                mesh3d_draw_vehicle_cockpit(&v3d, g, &g->vehicles[g->player.vehicle_idx], vm_shade);
+            } else {
+                mesh3d_draw_viewmodel(&v3d, g, vm_shade);
+            }
+        }
+        draw_hud(r, g);
+    } else {
         draw_menu_overlay(r, g);
     }
 }

@@ -14,6 +14,7 @@ typedef struct {
 void renderer_init(Renderer *r, int w, int h);
 void renderer_resize(Renderer *r, int w, int h);
 void renderer_draw_frame(Renderer *r, const GameState *g);
+void renderer_draw_hud_only(Renderer *r, const GameState *g);
 
 /* Write current framebuffer to a standard binary PPM image (for visual inspection & screenshots) */
 bool renderer_save_ppm(const Renderer *r, const char *path);

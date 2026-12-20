@@ -30,6 +30,7 @@ typedef enum {
     KEY_6,
     KEY_7,
     KEY_I,
+    KEY_N,
     KEY_ESC,
     KEY_ENTER,
     KEY_UP,

@@ -45,6 +45,7 @@ int npc_spawn(NpcPool *pool, Side side, float x, float y, float yaw,
     pool->crouching[slot]   = 0;
     pool->helmet_off[slot]  = 0;
     pool->is_bomber[slot]   = bomber ? 1 : 0;
+    pool->is_sniper[slot]   = 0;
     pool->target_id[slot]   = -1;
 
     pool->x[slot]           = x;
@@ -134,6 +135,10 @@ void npc_apply_damage(GameState *g, int idx, float dmg, float from_x, float from
         p->crouching[idx] = 0;
         p->flash_t[idx] = 0.0f;
         p->dead_t[idx] = 0.0f;
+        /* #4 Lightweight Verlet Ragdoll Physics Launch! */
+        game_spawn_ragdoll(g, (Side)p->side[idx], p->is_bomber[idx] != 0,
+                           p->x[idx], p->y[idx], p->z[idx], from_x, from_y,
+                           fl_clampf(dmg * 0.048f, 2.2f, 11.5f));
         if (p->side[idx] == SIDE_ATTACKER) {
             g->attacker_casualties++;
             g->attacker_org = fl_clampf(g->attacker_org - 0.55f, 0.0f, 100.0f);
@@ -147,7 +152,14 @@ void npc_apply_damage(GameState *g, int idx, float dmg, float from_x, float from
             g->player.kills++;
             if (headshot) g->player.headshots++;
             bool killed_bomber = (p->is_bomber[idx] != 0);
-            if (killed_bomber) {
+            bool killed_sniper = (p->is_sniper[idx] != 0);
+            if (headshot || killed_bomber || killed_sniper) g->hitstop_t = 0.040f; /* #7 Micro Hit-Stop! */
+            if (killed_sniper) {
+                game_award_score(g, 300, "ACE SNIPER DOWN! MYTHIC +300");
+                g->player.shield = 100.0f;
+                g->player.weapon_unlocked[WEAP_STG44] = true;
+                g->player.weapon_rarity[g->player.weapon] = RARITY_LEGENDARY;
+            } else if (killed_bomber) {
                 game_award_score(g, 250, "HEAVY BOMBER DOWN! +250");
                 g->player.shield = fminf(100.0f, g->player.shield + 30.0f);
                 g->player.ammo_res[WEAP_ROCKET] += 2;
@@ -163,7 +175,9 @@ void npc_apply_damage(GameState *g, int idx, float dmg, float from_x, float from
 
             const char *enemy_tag = (g->cfg.mode == MODE_BATTLE_ROYALE) ? "RIVAL" :
                                     ((p->side[idx] == SIDE_ATTACKER) ? g->cfg.attacker.country : g->cfg.defender.country);
-            if (killed_bomber) {
+            if (killed_sniper) {
+                snprintf(g->player.kill_popup, sizeof(g->player.kill_popup), "ACE SNIPER DOWN! [%d]", g->player.kills);
+            } else if (killed_bomber) {
                 snprintf(g->player.kill_popup, sizeof(g->player.kill_popup), "HEAVY BOMBER DOWN! [%d]", g->player.kills);
             } else if (g->player.streak_count >= 3) {
                 snprintf(g->player.kill_popup, sizeof(g->player.kill_popup), "TRIPLE KILL!  [%d]", g->player.kills);
@@ -175,7 +189,10 @@ void npc_apply_damage(GameState *g, int idx, float dmg, float from_x, float from
                 snprintf(g->player.kill_popup, sizeof(g->player.kill_popup), "ELIMINATED  [%d]", g->player.kills);
             }
             char fmsg[64];
-            if (killed_bomber) {
+            if (killed_sniper) {
+                snprintf(fmsg, sizeof(fmsg), "ACE SNIPER KILLED! LEGENDARY GUN + 100 SHIELD!");
+                game_push_feed(g, fmsg, fl_rgb(255, 224, 92));
+            } else if (killed_bomber) {
                 snprintf(fmsg, sizeof(fmsg), "HEAVY BOMBER KILLED! +30 SHIELD +2 ROCKETS");
                 game_push_feed(g, fmsg, fl_rgb(255, 206, 62));
             } else if (headshot) {
@@ -186,7 +203,7 @@ void npc_apply_damage(GameState *g, int idx, float dmg, float from_x, float from
                          enemy_tag, weapon_name_for_side(g->player.weapon, g->cfg.player_side));
                 game_push_feed(g, fmsg, fl_rgb(246, 152, 118));
             }
-            audio_play_2d(&g->audio, killed_bomber ? SFX_LOOT_LEGENDARY : SFX_KILL_CHIME, 0.86f, headshot ? 1.28f : 1.0f, 9);
+            audio_play_2d(&g->audio, (killed_bomber || killed_sniper) ? SFX_LOOT_LEGENDARY : SFX_KILL_CHIME, 0.86f, headshot ? 1.28f : 1.0f, 9);
         }
         return;
     }
@@ -317,7 +334,8 @@ static int find_visible_target(const GameState *g, int i, float detect_range, fl
         float dy = g->player.y - py;
         float d2 = dx * dx + dy * dy;
         if (d2 < best_d2) {
-            if (!map_raycast(&g->map, px, py, g->player.x, g->player.y, false, NULL, NULL, NULL, NULL)) {
+            if (!map_raycast(&g->map, px, py, g->player.x, g->player.y, false, NULL, NULL, NULL, NULL) &&
+                !game_smoke_blocks_los(g, px, py, g->player.x, g->player.y)) {
                 best_d2 = d2; best_id = -2; bx = g->player.x; by = g->player.y;
             }
         }
@@ -342,7 +360,8 @@ static int find_visible_target(const GameState *g, int i, float detect_range, fl
                 float d2 = dx * dx + dy * dy;
                 if (d2 >= best_d2) continue;
                 los_budget--;
-                if (!map_raycast(&g->map, px, py, p->x[j], p->y[j], false, NULL, NULL, NULL, NULL)) {
+                if (!map_raycast(&g->map, px, py, p->x[j], p->y[j], false, NULL, NULL, NULL, NULL) &&
+                    !game_smoke_blocks_los(g, px, py, p->x[j], p->y[j])) {
                     best_d2 = d2; best_id = j; bx = p->x[j]; by = p->y[j];
                 }
                 if (los_budget <= 0) break;

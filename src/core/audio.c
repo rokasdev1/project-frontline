@@ -124,7 +124,10 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
         [SFX_WALL_CRUMBLE]   = 19845, /* 0.90s heavy falling brick & masonry collapse */
         [SFX_SPOT_PING]      = 3528,  /* 0.16s crisp Battlefield tactical spot blip */
         [SFX_RADIO_CALLIN]   = 13230, /* 0.60s WWII field radio static squelch + confirm */
-        [SFX_GADGET_DROP]    = 5512   /* 0.25s heavy medkit/ammo crate thump + latch */
+        [SFX_GADGET_DROP]    = 5512,  /* 0.25s heavy medkit/ammo crate thump + latch */
+        [SFX_TANK_CANNON]    = 28665, /* 1.30s thunderous 88mm HE tank cannon boom + breech ring */
+        [SFX_STUKA_SIREN]    = 39690, /* 1.80s iconic screaming Stuka Jericho dive-bomber siren! */
+        [SFX_THUNDER]        = 44100  /* 2.00s deep rolling lightning crack & thunderstorm rumble */
     };
 
     size_t total_samples = 0;
@@ -535,6 +538,58 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
             float thud = sinf(FL_TAU * (120.0f - t * 240.0f) * t) * expf(-t * 24.0f) * 0.8f;
             float latch = (t > 0.09f) ? sinf(FL_TAU * 1650.0f * t) * expf(-(t - 0.09f) * 55.0f) * 0.45f : 0.0f;
             d[i] = f_to_s16((thud + latch) * 0.85f);
+        }
+    }
+
+    /* 88mm Heavy Tank Cannon: seismic sub-bass blast + steel breech clang + rolling city echo */
+    {
+        int16_t *d = ae->sfx[SFX_TANK_CANNON].samples;
+        int n = LENS[SFX_TANK_CANNON];
+        float lp1 = 0.0f, lp2 = 0.0f;
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float wn = synth_noise(&r);
+            lp1 += (wn - lp1) * 0.08f;
+            lp2 += (lp1 - lp2) * 0.05f;
+            float crack = wn * expf(-t * 36.0f) * 0.95f;
+            float sub   = sinf(FL_TAU * (58.0f - t * 22.0f) * t) * expf(-t * 4.5f) * 1.10f;
+            float clang = (t > 0.28f) ? sinf(FL_TAU * 940.0f * (t - 0.28f)) * expf(-(t - 0.28f) * 24.0f) * 0.35f : 0.0f;
+            float echo  = lp2 * 3.8f * expf(-t * 2.2f);
+            d[i] = f_to_s16(tanhf((crack + sub + echo + clang) * 1.25f));
+        }
+    }
+
+    /* Iconic WWII Stuka Ju-87 Jericho Trumpet Dive-Bomber Siren! */
+    {
+        int16_t *d = ae->sfx[SFX_STUKA_SIREN].samples;
+        int n = LENS[SFX_STUKA_SIREN];
+        float ph = 0.0f, ph2 = 0.0f;
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float u = t / 1.80f;
+            float freq = 860.0f - 480.0f * u * u;
+            ph  += FL_TAU * freq / (float)AUDIO_SAMPLE_RATE;
+            ph2 += FL_TAU * (freq * 1.505f) / (float)AUDIO_SAMPLE_RATE;
+            float env = sinf(FL_PI * fl_clampf(u, 0.0f, 1.0f));
+            float engine = sinf(FL_TAU * (118.0f - 30.0f * u) * t) * 0.25f;
+            float wail = (sinf(ph) * 0.65f + sinf(ph2) * 0.28f + synth_noise(&r) * 0.08f);
+            d[i] = f_to_s16(tanhf((wail + engine) * env * 0.95f));
+        }
+    }
+
+    /* Rolling Storm Thunder Crack & Sub-Bass Rumble */
+    {
+        int16_t *d = ae->sfx[SFX_THUNDER].samples;
+        int n = LENS[SFX_THUNDER];
+        float lp1 = 0.0f, lp2 = 0.0f;
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float wn = synth_noise(&r);
+            lp1 += (wn - lp1) * 0.045f;
+            lp2 += (lp1 - lp2) * 0.025f;
+            float snap = wn * expf(-t * 14.0f) * 0.85f;
+            float roll = lp2 * 5.2f * (0.65f + 0.35f * sinf(t * 7.5f)) * expf(-t * 1.15f);
+            d[i] = f_to_s16(tanhf((snap + roll) * 1.1f));
         }
     }
 }

@@ -62,7 +62,73 @@ typedef struct {
 #define MAX_GADGETS      12
 #define MAX_DROPS        4
 #define MAX_PLANES       4
-#define MAX_DYN_LIGHTS   12
+#define MAX_DYN_LIGHTS   16
+#define MAX_RAGDOLLS     24
+#define MAX_DEBRIS       96
+#define MAX_SMOKES       16
+#define MAX_REMOTE       4
+
+typedef enum {
+    VEH_JEEP = 0,
+    VEH_TANK = 1
+} VehicleKind;
+
+typedef struct {
+    bool    active;
+    uint8_t side;
+    uint8_t is_bomber;
+    float   px[4], py[4], pz[4];       /* 4-node Verlet ragdoll: 0=pelvis, 1=torso, 2=head, 3=feet */
+    float   ox[4], oy[4], oz[4];       /* previous positions */
+    float   life;
+} Ragdoll;
+
+typedef struct {
+    bool    active;
+    uint8_t tex_id;
+    float   x, y, z;
+    float   vx, vy, vz;
+    float   rot, vrot;
+    float   size;
+    float   life;
+} DebrisChunk;
+
+typedef struct {
+    bool  active;
+    float x, y, z;
+    float radius;
+    float life, max_life;
+} SmokeCloud;
+
+typedef struct {
+    bool  active;
+    float x, y, z;
+    float vx, vy, vz;
+    float yaw;
+    float target_x, target_y;
+    bool  bomb_dropped;
+    float siren_cd;
+} StukaEvent;
+
+typedef struct {
+    bool  active;
+    float x, y, z;
+    float yaw;
+    float hp, max_hp;
+    float dir;
+    float fire_cd;
+    float flash_t;
+} ArmoredConvoy;
+
+typedef struct {
+    bool    active;
+    uint8_t side;
+    uint8_t weapon;
+    uint8_t firing;
+    float   x, y, z;
+    float   yaw;
+    float   hp;
+    float   timeout;
+} RemotePlayer;
 
 typedef struct {
     bool    active;
@@ -106,16 +172,20 @@ typedef struct {
 } DynamicLight;
 
 typedef struct {
-    bool  active;
-    bool  occupied;
+    bool    active;
+    bool    occupied;
+    uint8_t kind;        /* VEH_JEEP or VEH_TANK */
     float x, y, z;
     float yaw;
-    float speed;       /* forward/reverse velocity (-6.5 .. +15.0 tiles/sec!) */
-    float steer_vis;   /* smoothed steering angle (-0.6 .. +0.6) */
+    float turret_yaw;    /* Independent 360-deg Heavy Tank turret heading! */
+    float speed;
+    float steer_vis;
     float wheel_spin;
     float hp;
+    float max_hp;
     float mg_cd;
     float mg_flash_t;
+    float cannon_cd;     /* 88mm HE Tank Cannon cooldown */
 } Vehicle;
 
 typedef enum {
@@ -315,6 +385,25 @@ typedef struct GameState {
     int            dyn_light_count;
     uint32_t       map_rev;
 
+    /* V6 Tech-Breaking Systems: Ragdolls, Brick Debris, Tactical Smoke, Dynamic Weather, Boss Events & P2P MP! */
+    Ragdoll        ragdolls[MAX_RAGDOLLS];
+    int            ragdoll_cursor;
+    DebrisChunk    debris[MAX_DEBRIS];
+    int            debris_cursor;
+    SmokeCloud     smokes[MAX_SMOKES];
+    int            smoke_cursor;
+    StukaEvent     stuka;
+    ArmoredConvoy  convoy;
+    float          boss_event_t;
+    float          weather_phase;   /* 0=Golden Hour -> 1=Thunderstorm -> 2=Burning Night! */
+    int            weather_mode;    /* 0=Auto Cycle, 1=Golden Hour, 2=Thunderstorm, 3=Burning Night */
+    float          rain_intensity;  /* 0..1 */
+    float          night_factor;    /* 0..1 */
+    float          lightning_t;     /* Flash timer 0..1 */
+    float          lightning_cd;
+    float          hitstop_t;       /* Micro hit-stop slow-mo on headshots / Bomber / Tank kills! */
+    RemotePlayer   remote_players[MAX_REMOTE];
+
     /* Game Mode Specific Live State (Battle Royale Storm, TDM Score, Wave Survival) */
     float          storm_cx, storm_cy;
     float          storm_r, storm_target_r;
@@ -370,6 +459,13 @@ void game_push_feed(GameState *g, const char *text, uint32_t color);
 void game_damage_player_ex(GameState *g, float dmg, float from_x, float from_y, float from_z, const char *killer_label);
 void game_damage_player(GameState *g, float dmg, float from_x, float from_y);
 void game_spawn_helmet(GameState *g, Side side, float x, float y, float z, float from_x, float from_y);
+void game_spawn_ragdoll(GameState *g, Side side, bool is_bomber, float x, float y, float z, float from_x, float from_y, float impulse);
+void game_spawn_debris(GameState *g, uint8_t tex_id, float x, float y, float z, float vx, float vy, float vz, float sz);
+void game_spawn_smoke(GameState *g, float x, float y, float z, float radius, float life);
+bool game_smoke_blocks_los(const GameState *g, float x0, float y0, float x1, float y1);
+void game_trigger_stuka(GameState *g, float tx, float ty);
+void game_spawn_ace_sniper(GameState *g);
+void game_spawn_convoy(GameState *g);
 void game_throw_grenade(GameState *g, Side side, bool by_player,
                         float x, float y, float z, float yaw, float pitch, float speed);
 void game_award_score(GameState *g, int pts, const char *reason);

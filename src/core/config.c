@@ -7,10 +7,10 @@
 const char *config_map_name(MapId id) {
     switch (id) {
         case MAP_CITADEL:    return "OPERATION CITADEL (CLASSIC)";
-        case MAP_METROPOLIS: return "IRON METROPOLIS (DENSE CITY)";
+        case MAP_METROPOLIS: return "KAUNAS - LAISVES ALEJA (1:1 CITY)";
         case MAP_ARDENNES:   return "ARDENNES WOODS (FOREST)";
         case MAP_SUNSCORCH:  return "SUNSCORCH HARBOR (KASBAH)";
-        default:             return "OPERATION CITADEL (CLASSIC)";
+        default:             return "KAUNAS - LAISVES ALEJA (1:1 CITY)";
     }
 }
 
@@ -164,7 +164,7 @@ bool config_load_json(BattleConfig *cfg, const char *path) {
     const char *end = buf + rd;
     extract_string(buf, end, "battle_id", cfg->battle_id, sizeof(cfg->battle_id));
     if (extract_string(buf, end, "map", cfg->map, sizeof(cfg->map))) {
-        if (strcmp(cfg->map, "metropolis") == 0) cfg->map_id = MAP_METROPOLIS;
+        if (strcmp(cfg->map, "metropolis") == 0 || strcmp(cfg->map, "kaunas") == 0) cfg->map_id = MAP_METROPOLIS;
         else if (strcmp(cfg->map, "ardennes") == 0 || strcmp(cfg->map, "forest") == 0) cfg->map_id = MAP_ARDENNES;
         else if (strcmp(cfg->map, "sunscorch") == 0 || strcmp(cfg->map, "desert") == 0) cfg->map_id = MAP_SUNSCORCH;
         else cfg->map_id = MAP_CITADEL;
@@ -249,7 +249,7 @@ bool config_parse_cli(BattleConfig *cfg, int argc, char **argv) {
             snprintf(cfg->result_path, sizeof(cfg->result_path), "%s", argv[++i]);
         } else if (strcmp(a, "--map") == 0 && i + 1 < argc) {
             const char *m = argv[++i];
-            if (strcmp(m, "metropolis") == 0 || strcmp(m, "city") == 0) cfg->map_id = MAP_METROPOLIS;
+            if (strcmp(m, "metropolis") == 0 || strcmp(m, "kaunas") == 0 || strcmp(m, "city") == 0) cfg->map_id = MAP_METROPOLIS;
             else if (strcmp(m, "ardennes") == 0 || strcmp(m, "forest") == 0) cfg->map_id = MAP_ARDENNES;
             else if (strcmp(m, "sunscorch") == 0 || strcmp(m, "desert") == 0) cfg->map_id = MAP_SUNSCORCH;
             else cfg->map_id = MAP_CITADEL;

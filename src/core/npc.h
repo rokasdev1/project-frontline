@@ -32,6 +32,7 @@ typedef struct {
     uint8_t crouching[MAX_NPCS];
     uint8_t helmet_off[MAX_NPCS];
     uint8_t is_bomber[MAX_NPCS]; /* Heavy Grenadier/Rocket Juggernaut (320 HP!) */
+    uint8_t is_sniper[MAX_NPCS]; /* Boss Event: Rooftop Ace Sniper w/ gleaming scope glint! */
 
     int16_t target_id[MAX_NPCS];
 

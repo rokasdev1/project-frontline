@@ -34,6 +34,9 @@ typedef enum {
     SFX_SPOT_PING,
     SFX_RADIO_CALLIN,
     SFX_GADGET_DROP,
+    SFX_TANK_CANNON,
+    SFX_STUKA_SIREN,
+    SFX_THUNDER,
     SFX_COUNT
 } SfxId;
 

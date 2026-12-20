@@ -59,4 +59,11 @@ void mesh3d_draw_gadget(const View3D *v, const GadgetCrate *gc, uint32_t ambient
 void mesh3d_draw_supply_drop(const View3D *v, const SupplyDrop *sd, uint32_t ambient_shade);
 void mesh3d_draw_sky_plane(const View3D *v, const SkyPlane *sp);
 
+/* V6 Tech-Breaking 3D Entities: Verlet Ragdolls, Brick Debris, Volumetric Smoke, Stuka & Armored Convoy! */
+void mesh3d_draw_ragdoll(const View3D *v, const Ragdoll *rg, uint32_t ambient_shade);
+void mesh3d_draw_debris(const View3D *v, const DebrisChunk *db, uint32_t ambient_shade);
+void mesh3d_draw_smoke(const View3D *v, const SmokeCloud *sm);
+void mesh3d_draw_stuka(const View3D *v, const StukaEvent *st);
+void mesh3d_draw_convoy(const View3D *v, const ArmoredConvoy *cv, uint32_t ambient_shade);
+
 #endif /* FRONTLINE_MESH3D_H */

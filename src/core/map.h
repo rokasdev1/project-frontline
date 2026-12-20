@@ -97,7 +97,25 @@ typedef enum {
     TEX_GUN_GOLD = 62,
     TEX_AMMO_CRATE = 63,
 
-    TEX_COUNT = 64,
+    /* Sheet 5 (64..79): Kaunas Laisves Aleja Architecture, Trees, Interior, Tank Armor & Bonfire! */
+    TEX_KAUNAS_MOD = 64,
+    TEX_KAUNAS_ARTDECO = 65,
+    TEX_SOBORAS_STONE = 66,
+    TEX_THEATRE_OCHRE = 67,
+    TEX_KAUNAS_BRICK = 68,
+    TEX_LAISVES_SHOP = 69,
+    TEX_LAISVES_PAVE = 70,
+    TEX_WET_COBBLE = 71,
+    TEX_LINDEN_BARK = 72,
+    TEX_LINDEN_LEAF = 73,
+    TEX_OAK_PARQUET = 74,
+    TEX_INTERIOR_WALL = 75,
+    TEX_COPPER_DOME = 76,
+    TEX_TANK_ARMOR = 77,
+    TEX_TANK_TREAD = 78,
+    TEX_BONFIRE_LOGS = 79,
+
+    TEX_COUNT = 80,
 
     /* Legacy semantic aliases mapped directly to dedicated Nano Banana 3 textures */
     TEX_BRICK_DAMAGED = TEX_SCORCH_RUBBLE,
@@ -119,8 +137,12 @@ typedef enum {
     PROP_SANDBAG_PROP,
     PROP_BARREL,
     PROP_PALM,
+    PROP_FOUNTAIN,
+    PROP_BENCH,
     PROP_COUNT
 } PropKind;
+
+#define MAX_BUILDINGS 64
 
 typedef struct {
     uint8_t kind;
@@ -128,10 +150,13 @@ typedef struct {
     uint8_t upper_tex;
     uint8_t floor_tex;
     uint8_t height_q;   /* wall top height in 1/32 units (32 = 1.0 story) */
-    uint8_t floor_h_q;  /* walkable elevation height in 1/32 units */
+    uint8_t floor_h_q;  /* walkable elevation height in 1/32 units (stairs/2nd floors/bridges!) */
     uint8_t flags;
-    uint8_t light;      /* 0..255 ambient occlusion / indoor light */
+    uint8_t light;      /* 0..255 real-time raytraced sun shadow + radiosity bounce light! */
     uint8_t district;
+    uint8_t bld_id;     /* 1..63 building group ID for structural collapse! */
+    uint8_t scorch;     /* 0..255 persistent tire tracks / tank treads / scorch scars! */
+    uint8_t roof_tex;   /* roof material for WebGL2 3D roofs & copper domes! */
 } MapCell;
 
 typedef struct {
@@ -182,18 +207,26 @@ typedef struct {
     Vec2      chest_spawns[48];
     int       chest_spawn_count;
 
-    /* Motorized WWII Scout Jeep spawn positions & headings */
+    /* Motorized WWII Vehicles (Scout Jeeps + Heavy Tanks!) */
     Vec2      vehicle_spawns[MAX_VEHICLES];
     float     vehicle_yaws[MAX_VEHICLES];
+    uint8_t   vehicle_kinds[MAX_VEHICLES]; /* 0 = Scout Jeep, 1 = Heavy WWII Tank */
     int       vehicle_spawn_count;
 
+    /* Structural Collapse tracking per building block */
+    uint16_t  bld_walls_init[MAX_BUILDINGS];
+    uint16_t  bld_walls_rem[MAX_BUILDINGS];
+    uint8_t   bld_collapsed[MAX_BUILDINGS];
+    int       buildings_collapsed;
     int       walls_destroyed;
 } GameMap;
 
 void map_build(GameMap *m, MapId map_id, uint32_t seed, int fortification);
 void map_build_warsaw(GameMap *m, uint32_t seed, int fortification);
 void map_build_flow_fields(GameMap *m);
-int  map_blast_radius(GameMap *m, float wx, float wy, float radius, Vec2 *out_tiles, int max_out);
+void map_bake_sunlight(GameMap *m, int x0, int y0, int x1, int y1);
+void map_stamp_track(GameMap *m, float wx, float wy, uint8_t amount);
+int  map_blast_radius(GameMap *m, float wx, float wy, float radius, Vec2 *out_tiles, int max_out, int *out_collapsed_bld);
 
 static inline bool map_in_bounds(int x, int y) {
     return (unsigned)x < MAP_W && (unsigned)y < MAP_H;
