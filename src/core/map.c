@@ -32,6 +32,36 @@ static void fill_floor(GameMap *m, int x0, int y0, int x1, int y1, uint8_t ftex,
     }
 }
 
+/* Walkable elevated terrace / bridge / hill / catwalk (floor_h_q = elevation in 1/32 units!) */
+static void fill_elevated(GameMap *m, int x0, int y0, int x1, int y1,
+                          uint8_t step_tex, uint8_t top_tex, uint8_t fhq) {
+    for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++) {
+            if (!map_in_bounds(x, y)) continue;
+            MapCell *c = cell_mut(m, x, y);
+            c->kind = CELL_OPEN;
+            c->wall_tex = step_tex;
+            c->upper_tex = step_tex;
+            c->floor_tex = top_tex;
+            c->floor_h_q = fhq;
+            c->height_q = 0;
+        }
+    }
+}
+
+/* Smooth 3-step walkable ramp (0.25 -> 0.50 -> 0.75) along X or Y axis so players & NPCs climb seamlessly! */
+static void build_ramp_y(GameMap *m, int x0, int x1, int y_low, int dir_y, uint8_t wtex, uint8_t ftex) {
+    fill_elevated(m, x0, y_low,             x1, y_low,             wtex, ftex, 8);
+    fill_elevated(m, x0, y_low + dir_y,     x1, y_low + dir_y,     wtex, ftex, 16);
+    fill_elevated(m, x0, y_low + dir_y * 2, x1, y_low + dir_y * 2, wtex, ftex, 24);
+}
+
+static void build_ramp_x(GameMap *m, int y0, int y1, int x_low, int dir_x, uint8_t wtex, uint8_t ftex) {
+    fill_elevated(m, x_low,             y0, x_low,             y1, wtex, ftex, 8);
+    fill_elevated(m, x_low + dir_x,     y0, x_low + dir_x,     y1, wtex, ftex, 16);
+    fill_elevated(m, x_low + dir_x * 2, y0, x_low + dir_x * 2, y1, wtex, ftex, 24);
+}
+
 static void fill_solid(GameMap *m, int x0, int y0, int x1, int y1,
                        uint8_t wtex, uint8_t utex, uint8_t hq, uint8_t flags) {
     for (int y = y0; y <= y1; y++) {
@@ -47,8 +77,6 @@ static void fill_solid(GameMap *m, int x0, int y0, int x1, int y1,
     }
 }
 
-/* Build an enterable rectangular building with exterior walls, indoor floor/ceiling,
-   and helper hooks to punch doorways and windows afterward */
 static void build_enterable_hall(GameMap *m, int x0, int y0, int x1, int y1,
                                  uint8_t wtex, uint8_t utex, uint8_t ftex, uint8_t hq) {
     fill_floor(m, x0 + 1, y0 + 1, x1 - 1, y1 - 1, ftex, CELL_FLAG_INDOOR);
@@ -77,7 +105,7 @@ static void place_cover(GameMap *m, int x, int y, uint8_t wtex, uint8_t hq) {
     c->kind = CELL_LOW_COVER;
     c->wall_tex = wtex;
     c->upper_tex = wtex;
-    c->height_q = hq;
+    c->height_q = (uint8_t)(c->floor_h_q + hq);
 }
 
 static void add_prop(GameMap *m, float x, float y, uint8_t kind, float scale) {
@@ -89,410 +117,379 @@ static void add_prop(GameMap *m, float x, float y, uint8_t kind, float scale) {
     p->scale = scale;
 }
 
+static void add_chest_spawn(GameMap *m, float x, float y) {
+    if (m->chest_spawn_count >= 32) return;
+    m->chest_spawns[m->chest_spawn_count++] = (Vec2){x, y};
+}
+
+/* ============================================================================
+   OPERATION CITADEL — HUGE 128x128 6-ZONE MULTI-ELEVATION BATTLEFIELD
+   Zones:
+     0. South-West: Military Airfield, Corrugated Steel Hangar & Control Tower
+     1. South-East: Pine Ridge, Trenches & Elevated Concrete Flak Bunker Hill
+     2. Central-West: Red-Brick Industrial Steel Foundry, Catwalk & Rail Yard
+     3. Central: Grand Elevated Stone Viaduct Overpass & Avenue Crossing
+     4. Central-East: Old Town Clocktower Square, Tramcar & Elevated Balcony
+     5. North: Grand Limestone Citadel Fortress, Ramparts & Command Courtyard
+   ============================================================================ */
 void map_build_warsaw(GameMap *m, uint32_t seed, int fortification) {
     memset(m, 0, sizeof(*m));
     Rng rng;
-    rng_seed(&rng, seed ^ 0x57415253u);
+    rng_seed(&rng, seed ^ 0xC17ADE11u);
 
-    /* 1. Base cobblestone city ground + districts */
+    /* 1. Base ground + 6 named districts */
     for (int y = 0; y < MAP_H; y++) {
-        uint8_t dist = 0;
-        if (y < 26) dist = 3;      /* Administrative District */
-        else if (y < 54) dist = 2; /* Central Urban District */
-        else if (y < 76) dist = 1; /* Transport & Railway District */
-        else dist = 0;             /* South Staging Approach */
         for (int x = 0; x < MAP_W; x++) {
             MapCell *c = cell_mut(m, x, y);
             c->kind = CELL_OPEN;
-            c->floor_tex = TEX_COBBLE;
-            c->light = 235;
-            c->district = dist;
+            c->floor_h_q = 0;
+            c->light = 236;
+            if (y < 40) {
+                c->district = 5; c->floor_tex = TEX_MARBLE_FLOOR; /* Citadel North */
+            } else if (y < 84) {
+                if (x < 50)      { c->district = 2; c->floor_tex = TEX_RAIL_GRAVEL; } /* Foundry & Rail */
+                else if (x < 78) { c->district = 3; c->floor_tex = TEX_COBBLE; }      /* Grand Viaduct */
+                else             { c->district = 4; c->floor_tex = TEX_COBBLE; }      /* Old Town Square */
+            } else {
+                if (x < 64)      { c->district = 0; c->floor_tex = TEX_SIDEWALK; }    /* Military Airfield */
+                else             { c->district = 1; c->floor_tex = TEX_RAIL_GRAVEL; } /* Pine Bunker Hill */
+            }
         }
     }
 
-    /* 2. City perimeter boundary (tall ruined Warsaw blocks) */
+    /* 2. Perimeter fortress walls & ruined city blocks (3-tile thick border) */
     for (int x = 0; x < MAP_W; x++) {
         for (int b = 0; b < 3; b++) {
-            uint8_t h = (uint8_t)(72 + (rng_u32(&rng) % 36));
-            uint8_t t = (rng_u32(&rng) & 1) ? TEX_BRICK_RED : TEX_PLASTER_OCHRE;
-            set_cell(m, x, b, CELL_SOLID, t, TEX_TENEMENT_WIN, TEX_COBBLE, h, 0);
+            uint8_t h = (uint8_t)(76 + (rng_u32(&rng) % 44));
+            uint8_t t = (x < 64) ? TEX_LIMESTONE : TEX_BRICK_RED;
+            set_cell(m, x, b, CELL_SOLID, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_COBBLE, (uint8_t)(88 + (x & 15)), 0);
             set_cell(m, x, MAP_H - 1 - b, CELL_SOLID, t, TEX_TENEMENT_WIN, TEX_COBBLE, h, 0);
         }
     }
     for (int y = 0; y < MAP_H; y++) {
         for (int b = 0; b < 3; b++) {
-            uint8_t h = (uint8_t)(68 + (rng_u32(&rng) % 40));
-            uint8_t t = (rng_u32(&rng) & 1) ? TEX_BRICK_DAMAGED : TEX_PLASTER_CREAM;
+            uint8_t h = (uint8_t)(72 + (rng_u32(&rng) % 40));
+            uint8_t t = (y < 45) ? TEX_LIMESTONE : ((y < 88) ? TEX_BRICK_RED : TEX_PLASTER_CREAM);
             set_cell(m, b, y, CELL_SOLID, t, TEX_TENEMENT_WIN, TEX_COBBLE, h, 0);
             set_cell(m, MAP_W - 1 - b, y, CELL_SOLID, t, TEX_TENEMENT_WIN, TEX_COBBLE, h, 0);
         }
     }
 
-    /* 3. Sidewalks along main North-South Marszalkowska-style Avenue (x=42..53) */
-    fill_floor(m, 41, 15, 43, 91, TEX_SIDEWALK, 0);
-    fill_floor(m, 52, 15, 54, 91, TEX_SIDEWALK, 0);
-    /* Tram tracks down central boulevard (N-S) and across Central Square (E-W) */
-    for (int y = 24; y <= 84; y++) {
-        cell_mut(m, 47, y)->flags |= CELL_FLAG_RAIL_NS;
-        cell_mut(m, 48, y)->flags |= CELL_FLAG_RAIL_NS;
-    }
-    for (int x = 10; x <= 85; x++) {
-        cell_mut(m, x, 40)->flags |= CELL_FLAG_RAIL_EW;
-        cell_mut(m, x, 41)->flags |= CELL_FLAG_RAIL_EW;
+    /* Main North-South Cobblestone Boulevard (x = 58..69) + Sidewalks */
+    fill_floor(m, 57, 16, 70, 122, TEX_COBBLE, 0);
+    fill_floor(m, 56, 18, 57, 120, TEX_SIDEWALK, 0);
+    fill_floor(m, 70, 18, 71, 120, TEX_SIDEWALK, 0);
+    for (int y = 26; y <= 116; y++) {
+        cell_mut(m, 63, y)->flags |= CELL_FLAG_RAIL_NS;
+        cell_mut(m, 64, y)->flags |= CELL_FLAG_RAIL_NS;
     }
 
     /* =========================================================================
-       DISTRICT 0: SOUTH APPROACH & ATTACKER STAGING (y = 75..92)
+       ZONE 0 (SOUTH-WEST): MILITARY AIRFIELD, STEEL HANGAR & CONTROL TOWER
        ========================================================================= */
-    /* West flanking tenement block with pass-through archway */
-    fill_solid(m, 14, 77, 28, 86, TEX_SHOPFRONT, TEX_TENEMENT_WIN, 88, 0);
-    fill_solid(m, 30, 78, 39, 86, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, 76, 0);
-    /* Enterable forward cafe/command post on SW avenue corner */
-    build_enterable_hall(m, 32, 76, 39, 82, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 64);
-    punch_door(m, 35, 82, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 64);
-    punch_door(m, 39, 79, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 64);
-    punch_window(m, 34, 76, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 64);
-    punch_window(m, 37, 76, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 64);
+    fill_floor(m, 8, 90, 52, 120, TEX_SIDEWALK, 0);
+    /* Massive enterable Corrugated Steel Aircraft Hangar (x=12..34, y=96..112) */
+    build_enterable_hall(m, 12, 96, 34, 112, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 76);
+    for (int x = 19; x <= 27; x++) {
+        punch_door(m, x, 96,  TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 76); /* Wide hangar bay N */
+        punch_door(m, x, 112, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 76); /* Wide hangar bay S */
+    }
+    punch_door(m, 34, 104, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 76);
+    punch_window(m, 12, 101, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 76);
+    punch_window(m, 12, 107, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 76);
 
-    /* East flanking brick tenements */
-    fill_solid(m, 56, 77, 68, 86, TEX_BRICK_RED, TEX_TENEMENT_WIN, 84, 0);
-    fill_solid(m, 71, 78, 82, 86, TEX_BRICK_DAMAGED, TEX_TENEMENT_WIN, 68, CELL_FLAG_DAMAGED);
+    /* Walkable Elevated Concrete Airfield Control Watchtower Deck (x=40..50, y=94..104) */
+    fill_elevated(m, 40, 94, 50, 104, TEX_PLASTER_CREAM, TEX_SIDEWALK, 24);
+    build_ramp_y(m, 43, 47, 107, -1, TEX_PLASTER_CREAM, TEX_SIDEWALK);
+    build_ramp_x(m, 97, 101, 53, -1, TEX_PLASTER_CREAM, TEX_SIDEWALK);
+    /* Sandbag battlements atop the watchtower! */
+    for (int x = 40; x <= 50; x += 2) place_cover(m, x, 94, TEX_SANDBAG, 11);
+    place_cover(m, 40, 98, TEX_SANDBAG, 11);
 
-    /* Attacker staging sandbags & burnt supply truck */
-    for (int x = 43; x <= 46; x++) place_cover(m, x, 80, TEX_SANDBAG, 13);
-    for (int x = 50; x <= 52; x++) place_cover(m, x, 81, TEX_SANDBAG, 13);
-    place_cover(m, 49, 77, TEX_VEHICLE_STEEL, 20);
-    place_cover(m, 50, 77, TEX_VEHICLE_STEEL, 20);
-    place_cover(m, 11, 79, TEX_RUBBLE, 12);
-    place_cover(m, 84, 79, TEX_SANDBAG, 13);
+    /* Fuel depot barrels & runway crates */
+    place_cover(m, 22, 91, TEX_SANDBAG, 13);
+    place_cover(m, 23, 91, TEX_SANDBAG, 13);
+    place_cover(m, 36, 92, TEX_VEHICLE_STEEL, 18);
+    place_cover(m, 37, 92, TEX_VEHICLE_STEEL, 18);
+    add_prop(m, 16.5f, 100.5f, PROP_CRATE, 1.15f);
+    add_prop(m, 30.5f, 108.5f, PROP_BARREL, 1.0f);
+    add_prop(m, 18.5f, 92.5f,  PROP_BARREL, 1.0f);
+    add_prop(m, 45.5f, 99.5f,  PROP_CRATE, 1.0f);
+    add_chest_spawn(m, 23.5f, 104.5f); /* Center of Hangar */
+    add_chest_spawn(m, 45.5f, 96.5f);  /* Top of Control Watchtower! */
+    add_chest_spawn(m, 10.5f, 117.5f); /* SW Airfield Corner */
 
     /* =========================================================================
-       DISTRICT 1: TRANSPORT & RAILWAY DISTRICT — OBJECTIVE 1 (y = 54..74)
+       ZONE 1 (SOUTH-EAST): PINE RIDGE & ELEVATED CONCRETE FLAK BUNKER HILL
        ========================================================================= */
-    /* Gravel railway bed running East-West */
-    fill_floor(m, 6, 64, 89, 71, TEX_RAIL_GRAVEL, 0);
-    for (int x = 6; x <= 89; x++) {
-        cell_mut(m, x, 66)->flags |= CELL_FLAG_RAIL_EW;
-        cell_mut(m, x, 69)->flags |= CELL_FLAG_RAIL_EW;
+    /* Multi-tier walkable Pine Hill (x=80..118, y=88..116) */
+    fill_elevated(m, 84, 92, 114, 112, TEX_RUBBLE, TEX_RAIL_GRAVEL, 8);
+    fill_elevated(m, 88, 95, 110, 109, TEX_RUBBLE, TEX_RAIL_GRAVEL, 16);
+    fill_elevated(m, 92, 98, 106, 106, TEX_PLASTER_CREAM, TEX_SIDEWALK, 24);
+    /* Poured Concrete Flak Bunker Walls atop the ridge with wide north/west firing slits! */
+    for (int x = 93; x <= 105; x++) {
+        if (x == 98 || x == 99 || x == 100) continue;
+        set_cell(m, x, 98, (x & 1) ? CELL_WINDOW : CELL_SOLID, TEX_PLASTER_CREAM, TEX_PLASTER_CREAM, TEX_SIDEWALK, 68, 0);
+        cell_mut(m, x, 98)->floor_h_q = 24;
     }
-
-    /* Main Red-Brick Railway Freight Depot (enterable, central Obj 1 hub) + taller station tower wings */
-    build_enterable_hall(m, 37, 56, 58, 63, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    fill_solid(m, 36, 56, 37, 58, TEX_BRICK_RED, TEX_TENEMENT_WIN, 102, 0);
-    fill_solid(m, 58, 56, 59, 58, TEX_BRICK_RED, TEX_TENEMENT_WIN, 102, 0);
-    /* Wide doors on all 4 sides */
-    punch_door(m, 47, 63, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    punch_door(m, 48, 63, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    punch_door(m, 47, 56, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    punch_door(m, 48, 56, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    punch_door(m, 37, 59, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    punch_door(m, 37, 60, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    punch_door(m, 58, 59, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    punch_door(m, 58, 60, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    /* Depot shooting windows facing the rail yard */
-    for (int wx = 40; wx <= 44; wx += 2) punch_window(m, wx, 63, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    for (int wx = 51; wx <= 55; wx += 2) punch_window(m, wx, 63, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    for (int wx = 40; wx <= 44; wx += 2) punch_window(m, wx, 56, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    for (int wx = 51; wx <= 55; wx += 2) punch_window(m, wx, 56, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_WOOD_FLOOR, 64);
-    /* Interior freight crates */
-    place_cover(m, 43, 59, TEX_BARRICADE, 15);
-    place_cover(m, 52, 60, TEX_BARRICADE, 15);
-
-    /* West Freight Warehouse (enterable) */
-    build_enterable_hall(m, 14, 57, 29, 64, TEX_BRICK_DAMAGED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 52);
-    punch_door(m, 21, 64, TEX_BRICK_DAMAGED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 52);
-    punch_door(m, 22, 64, TEX_BRICK_DAMAGED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 52);
-    punch_door(m, 21, 57, TEX_BRICK_DAMAGED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 52);
-    punch_door(m, 29, 60, TEX_BRICK_DAMAGED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 52);
-    punch_window(m, 17, 64, TEX_BRICK_DAMAGED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 52);
-    punch_window(m, 25, 64, TEX_BRICK_DAMAGED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 52);
-
-    /* East Freight Cars & Loading Yard */
-    for (int x = 64; x <= 71; x++) place_cover(m, x, 66, TEX_VEHICLE_STEEL, 22);
-    for (int x = 75; x <= 82; x++) place_cover(m, x, 69, TEX_VEHICLE_STEEL, 22);
-    /* Signal box building */
-    build_enterable_hall(m, 68, 56, 77, 62, TEX_BRICK_RED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 60);
-    punch_door(m, 72, 62, TEX_BRICK_RED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 60);
-    punch_door(m, 72, 56, TEX_BRICK_RED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 60);
-    punch_window(m, 70, 62, TEX_BRICK_RED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 60);
-    punch_window(m, 74, 62, TEX_BRICK_RED, TEX_BRICK_RED, TEX_WOOD_FLOOR, 60);
-
-    /* Rail yard sandbags & barricades */
-    for (int x = 42; x <= 45; x++) place_cover(m, x, 71, TEX_SANDBAG, 13);
-    for (int x = 50; x <= 54; x++) place_cover(m, x, 71, TEX_SANDBAG, 13);
-    for (int x = 31; x <= 35; x++) place_cover(m, x, 67, TEX_BARRICADE, 16);
-    place_cover(m, 18, 69, TEX_SANDBAG, 13);
-    place_cover(m, 19, 69, TEX_SANDBAG, 13);
-    place_cover(m, 24, 68, TEX_RUBBLE, 12);
-    place_cover(m, 61, 63, TEX_SANDBAG, 13);
-    place_cover(m, 62, 63, TEX_SANDBAG, 13);
+    for (int y = 99; y <= 105; y++) {
+        if (y == 102) continue;
+        set_cell(m, 93,  y, CELL_SOLID, TEX_PLASTER_CREAM, TEX_PLASTER_CREAM, TEX_SIDEWALK, 68, 0);
+        cell_mut(m, 93, y)->floor_h_q = 24;
+        set_cell(m, 105, y, CELL_SOLID, TEX_PLASTER_CREAM, TEX_PLASTER_CREAM, TEX_SIDEWALK, 68, 0);
+        cell_mut(m, 105, y)->floor_h_q = 24;
+    }
+    place_cover(m, 77, 94, TEX_SANDBAG, 13);
+    place_cover(m, 78, 94, TEX_SANDBAG, 13);
+    place_cover(m, 75, 106, TEX_BARRICADE, 15);
+    /* Pine forest cluster across SE ridge */
+    const float pine_pts[12][2] = {
+        {76.5f, 89.5f}, {82.5f, 87.5f}, {116.5f, 90.5f}, {120.5f, 98.5f},
+        {118.5f, 112.5f}, {108.5f, 118.5f}, {92.5f, 119.5f}, {80.5f, 115.5f},
+        {74.5f, 112.5f}, {85.5f, 102.5f}, {113.5f, 101.5f}, {99.5f, 87.5f}
+    };
+    for (int i = 0; i < 12; i++) add_prop(m, pine_pts[i][0], pine_pts[i][1], PROP_TREE, 1.25f);
+    add_prop(m, 99.5f, 102.5f, PROP_CRATE, 1.1f);
+    add_prop(m, 89.5f, 96.5f,  PROP_BARREL, 1.0f);
+    add_chest_spawn(m, 99.5f, 101.5f); /* Inside Elevated Flak Bunker! */
+    add_chest_spawn(m, 118.5f, 116.5f);/* SE Pine Forest Stash */
+    add_chest_spawn(m, 76.5f, 110.5f); /* Ridge Trail Trench */
 
     /* =========================================================================
-       DISTRICT 2: CENTRAL URBAN DISTRICT (ŚRÓDMIEŚCIE) — OBJECTIVE 2 (y = 28..52)
+       ZONE 2 (CENTRAL-WEST): INDUSTRIAL STEEL FOUNDRY, CATWALK & RAIL YARD
        ========================================================================= */
-    /* Central Market Square pavement */
-    fill_floor(m, 34, 33, 61, 48, TEX_SIDEWALK, 0);
-    fill_floor(m, 36, 35, 59, 46, TEX_COBBLE, 0);
+    /* E-W Twin Railway Tracks */
+    fill_floor(m, 6, 74, 54, 82, TEX_RAIL_GRAVEL, 0);
+    for (int x = 6; x <= 54; x++) {
+        cell_mut(m, x, 76)->flags |= CELL_FLAG_RAIL_EW;
+        cell_mut(m, x, 80)->flags |= CELL_FLAG_RAIL_EW;
+    }
+    /* Riveted Dark Armored Rail Boxcars on tracks */
+    for (int x = 14; x <= 21; x++) place_cover(m, x, 76, TEX_VEHICLE_STEEL, 26);
+    for (int x = 34; x <= 42; x++) place_cover(m, x, 80, TEX_VEHICLE_STEEL, 26);
 
-    /* West Warsaw Tenement Block (Kamienica) with authentic interior courtyard (Podwórko) */
-    fill_solid(m, 11, 31, 30, 50, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, 96, 0);
-    /* Carve open sunlit courtyard inside */
-    fill_floor(m, 15, 35, 26, 46, TEX_COBBLE, 0);
-    /* Arched carriage gates (Bramy) leading into courtyard from N, S, E, W */
-    for (int x = 20; x <= 21; x++) {
-        for (int y = 31; y <= 34; y++) set_cell(m, x, y, CELL_DOORWAY, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_COBBLE, 96, CELL_FLAG_INDOOR);
-        for (int y = 47; y <= 50; y++) set_cell(m, x, y, CELL_DOORWAY, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_COBBLE, 96, CELL_FLAG_INDOOR);
+    /* Huge Enterable Red-Brick Industrial Steel Foundry (x=12..42, y=48..68) */
+    build_enterable_hall(m, 12, 48, 42, 68, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 88);
+    for (int x = 24; x <= 30; x++) {
+        punch_door(m, x, 48, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 88);
+        punch_door(m, x, 68, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 88);
     }
-    for (int y = 40; y <= 41; y++) {
-        for (int x = 11; x <= 14; x++) set_cell(m, x, y, CELL_DOORWAY, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_COBBLE, 96, CELL_FLAG_INDOOR);
-        for (int x = 27; x <= 30; x++) set_cell(m, x, y, CELL_DOORWAY, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_COBBLE, 96, CELL_FLAG_INDOOR);
+    for (int y = 55; y <= 61; y++) {
+        punch_door(m, 12, y, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 88);
+        punch_door(m, 42, y, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 88);
     }
-    /* Enterable corner shop overlooking the Central Market Square */
-    build_enterable_hall(m, 25, 34, 30, 39, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96);
-    punch_door(m, 25, 36, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96);
-    punch_door(m, 28, 39, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96);
-    punch_window(m, 30, 35, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96);
-    punch_window(m, 30, 37, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96);
-    /* Courtyard cover */
-    place_cover(m, 18, 39, TEX_BARRICADE, 14);
-    place_cover(m, 23, 43, TEX_RUBBLE, 12);
+    punch_window(m, 18, 48, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 88);
+    punch_window(m, 36, 48, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 88);
+    punch_window(m, 18, 68, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 88);
+    punch_window(m, 36, 68, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 88);
 
-    /* East Warsaw Tenement Block (Battle-damaged with courtyard & enterable ground floor) */
-    fill_solid(m, 65, 31, 84, 50, TEX_PLASTER_CREAM, TEX_TENEMENT_WIN, 92, 0);
-    fill_floor(m, 69, 35, 80, 46, TEX_COBBLE, 0);
-    /* Arched courtyard passages */
-    for (int x = 74; x <= 75; x++) {
-        for (int y = 31; y <= 34; y++) set_cell(m, x, y, CELL_DOORWAY, TEX_PLASTER_CREAM, TEX_TENEMENT_WIN, TEX_COBBLE, 92, CELL_FLAG_INDOOR);
-        for (int y = 47; y <= 50; y++) set_cell(m, x, y, CELL_DOORWAY, TEX_PLASTER_CREAM, TEX_TENEMENT_WIN, TEX_COBBLE, 92, CELL_FLAG_INDOOR);
-    }
-    for (int y = 40; y <= 41; y++) {
-        for (int x = 65; x <= 68; x++) set_cell(m, x, y, CELL_DOORWAY, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_COBBLE, 92, CELL_FLAG_INDOOR);
-        for (int x = 81; x <= 84; x++) set_cell(m, x, y, CELL_DOORWAY, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_COBBLE, 92, CELL_FLAG_INDOOR);
-    }
-    /* Bombed-out SW corner of East Block (collapsed rubble you can fight through!) */
-    fill_floor(m, 65, 44, 70, 50, TEX_DIRT_CRATER, 0);
-    place_cover(m, 66, 48, TEX_RUBBLE, 15);
-    place_cover(m, 67, 47, TEX_RUBBLE, 13);
-    place_cover(m, 69, 49, TEX_RUBBLE, 14);
-    /* Enterable East shop overlooking Market Square */
-    build_enterable_hall(m, 65, 34, 70, 39, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 88);
-    punch_door(m, 70, 36, TEX_PLASTER_CREAM, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 88);
-    punch_window(m, 65, 35, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 88);
-    punch_window(m, 65, 37, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 88);
-
-    /* Central Market Square features:
-       - Derailed Warsaw Tramcar barricade across the center
-       - Stone monument plinth
-       - Sandbag fighting positions */
-    for (int x = 44; x <= 51; x++) place_cover(m, x, 40, TEX_TRAM_SIDE, 22);
-    /* Monument plinth in north square */
-    fill_solid(m, 47, 35, 48, 36, TEX_LIMESTONE, TEX_LIMESTONE, 48, 0);
-    /* Market stalls / barricades & sandbags */
-    for (int x = 37; x <= 40; x++) place_cover(m, x, 44, TEX_SANDBAG, 13);
-    for (int x = 55; x <= 58; x++) place_cover(m, x, 44, TEX_SANDBAG, 13);
-    for (int y = 36; y <= 38; y++) place_cover(m, 39, y, TEX_BARRICADE, 15);
-    for (int y = 36; y <= 38; y++) place_cover(m, 56, y, TEX_BARRICADE, 15);
-    place_cover(m, 45, 47, TEX_SANDBAG, 13);
-    place_cover(m, 46, 47, TEX_SANDBAG, 13);
-    place_cover(m, 50, 47, TEX_SANDBAG, 13);
-    place_cover(m, 51, 47, TEX_SANDBAG, 13);
-    /* Street barricades in side streets */
-    place_cover(m, 7, 42, TEX_BARRICADE, 15);
-    place_cover(m, 8, 42, TEX_BARRICADE, 15);
-    place_cover(m, 87, 42, TEX_BARRICADE, 15);
-    place_cover(m, 88, 42, TEX_BARRICADE, 15);
+    /* Walkable Elevated Steel Foundry Catwalk inside hall (x=15..22, y=51..65) */
+    fill_elevated(m, 15, 51, 21, 63, TEX_VEHICLE_STEEL, TEX_VEHICLE_STEEL, 16);
+    fill_elevated(m, 15, 64, 21, 65, TEX_VEHICLE_STEEL, TEX_VEHICLE_STEEL, 8); /* Ramp up from South! */
+    place_cover(m, 21, 56, TEX_SANDBAG, 10);
+    place_cover(m, 30, 58, TEX_BARRICADE, 14);
+    add_prop(m, 28.5f, 54.5f, PROP_BARREL, 1.05f);
+    add_prop(m, 35.5f, 62.5f, PROP_CRATE, 1.2f);
+    add_prop(m, 26.5f, 77.5f, PROP_BARREL, 1.0f);
+    add_prop(m, 47.5f, 73.5f, PROP_SMOKE_FIRE, 1.0f);
+    add_chest_spawn(m, 18.5f, 54.5f); /* Foundry Elevated Catwalk! */
+    add_chest_spawn(m, 37.5f, 53.5f); /* Foundry NE Furnace Bay */
+    add_chest_spawn(m, 10.5f, 78.5f); /* West Rail Yard Siding */
 
     /* =========================================================================
-       DISTRICT 3: ADMINISTRATIVE & GOVERNMENT DISTRICT — OBJECTIVE 3 (y = 5..26)
+       ZONE 3 (CENTRAL): GRAND ELEVATED STONE VIADUCT OVERPASS & PLAZA
        ========================================================================= */
-    /* Grand limestone plaza */
-    fill_floor(m, 22, 15, 73, 27, TEX_SIDEWALK, 0);
-    fill_floor(m, 26, 17, 69, 25, TEX_MARBLE_FLOOR, 0);
+    /* Elevated Stone Viaduct Deck spanning the central crossroad (x=54..73, y=58..69) */
+    fill_elevated(m, 55, 59, 72, 68, TEX_LIMESTONE, TEX_COBBLE, 24);
+    /* 4 Wide Smooth Walkable Ramps (North, South, West, East) onto the Viaduct! */
+    build_ramp_y(m, 60, 67, 71, -1, TEX_LIMESTONE, TEX_COBBLE); /* South ramp */
+    build_ramp_y(m, 60, 67, 56,  1, TEX_LIMESTONE, TEX_COBBLE); /* North ramp */
+    build_ramp_x(m, 61, 66, 52,  1, TEX_LIMESTONE, TEX_COBBLE); /* West ramp from Foundry */
+    build_ramp_x(m, 61, 66, 75, -1, TEX_LIMESTONE, TEX_COBBLE); /* East ramp from Old Town */
 
-    /* Grand Administrative Palace (4-story classical limestone, enterable command hall!) */
-    build_enterable_hall(m, 31, 6, 64, 14, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_MARBLE_FLOOR, 120);
-    /* Front grand colonnade entrance & side doors */
-    for (int x = 45; x <= 50; x++) {
-        punch_door(m, x, 14, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_MARBLE_FLOOR, 120);
+    /* Stone parapet low walls along Viaduct corners + central fortification */
+    for (int x = 55; x <= 59; x++) {
+        place_cover(m, x, 59, TEX_SANDBAG, 11);
+        place_cover(m, x, 68, TEX_SANDBAG, 11);
     }
-    punch_door(m, 36, 14, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_MARBLE_FLOOR, 120);
-    punch_door(m, 59, 14, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_MARBLE_FLOOR, 120);
-    punch_door(m, 31, 10, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_MARBLE_FLOOR, 120);
-    punch_door(m, 64, 10, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_MARBLE_FLOOR, 120);
-    /* Tall palace windows overlooking the fortified plaza */
-    for (int x = 33; x <= 43; x += 2) punch_window(m, x, 14, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_MARBLE_FLOOR, 120);
-    for (int x = 52; x <= 62; x += 2) punch_window(m, x, 14, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_MARBLE_FLOOR, 120);
-    /* Classical portico pillars in front of the palace */
-    for (int x = 34; x <= 62; x += 4) {
-        if (x == 46 || x == 50) continue;
-        set_cell(m, x, 16, CELL_PILLAR, TEX_LIMESTONE, TEX_LIMESTONE, TEX_MARBLE_FLOOR, 96, 0);
+    for (int x = 68; x <= 72; x++) {
+        place_cover(m, x, 59, TEX_SANDBAG, 11);
+        place_cover(m, x, 68, TEX_SANDBAG, 11);
     }
-    /* Interior foyer pillars & sandbagged command table */
-    set_cell(m, 40, 10, CELL_PILLAR, TEX_LIMESTONE, TEX_LIMESTONE, TEX_MARBLE_FLOOR, 32, CELL_FLAG_INDOOR);
-    set_cell(m, 55, 10, CELL_PILLAR, TEX_LIMESTONE, TEX_LIMESTONE, TEX_MARBLE_FLOOR, 32, CELL_FLAG_INDOOR);
-    place_cover(m, 46, 9, TEX_SANDBAG, 13);
-    place_cover(m, 47, 9, TEX_SANDBAG, 13);
-    place_cover(m, 48, 9, TEX_SANDBAG, 13);
-    place_cover(m, 49, 9, TEX_SANDBAG, 13);
+    add_prop(m, 63.5f, 63.5f, PROP_FLAG_POL, 1.0f);
+    add_prop(m, 58.5f, 63.5f, PROP_BARREL, 1.0f);
+    add_prop(m, 69.5f, 63.5f, PROP_CRATE, 1.1f);
+    add_prop(m, 60.5f, 76.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 67.5f, 76.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 60.5f, 51.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 67.5f, 51.5f, PROP_LAMP, 1.0f);
+    add_chest_spawn(m, 63.5f, 61.5f); /* Dead Center of Viaduct Bridge! */
+    add_chest_spawn(m, 53.5f, 71.5f); /* SW Bridge Approach */
+    add_chest_spawn(m, 74.5f, 56.5f); /* NE Bridge Approach */
 
-    /* Flanking Ministry Wings (West & East) with flanking garden passages */
-    fill_solid(m, 12, 12, 23, 25, TEX_LIMESTONE, TEX_LIMESTONE_WIN, 96, 0);
-    fill_solid(m, 72, 12, 83, 25, TEX_LIMESTONE, TEX_LIMESTONE_WIN, 96, 0);
-    /* Passages through Ministry Wings */
-    for (int x = 12; x <= 23; x++) {
-        set_cell(m, x, 18, CELL_DOORWAY, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_SIDEWALK, 96, CELL_FLAG_INDOOR);
-        set_cell(m, x, 19, CELL_DOORWAY, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_SIDEWALK, 96, CELL_FLAG_INDOOR);
+    /* =========================================================================
+       ZONE 4 (CENTRAL-EAST): OLD TOWN CLOCKTOWER SQUARE & BALCONY ARCADE
+       ========================================================================= */
+    /* Ornate Sunlit Ochre Tenement Blocks framing Market Square */
+    fill_solid(m, 80, 44, 94, 52, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, 92, 0);
+    fill_solid(m, 108, 44, 121, 56, TEX_BRICK_RED, TEX_TENEMENT_WIN, 88, 0);
+    /* Enterable Old Town Cafe / Arcade on South side of Square (x=82..98, y=72..80) */
+    build_enterable_hall(m, 82, 72, 98, 80, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 72);
+    punch_door(m, 88, 72, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 72);
+    punch_door(m, 92, 72, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 72);
+    punch_door(m, 90, 80, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 72);
+    punch_window(m, 85, 72, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 72);
+    punch_window(m, 95, 72, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 72);
+
+    /* Walkable Elevated Stone Balcony Overlook on East side of Old Town Square (x=110..120, y=58..74) */
+    fill_elevated(m, 110, 58, 120, 74, TEX_PLASTER_OCHRE, TEX_SIDEWALK, 24);
+    build_ramp_y(m, 113, 117, 77, -1, TEX_PLASTER_OCHRE, TEX_SIDEWALK);
+    build_ramp_x(m, 64, 68, 107, 1, TEX_PLASTER_OCHRE, TEX_SIDEWALK);
+    for (int y = 59; y <= 73; y += 3) place_cover(m, 110, y, TEX_SANDBAG, 11);
+
+    /* Derailed Cream-and-Crimson Warsaw Tramcar angled across Old Town Square! */
+    for (int x = 90; x <= 97; x++) place_cover(m, x, 61, TEX_TRAM_SIDE, 26);
+    place_cover(m, 99, 57, TEX_SANDBAG, 13);
+    place_cover(m, 100, 57, TEX_SANDBAG, 13);
+    place_cover(m, 84, 64, TEX_BARRICADE, 14);
+    add_prop(m, 95.5f, 65.5f, PROP_SMOKE_FIRE, 1.0f);
+    add_prop(m, 103.5f, 63.5f, PROP_BARREL, 1.0f);
+    add_prop(m, 88.5f, 56.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 103.5f, 56.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 99.5f, 50.5f, PROP_TREE, 1.15f);
+    add_chest_spawn(m, 115.5f, 65.5f); /* Old Town Elevated Balcony! */
+    add_chest_spawn(m, 90.5f, 76.5f);  /* Inside Old Town Cafe */
+    add_chest_spawn(m, 101.5f, 47.5f); /* Clocktower Courtyard */
+
+    /* =========================================================================
+       ZONE 5 (NORTH): GRAND LIMESTONE CITADEL FORTRESS, RAMPARTS & COURTYARD
+       ========================================================================= */
+    /* Fortress Outer Curtain Wall with 3 Grand Archways (West, Center Colonnade, East) */
+    for (int x = 14; x <= 114; x++) {
+        if ((x >= 26 && x <= 32) || (x >= 58 && x <= 69) || (x >= 96 && x <= 102)) continue;
+        set_cell(m, x, 38, (x % 4 == 0) ? CELL_WINDOW : CELL_SOLID, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_MARBLE_FLOOR, 88, 0);
     }
-    for (int x = 72; x <= 83; x++) {
-        set_cell(m, x, 18, CELL_DOORWAY, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_SIDEWALK, 96, CELL_FLAG_INDOOR);
-        set_cell(m, x, 19, CELL_DOORWAY, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_SIDEWALK, 96, CELL_FLAG_INDOOR);
+    /* Grand Classical Limestone Colonnade Pillars framing Main Citadel Entry */
+    for (int x = 57; x <= 70; x += 3) {
+        set_cell(m, x, 35, CELL_PILLAR, TEX_LIMESTONE, TEX_LIMESTONE, TEX_MARBLE_FLOOR, 92, 0);
+    }
+    /* Walkable Elevated Fortress Rampart Walkways along West & East Citadel Wings! */
+    fill_elevated(m, 16, 22, 24, 36, TEX_LIMESTONE, TEX_MARBLE_FLOOR, 24);
+    build_ramp_y(m, 18, 22, 19, 1, TEX_LIMESTONE, TEX_MARBLE_FLOOR);
+    fill_elevated(m, 104, 22, 112, 36, TEX_LIMESTONE, TEX_MARBLE_FLOOR, 24);
+    build_ramp_y(m, 106, 110, 19, 1, TEX_LIMESTONE, TEX_MARBLE_FLOOR);
+    for (int y = 24; y <= 34; y += 3) {
+        place_cover(m, 24,  y, TEX_SANDBAG, 11);
+        place_cover(m, 104, y, TEX_SANDBAG, 11);
     }
 
-    /* Fortified Plaza Redoubts (scaled by fortification level 0..5) */
-    for (int x = 38; x <= 44; x++) place_cover(m, x, 22, TEX_SANDBAG, 14);
-    for (int x = 51; x <= 57; x++) place_cover(m, x, 22, TEX_SANDBAG, 14);
-    for (int x = 28; x <= 32; x++) place_cover(m, x, 24, TEX_BARRICADE, 16);
-    for (int x = 63; x <= 67; x++) place_cover(m, x, 24, TEX_BARRICADE, 16);
-    place_cover(m, 47, 25, TEX_VEHICLE_STEEL, 19);
-    place_cover(m, 48, 25, TEX_VEHICLE_STEEL, 19);
+    /* Enterable Grand Citadel Command Hall (x=46..82, y=8..20) with Herringbone Parquet! */
+    build_enterable_hall(m, 46, 8, 82, 20, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 96);
+    for (int x = 60; x <= 67; x++) punch_door(m, x, 20, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 96);
+    punch_door(m, 46, 14, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 96);
+    punch_door(m, 82, 14, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 96);
+    for (int x = 50; x <= 78; x += 6) {
+        if (x >= 59 && x <= 68) continue;
+        punch_window(m, x, 20, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 96);
+    }
 
+    /* Citadel Courtyard sandbag bunkers, flags, lamps & fuel drums */
+    for (int x = 52; x <= 56; x++) place_cover(m, x, 28, TEX_SANDBAG, 13);
+    for (int x = 71; x <= 75; x++) place_cover(m, x, 28, TEX_SANDBAG, 13);
+    for (int x = 60; x <= 67; x += 2) place_cover(m, x, 24, TEX_SANDBAG, 13);
+    add_prop(m, 63.5f, 26.5f, PROP_FLAG_POL, 1.0f);
+    add_prop(m, 51.5f, 25.5f, PROP_BARREL, 1.0f);
+    add_prop(m, 76.5f, 25.5f, PROP_BARREL, 1.0f);
+    add_prop(m, 38.5f, 28.5f, PROP_TREE, 1.2f);
+    add_prop(m, 89.5f, 28.5f, PROP_TREE, 1.2f);
+    add_prop(m, 55.5f, 32.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 72.5f, 32.5f, PROP_LAMP, 1.0f);
+    add_chest_spawn(m, 63.5f, 14.5f);  /* Inside Grand Citadel Command Hall! */
+    add_chest_spawn(m, 20.5f, 30.5f);  /* West Citadel Rampart! */
+    add_chest_spawn(m, 108.5f, 30.5f); /* East Citadel Rampart! */
+    add_chest_spawn(m, 35.5f, 14.5f);  /* NW Citadel Courtyard */
+    add_chest_spawn(m, 92.5f, 14.5f);  /* NE Citadel Courtyard */
+
+    /* Extra Tactical Cover & Scattered Loot Chests for Battle Royale / TDM */
+    add_chest_spawn(m, 63.5f, 95.5f);  /* South Avenue Staging */
+    add_chest_spawn(m, 48.5f, 44.5f);  /* Foundry-Citadel Pass */
+    add_chest_spawn(m, 78.5f, 42.5f);  /* Old Town-Citadel Pass */
+    add_chest_spawn(m, 6.5f,  44.5f);  /* Far West Flank */
+    add_chest_spawn(m, 121.5f, 44.5f); /* Far East Flank */
+    add_chest_spawn(m, 31.5f, 86.5f);  /* Airfield-Rail Bridge */
+    add_chest_spawn(m, 63.5f, 118.5f); /* South HQ Bunker */
+
+    /* Extra fortification cover if fortification level >= 2 */
     if (fortification >= 2) {
-        for (int x = 44; x <= 51; x += 2) place_cover(m, x, 19, TEX_SANDBAG, 14);
-        place_cover(m, 34, 20, TEX_SANDBAG, 14);
-        place_cover(m, 35, 20, TEX_SANDBAG, 14);
-        place_cover(m, 60, 20, TEX_SANDBAG, 14);
-        place_cover(m, 61, 20, TEX_SANDBAG, 14);
-    }
-    if (fortification >= 3) {
-        for (int x = 41; x <= 44; x++) place_cover(m, x, 53, TEX_SANDBAG, 13);
-        for (int x = 51; x <= 54; x++) place_cover(m, x, 53, TEX_SANDBAG, 13);
+        for (int x = 44; x <= 48; x++) place_cover(m, x, 64, TEX_SANDBAG, 13);
+        for (int x = 79; x <= 83; x++) place_cover(m, x, 64, TEX_SANDBAG, 13);
+        place_cover(m, 29, 42, TEX_BARRICADE, 14);
+        place_cover(m, 99, 42, TEX_BARRICADE, 14);
     }
 
-    /* Artillery shell craters & war-torn street texture patches */
-    for (int i = 0; i < 18; i++) {
-        int cx = rng_int(&rng, 10, 85);
-        int cy = rng_int(&rng, 18, 82);
-        if (map_is_walkable(m, cx, cy) && !(cell_mut(m, cx, cy)->flags & CELL_FLAG_INDOOR)) {
-            cell_mut(m, cx, cy)->floor_tex = TEX_DIRT_CRATER;
-            if (rng_f01(&rng) < 0.45f) {
-                add_prop(m, cx + 0.5f, cy + 0.5f, PROP_RUBBLE_PILE, 0.85f);
-            }
-        }
+    /* Scattered atmospheric rubble piles & lamps */
+    const float deco_lamps[6][2] = {
+        {55.5f, 92.5f}, {72.5f, 92.5f}, {55.5f, 108.5f}, {72.5f, 108.5f}, {44.5f, 70.5f}, {82.5f, 52.5f}
+    };
+    for (int i = 0; i < 6; i++) add_prop(m, deco_lamps[i][0], deco_lamps[i][1], PROP_LAMP, 1.0f);
+
+    /* =========================================================================
+       3 MAJOR OBJECTIVES (CONQUEST), SPAWN POINTS, AMBIENT OCCLUSION & FLOWS
+       ========================================================================= */
+    snprintf(m->objectives[0].name, sizeof(m->objectives[0].name), "AIRFIELD & RIDGE");
+    m->objectives[0].x = 63.5f; m->objectives[0].y = 94.5f; m->objectives[0].radius = 12.0f;
+    m->objectives[0].capture = -0.6f; m->objectives[0].owner = SIDE_DEFENDER;
+
+    snprintf(m->objectives[1].name, sizeof(m->objectives[1].name), "IRON VIADUCT");
+    m->objectives[1].x = 63.5f; m->objectives[1].y = 63.5f; m->objectives[1].radius = 13.0f;
+    m->objectives[1].capture = -1.0f; m->objectives[1].owner = SIDE_DEFENDER;
+
+    snprintf(m->objectives[2].name, sizeof(m->objectives[2].name), "CITADEL FORTRESS");
+    m->objectives[2].x = 63.5f; m->objectives[2].y = 26.5f; m->objectives[2].radius = 13.0f;
+    m->objectives[2].capture = -1.0f; m->objectives[2].owner = SIDE_DEFENDER;
+
+    /* Attacker & Defender reinforcement spawns spread across South & North lanes */
+    const Vec2 atk_s[6] = {
+        {63.5f, 118.5f}, {46.5f, 116.5f}, {80.5f, 116.5f},
+        {23.5f, 116.5f}, {102.5f, 116.5f}, {63.5f, 112.5f}
+    };
+    const Vec2 def_s[6] = {
+        {63.5f, 14.5f}, {36.5f, 16.5f}, {91.5f, 16.5f},
+        {20.5f, 26.5f}, {108.5f, 26.5f}, {63.5f, 22.5f}
+    };
+    m->attacker_spawn_count = 6;
+    m->defender_spawn_count = 6;
+    for (int i = 0; i < 6; i++) {
+        m->attacker_spawns[i] = atk_s[i];
+        m->defender_spawns[i] = def_s[i];
     }
 
-    /* 4. Precompute ambient occlusion & indoor lighting + cover spot flags */
+    /* Bake ambient occlusion & collect AI cover positions */
     m->cover_tile_count = 0;
-    for (int y = 1; y < MAP_H - 1; y++) {
-        for (int x = 1; x < MAP_W - 1; x++) {
+    for (int y = 3; y < MAP_H - 3; y++) {
+        for (int x = 3; x < MAP_W - 3; x++) {
             MapCell *c = cell_mut(m, x, y);
-            int adj_solid = 0;
-            int adj_cover = 0;
-            const int dx4[4] = {1, -1, 0, 0};
-            const int dy4[4] = {0, 0, 1, -1};
-            for (int d = 0; d < 4; d++) {
-                const MapCell *nb = map_at(m, x + dx4[d], y + dy4[d]);
-                if (nb->kind == CELL_SOLID || nb->kind == CELL_WINDOW) adj_solid++;
-                if (nb->kind == CELL_LOW_COVER || nb->kind == CELL_PILLAR || nb->kind == CELL_WINDOW) adj_cover++;
+            int solid_nb = 0;
+            bool near_cover = false;
+            for (int dy = -1; dy <= 1; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    if (dx == 0 && dy == 0) continue;
+                    const MapCell *nb = map_at(m, x + dx, y + dy);
+                    if (nb->kind == CELL_SOLID || nb->kind == CELL_WINDOW) solid_nb++;
+                    if (nb->kind == CELL_LOW_COVER || nb->kind == CELL_SOLID || nb->kind == CELL_PILLAR) near_cover = true;
+                }
             }
-            int lit = (c->flags & CELL_FLAG_INDOOR) ? 162 : 242;
-            lit -= adj_solid * 16;
-            c->light = (uint8_t)fl_clampi(lit, 105, 250);
-
-            if (c->kind == CELL_OPEN && (adj_cover > 0 || (adj_solid == 1 && (x + y) % 2 == 0))) {
+            int lit = (c->flags & CELL_FLAG_INDOOR) ? 168 : (242 - solid_nb * 10);
+            if (c->floor_h_q > 0) lit += 12; /* Elevated sunlit balconies/bridges pop crisply! */
+            c->light = (uint8_t)fl_clampi(lit, 112, 255);
+            if (c->kind == CELL_OPEN && near_cover) {
                 c->flags |= CELL_FLAG_COVER_SPOT;
-                if (m->cover_tile_count < 2048) {
+                if (m->cover_tile_count < 3072) {
                     m->cover_tiles[m->cover_tile_count++] = (uint16_t)(y * MAP_W + x);
                 }
             }
         }
     }
-
-    /* 5. Atmospheric Warsaw urban props (streetlamps, trees, burning debris, banners) */
-    for (int y = 22; y <= 84; y += 8) {
-        if (map_is_walkable(m, 42, y)) add_prop(m, 42.3f, y + 0.5f, PROP_LAMP, 1.0f);
-        if (map_is_walkable(m, 53, y)) add_prop(m, 53.7f, y + 0.5f, PROP_LAMP, 1.0f);
-    }
-    /* Park/avenue trees in Administrative flank gardens & courtyards */
-    const int tree_pts[][2] = {
-        {8, 15}, {9, 22}, {86, 15}, {87, 22},
-        {26, 20}, {69, 20}, {17, 37}, {24, 44},
-        {71, 37}, {78, 44}, {36, 36}, {59, 36},
-        {36, 46}, {59, 46}, {10, 72}, {85, 72}
-    };
-    for (size_t i = 0; i < sizeof(tree_pts) / sizeof(tree_pts[0]); i++) {
-        if (map_is_walkable(m, tree_pts[i][0], tree_pts[i][1])) {
-            add_prop(m, tree_pts[i][0] + 0.5f, tree_pts[i][1] + 0.5f, PROP_TREE, 1.15f);
-        }
-    }
-    /* Burning wrecks / artillery smoke plumes */
-    add_prop(m, 49.5f, 76.5f, PROP_SMOKE_FIRE, 1.0f);
-    add_prop(m, 66.5f, 47.5f, PROP_SMOKE_FIRE, 1.1f);
-    add_prop(m, 34.5f, 65.5f, PROP_SMOKE_FIRE, 0.95f);
-    add_prop(m, 47.5f, 24.5f, PROP_SMOKE_FIRE, 1.0f);
-    /* Crates near railway depot & staging */
-    add_prop(m, 40.5f, 60.5f, PROP_CRATE, 0.7f);
-    add_prop(m, 54.5f, 59.5f, PROP_CRATE, 0.7f);
-    add_prop(m, 23.5f, 61.5f, PROP_CRATE, 0.75f);
-    add_prop(m, 44.5f, 82.5f, PROP_CRATE, 0.7f);
-    add_prop(m, 43.5f, 44.5f, PROP_CRATE, 0.7f);
-    add_prop(m, 52.5f, 21.5f, PROP_CRATE, 0.7f);
-
-    /* Shootable Explosive Fuel & Munition Drums (chain-reaction tactical targets!) */
-    const float barrels[][2] = {
-        {45.5f, 69.5f}, {51.5f, 68.5f}, {44.5f, 58.5f}, {53.5f, 58.5f},
-        {24.5f, 62.5f}, {70.5f, 60.5f}, {42.5f, 42.5f}, {53.5f, 42.5f},
-        {48.5f, 37.5f}, {21.5f, 40.5f}, {74.5f, 40.5f}, {41.5f, 21.5f},
-        {54.5f, 21.5f}, {47.5f, 17.5f}, {44.5f, 11.5f}, {51.5f, 11.5f}
-    };
-    for (size_t i = 0; i < sizeof(barrels) / sizeof(barrels[0]); i++) {
-        if (map_is_walkable(m, (int)barrels[i][0], (int)barrels[i][1])) {
-            add_prop(m, barrels[i][0], barrels[i][1], PROP_BARREL, 1.0f);
-        }
-    }
-
-    /* 6. Three Major Warsaw Objectives */
-    snprintf(m->objectives[0].name, sizeof(m->objectives[0].name), "TRANSPORT DISTRICT");
-    m->objectives[0].x = 47.5f;
-    m->objectives[0].y = 61.5f;
-    m->objectives[0].radius = 11.5f;
-    m->objectives[0].capture = -0.85f;
-    m->objectives[0].owner = SIDE_DEFENDER;
-
-    snprintf(m->objectives[1].name, sizeof(m->objectives[1].name), "CENTRAL MARKET SQUARE");
-    m->objectives[1].x = 47.5f;
-    m->objectives[1].y = 40.5f;
-    m->objectives[1].radius = 12.5f;
-    m->objectives[1].capture = -1.0f;
-    m->objectives[1].owner = SIDE_DEFENDER;
-
-    snprintf(m->objectives[2].name, sizeof(m->objectives[2].name), "ADMINISTRATIVE PALACE");
-    m->objectives[2].x = 47.5f;
-    m->objectives[2].y = 14.5f;
-    m->objectives[2].radius = 13.0f;
-    m->objectives[2].capture = -1.0f;
-    m->objectives[2].owner = SIDE_DEFENDER;
-
-    /* Objective flags */
-    add_prop(m, 47.5f, 60.5f, PROP_FLAG_POL, 1.1f);
-    add_prop(m, 47.5f, 38.5f, PROP_FLAG_POL, 1.1f);
-    add_prop(m, 47.5f, 13.5f, PROP_FLAG_POL, 1.2f);
-
-    /* 7. Spawn points for both forces across multiple routes */
-    m->attacker_spawns[0] = (Vec2){47.5f, 88.5f};
-    m->attacker_spawns[1] = (Vec2){44.5f, 86.5f};
-    m->attacker_spawns[2] = (Vec2){51.5f, 86.5f};
-    m->attacker_spawns[3] = (Vec2){10.5f, 86.5f};
-    m->attacker_spawns[4] = (Vec2){85.5f, 86.5f};
-    m->attacker_spawns[5] = (Vec2){29.0f, 88.5f};
-    m->attacker_spawn_count = 6;
-
-    m->defender_spawns[0] = (Vec2){47.5f, 10.5f};
-    m->defender_spawns[1] = (Vec2){37.5f, 10.5f};
-    m->defender_spawns[2] = (Vec2){57.5f, 10.5f};
-    m->defender_spawns[3] = (Vec2){9.5f,  17.5f};
-    m->defender_spawns[4] = (Vec2){86.5f, 17.5f};
-    m->defender_spawns[5] = (Vec2){47.5f, 20.5f};
-    m->defender_spawn_count = 6;
 
     map_build_flow_fields(m);
 }
@@ -507,11 +504,9 @@ static void compute_single_flow(GameMap *m, int idx, int goal_x, int goal_y) {
         fdy[i] = 0;
     }
 
-    /* Static ring queue: zero heap allocation */
     uint16_t queue[MAP_CELLS];
     int head = 0, tail = 0;
 
-    /* Seed a small 3x3 walkable area around goal so all approaches converge cleanly */
     for (int oy = -1; oy <= 1; oy++) {
         for (int ox = -1; ox <= 1; ox++) {
             int sx = goal_x + ox, sy = goal_y + oy;
@@ -531,12 +526,15 @@ static void compute_single_flow(GameMap *m, int idx, int goal_x, int goal_y) {
         int cur = queue[head++];
         int cx = cur % MAP_W;
         int cy = cur / MAP_W;
+        int cur_fh = (int)m->cells[cur].floor_h_q;
         uint16_t nd = (uint16_t)(dist[cur] + 1);
         for (int d = 0; d < 4; d++) {
             int xx = cx + nx[d];
             int yy = cy + ny[d];
             if (!map_is_walkable(m, xx, yy)) continue;
             int ni = yy * MAP_W + xx;
+            int nb_fh = (int)m->cells[ni].floor_h_q;
+            if (abs(nb_fh - cur_fh) > 10) continue; /* steep sheer ledge: take the ramp! */
             if (dist[ni] > nd) {
                 dist[ni] = nd;
                 queue[tail++] = (uint16_t)ni;
@@ -544,22 +542,23 @@ static void compute_single_flow(GameMap *m, int idx, int goal_x, int goal_y) {
         }
     }
 
-    /* Compute 8-direction downhill gradient for smooth diagonal movement */
     for (int y = 1; y < MAP_H - 1; y++) {
         for (int x = 1; x < MAP_W - 1; x++) {
             int ci = y * MAP_W + x;
             uint16_t best = dist[ci];
             if (best == 0xFFFFu) continue;
+            int cur_fh = (int)m->cells[ci].floor_h_q;
             int bx = 0, by = 0;
             for (int dy = -1; dy <= 1; dy++) {
                 for (int dx = -1; dx <= 1; dx++) {
                     if (dx == 0 && dy == 0) continue;
-                    /* Avoid diagonal corner cutting across solid walls */
                     if (dx != 0 && dy != 0) {
                         if (!map_is_walkable(m, x + dx, y) || !map_is_walkable(m, x, y + dy))
                             continue;
                     }
-                    uint16_t dval = dist[(y + dy) * MAP_W + (x + dx)];
+                    int ni = (y + dy) * MAP_W + (x + dx);
+                    if (abs((int)m->cells[ni].floor_h_q - cur_fh) > 10) continue;
+                    uint16_t dval = dist[ni];
                     if (dval < best) {
                         best = dval;
                         bx = dx;
@@ -593,13 +592,18 @@ bool map_resolve_circle_z(const GameMap *m, float *x, float *y, float r, float j
 
     for (int ty = miny; ty <= maxy; ty++) {
         for (int tx = minx; tx <= maxx; tx++) {
-            if (map_is_walkable(m, tx, ty)) continue;
-            if (jump_z > 0.0f && map_in_bounds(tx, ty)) {
+            bool passable = false;
+            if (map_in_bounds(tx, ty)) {
                 const MapCell *mc = &m->cells[ty * MAP_W + tx];
-                if (mc->kind == CELL_LOW_COVER && jump_z >= map_cell_height(mc) - 0.16f) {
-                    continue; /* vaulted cleanly over sandbag/barricade! */
+                if (mc->kind == CELL_OPEN || mc->kind == CELL_DOORWAY) {
+                    /* Walkable if floor step is within climbable ramp height (<= 0.34 above feet)! */
+                    if (map_floor_height(mc) <= jump_z + 0.34f) passable = true;
+                } else if (mc->kind == CELL_LOW_COVER && jump_z >= map_cell_height(mc) - 0.16f) {
+                    passable = true; /* Vault cleanly onto/over sandbag or barricade! */
                 }
             }
+            if (passable) continue;
+
             float cx = fl_clampf(px, (float)tx, (float)(tx + 1));
             float cy = fl_clampf(py, (float)ty, (float)(ty + 1));
             float dx = px - cx;
@@ -648,7 +652,7 @@ bool map_raycast(const GameMap *m, float x0, float y0, float x1, float y1,
     else            { stepy =  1; sdy = ((float)my + 1.0f - y0) * ddy; }
 
     float dist = 0.0f;
-    for (int iter = 0; iter < 128; iter++) {
+    for (int iter = 0; iter < 160; iter++) {
         if (sdx < sdy) { dist = sdx; sdx += ddx; mx += stepx; }
         else           { dist = sdy; sdy += ddy; my += stepy; }
         if (dist >= max_d) break;
@@ -661,8 +665,8 @@ bool map_raycast(const GameMap *m, float x0, float y0, float x1, float y1,
         }
         uint8_t k = m->cells[my * MAP_W + mx].kind;
         bool blocks = (k == CELL_SOLID || k == CELL_PILLAR);
-        if (!bullet_mode && k == CELL_LOW_COVER) blocks = false; /* can see over sandbags */
-        if (bullet_mode && k == CELL_LOW_COVER && m->cells[my * MAP_W + mx].height_q >= 20) blocks = true;
+        if (!bullet_mode && k == CELL_LOW_COVER) blocks = false;
+        if (bullet_mode && k == CELL_LOW_COVER && m->cells[my * MAP_W + mx].height_q >= 22) blocks = true;
         if (blocks) {
             if (hit_dist) *hit_dist = dist;
             if (hit_x) *hit_x = x0 + rdx * dist;
@@ -713,7 +717,6 @@ bool map_find_cover(const GameMap *m, float x, float y, float threat_x, float th
         float d2 = dx * dx + dy * dy;
         if (d2 > max_d2 || d2 < 0.25f) continue;
 
-        /* Prefer cover where an obstacle lies on the threat-facing side */
         int chk_x = (int)floorf(cx + tdx * 0.9f);
         int chk_y = (int)floorf(cy + tdy * 0.9f);
         bool shielded = !map_is_walkable(m, chk_x, chk_y);

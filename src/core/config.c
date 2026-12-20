@@ -10,6 +10,7 @@ void config_set_defaults(BattleConfig *cfg) {
     snprintf(cfg->map, sizeof(cfg->map), "warsaw");
     cfg->seed = 19390901u;
     cfg->player_side = SIDE_ATTACKER;
+    cfg->mode = MODE_CONQUEST;
 
     snprintf(cfg->attacker.country, sizeof(cfg->attacker.country), "GER");
     cfg->attacker.manpower = 120;

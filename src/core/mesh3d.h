@@ -18,14 +18,23 @@ typedef struct {
     float    time;
 } View3D;
 
-/* Draw a true 3D articulated low-poly WWII soldier (GTA 3 faceted + cylindrical helmet) */
-void mesh3d_draw_soldier(const View3D *v, float wx, float wy, float yaw,
+/* Draw a true 3D sculpted humanoid WWII soldier (tapered limbs, chest, rounded head, pop-off helmet) */
+void mesh3d_draw_soldier(const View3D *v, float wx, float wy, float wz, float yaw,
                          Side side, SoldierPose pose, float anim_t,
                          uint32_t ambient_shade, uint32_t hurt_tint,
-                         bool friendly_marker, bool is_smg);
+                         bool friendly_marker, bool is_smg, bool helmet_off);
 
-/* Draw true 3D environmental props (crates, lamps, trees, flags, rubble, fire, cylindrical barrels) */
-void mesh3d_draw_prop(const View3D *v, const MapProp *pr, uint32_t ambient_shade);
+/* Draw true 3D environmental props at elevation wz */
+void mesh3d_draw_prop(const View3D *v, const MapProp *pr, float wz, uint32_t ambient_shade);
+
+/* Draw Fortnite-style glowing 3D Loot Chest with animated lid & rarity light pillar */
+void mesh3d_draw_loot_crate(const View3D *v, const LootCrate *cr, uint32_t ambient_shade);
+
+/* Draw spinning flying steel helmet popped off on a headshot */
+void mesh3d_draw_flying_helmet(const View3D *v, const FlyingHelmet *fh, uint32_t ambient_shade);
+
+/* Draw persistent wall bullet-hole scorch decal */
+void mesh3d_draw_decal(const View3D *v, const BulletDecal *dc);
 
 /* Draw 3D tumbling hand grenade */
 void mesh3d_draw_grenade(const View3D *v, const Grenade *gr);
@@ -33,7 +42,7 @@ void mesh3d_draw_grenade(const View3D *v, const Grenade *gr);
 /* Draw 3D multi-layered expanding fireball & smoke explosion */
 void mesh3d_draw_explosion(const View3D *v, const Explosion *ex);
 
-/* Draw higher-poly 3D first-person weapon viewmodel (Rifle, SMG, Pistol, Spinning Minigun) */
+/* Draw higher-poly 3D first-person weapon viewmodel with rarity finish (Common/Rare/Epic/Legendary) */
 void mesh3d_draw_viewmodel(const View3D *v, const GameState *g, uint32_t ambient_shade);
 
 #endif /* FRONTLINE_MESH3D_H */

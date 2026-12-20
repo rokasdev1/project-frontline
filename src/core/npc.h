@@ -5,7 +5,7 @@
 #include "map.h"
 #include "weapon.h"
 
-#define SPATIAL_DIM 24
+#define SPATIAL_DIM 32
 #define SPATIAL_CELLS (SPATIAL_DIM * SPATIAL_DIM)
 
 typedef enum {
@@ -30,11 +30,13 @@ typedef struct {
     uint8_t squad[MAX_NPCS];
     uint8_t target_obj[MAX_NPCS];
     uint8_t crouching[MAX_NPCS];
+    uint8_t helmet_off[MAX_NPCS]; /* popped off by a crisp headshot! */
 
     int16_t target_id[MAX_NPCS]; /* -1=none, -2=player, >=0=npc index */
 
     float x[MAX_NPCS];
     float y[MAX_NPCS];
+    float z[MAX_NPCS];           /* smooth walkable elevation height! */
     float vx[MAX_NPCS];
     float vy[MAX_NPCS];
     float yaw[MAX_NPCS];
@@ -49,6 +51,7 @@ typedef struct {
     float cover_x[MAX_NPCS];
     float cover_y[MAX_NPCS];
     float dead_t[MAX_NPCS];
+    float step_t[MAX_NPCS];
 
     /* Intrusive spatial hash grid (4x4 tiles per cell) */
     int16_t grid_head[SPATIAL_CELLS];

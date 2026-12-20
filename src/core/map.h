@@ -66,10 +66,11 @@ typedef struct {
     uint8_t wall_tex;
     uint8_t upper_tex;
     uint8_t floor_tex;
-    uint8_t height_q;   /* height in 1/32 units (32 = 1.0 story) */
+    uint8_t height_q;   /* ceiling/wall top height in 1/32 units (32 = 1.0 story) */
+    uint8_t floor_h_q;  /* walkable floor elevation in 1/32 units (0=street, 24=0.75 elevated!) */
     uint8_t flags;
     uint8_t light;      /* 0..255 ambient occlusion / indoor light */
-    uint8_t district;   /* 0=South, 1=Transport, 2=Central, 3=Admin */
+    uint8_t district;   /* 0=Airfield, 1=BunkerHill, 2=Foundry, 3=Viaduct, 4=OldTown, 5=Citadel */
 } MapCell;
 
 typedef struct {
@@ -108,8 +109,12 @@ typedef struct {
     int       defender_spawn_count;
 
     /* Cover spot lookup list for fast AI cover queries */
-    uint16_t  cover_tiles[2048];
+    uint16_t  cover_tiles[3072];
     int       cover_tile_count;
+
+    /* Fortnite-style Loot Chest candidate spawns across all 6 map zones */
+    Vec2      chest_spawns[32];
+    int       chest_spawn_count;
 } GameMap;
 
 void map_build_warsaw(GameMap *m, uint32_t seed, int fortification);
@@ -132,6 +137,10 @@ static inline bool map_is_walkable(const GameMap *m, int x, int y) {
 
 static inline float map_cell_height(const MapCell *c) {
     return (float)c->height_q * (1.0f / 32.0f);
+}
+
+static inline float map_floor_height(const MapCell *c) {
+    return (float)c->floor_h_q * (1.0f / 32.0f);
 }
 
 /* Circle-vs-grid collision resolution; if jump_z > 0.24f, allows vaulting over low sandbags/barricades */

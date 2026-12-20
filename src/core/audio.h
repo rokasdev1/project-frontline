@@ -23,6 +23,10 @@ typedef enum {
     SFX_BOLT_CYCLE,
     SFX_KILL_CHIME,
     SFX_MELEE_SWIPE,
+    SFX_BULLET_WHIZ,
+    SFX_HELMET_PING,
+    SFX_LOOT_OPEN,
+    SFX_LOOT_LEGENDARY,
     SFX_COUNT
 } SfxId;
 

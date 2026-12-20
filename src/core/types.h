@@ -10,11 +10,11 @@
 #define FL_TAU 6.28318530717958647692f
 #define FL_HALF_PI 1.57079632679489661923f
 
-#define MAP_W 96
-#define MAP_H 96
+#define MAP_W 128
+#define MAP_H 128
 #define MAP_CELLS (MAP_W * MAP_H)
 
-/* 1 tile = 3.5 meters -> 96x96 = 336m x 336m urban battlefield */
+/* 1 tile = 3.5 meters -> 128x128 = 448m x 448m huge 6-zone battlefield! */
 #define TILE_METERS 3.5f
 
 #define MAX_FB_W 960
@@ -24,7 +24,7 @@
 #define MAX_OBJECTIVES 3
 #define MAX_PARTICLES 512
 #define MAX_TRACERS 128
-#define MAX_PROPS 384
+#define MAX_PROPS 512
 
 #define FIXED_DT (1.0f / 60.0f)
 #define AUDIO_SAMPLE_RATE 22050

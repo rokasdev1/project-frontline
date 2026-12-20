@@ -47,6 +47,33 @@ typedef struct {
 #define MAX_EXPLOSIONS 16
 #define MAX_SHELLS     4
 #define MAX_DECALS     48
+#define MAX_CRATES     32
+#define MAX_HELMETS    16
+
+typedef enum {
+    RARITY_COMMON = 0,
+    RARITY_RARE = 1,
+    RARITY_EPIC = 2,
+    RARITY_LEGENDARY = 3
+} LootRarity;
+
+typedef struct {
+    bool    active;
+    bool    opened;
+    uint8_t rarity;     /* 0=Common, 1=Rare, 2=Epic, 3=Legendary */
+    float   x, y, z;
+    float   open_anim;  /* 0.0=closed -> 1.0=flung open with rarity light beam! */
+    float   beam_t;     /* glowing rarity pillar timer after opening */
+} LootCrate;
+
+typedef struct {
+    bool    active;
+    uint8_t side;
+    float   x, y, z;
+    float   vx, vy, vz;
+    float   spin;
+    float   life;
+} FlyingHelmet;
 
 typedef struct {
     float x, y, z;
@@ -90,18 +117,31 @@ typedef struct {
     float stance_z;
     float hp;
     float max_hp;
+    float shield;          /* Fortnite-style blue armor shield from Loot Chests (0..100)! */
     float stamina;
     bool  crouching;
     bool  sprinting;
     bool  aiming;
     bool  alive;
     float death_timer;
+    float death_roll;      /* Cinematic death fall & tilt camera animation! */
+    float death_cam_yaw;
+    float death_cam_pitch;
+    float killer_x, killer_y, killer_z;
+    float killer_dist;
+    char  killer_name[48];
+    int   br_placement;    /* #1..#48 placement in Battle Royale */
     float hurt_flash;
-    float hurt_dir;     /* angle toward attacker for damage indicator */
+    float hurt_dir;        /* angle toward attacker for damage indicator */
     float hit_marker_t;
     float kill_marker_t;
     char  kill_popup[48];
     float kill_popup_t;
+    /* Animated Fortnite Loot Roll Reveal! */
+    float   loot_anim_t;
+    uint8_t loot_rarity;
+    char    loot_title[48];
+    char    loot_sub[56];
     int   streak_count;
     float streak_timer;
     float bob_phase;
@@ -111,6 +151,7 @@ typedef struct {
     float step_dist;
 
     WeaponId weapon;
+    uint8_t weapon_rarity[WEAP_COUNT]; /* 0=Common, 1=Rare, 2=Epic, 3=Legendary! */
     int   ammo_mag[WEAP_COUNT];
     int   ammo_res[WEAP_COUNT];
     int   grenades;
@@ -173,7 +214,20 @@ typedef struct GameState {
     IncomingShell  shells[MAX_SHELLS];
     BulletDecal    decals[MAX_DECALS];
     int            decal_cursor;
+    LootCrate      crates[MAX_CRATES];
+    FlyingHelmet   helmets[MAX_HELMETS];
+    int            helmet_cursor;
     uint32_t       map_rev;
+
+    /* Game Mode Specific Live State (Battle Royale Storm, TDM Score, Wave Survival) */
+    float          storm_cx, storm_cy;
+    float          storm_r, storm_target_r;
+    int            br_alive_count;
+    int            br_total_players;
+    int            tdm_atk_kills;
+    int            tdm_def_kills;
+    int            wave_num;
+    float          wave_break_t;
 
     /* Battle strategic state */
     Rng          rng;
@@ -217,12 +271,17 @@ void game_spawn_particle(GameState *g, ParticleKind kind, float x, float y, floa
 void game_spawn_tracer(GameState *g, float x0, float y0, float z0,
                        float x1, float y1, float z1, uint32_t color);
 void game_push_feed(GameState *g, const char *text, uint32_t color);
+void game_damage_player_ex(GameState *g, float dmg, float from_x, float from_y, float from_z, const char *killer_label);
 void game_damage_player(GameState *g, float dmg, float from_x, float from_y);
+void game_spawn_helmet(GameState *g, Side side, float x, float y, float z, float from_x, float from_y);
 void game_throw_grenade(GameState *g, Side side, bool by_player,
                         float x, float y, float z, float yaw, float pitch, float speed);
 void game_award_score(GameState *g, int pts, const char *reason);
 void game_trigger_explosion(GameState *g, float x, float y, float z, float radius,
                             float max_dmg, bool by_player);
 bool game_spawn_point_available(const GameState *g, int slot, float *out_x, float *out_y, float *out_yaw);
+const char *game_mode_name(GameMode m);
+const char *game_rarity_name(uint8_t r);
+uint32_t    game_rarity_color(uint8_t r);
 
 #endif /* FRONTLINE_GAME_H */

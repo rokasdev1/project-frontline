@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define MAX_RAY_DIST 36.0f
+#define MAX_RAY_DIST 44.0f
 #define Z_SCALE      512.0f
 
 void renderer_init(Renderer *r, int w, int h) {
@@ -24,8 +24,6 @@ static inline uint16_t encode_z(float dist) {
     return (uint16_t)z;
 }
 
-/* Ultra-fast 2x2 bilinear texture sampler (GTA 3 smooth non-pixelated filtering!)
-   u_fp and v_fp are 16.16 fixed-point texel coordinates in [0..128) */
 static inline uint32_t sample_tex_bilinear(const uint32_t *tex, int32_t u_fp, int32_t v_fp) {
     int x0 = (u_fp >> 16) & TEX_MASK;
     int y0 = (v_fp >> 16) & TEX_MASK;
@@ -44,14 +42,14 @@ static inline uint32_t sample_tex_bilinear(const uint32_t *tex, int32_t u_fp, in
 
 static inline uint32_t apply_fog_shade(uint32_t col, uint32_t shade, float dist, uint32_t fog_col) {
     uint32_t lit = fl_shade(col, shade);
-    if (dist <= 9.0f) return lit;
-    float f = (dist - 9.0f) * (1.0f / (MAX_RAY_DIST - 9.0f));
+    if (dist <= 11.0f) return lit;
+    float f = (dist - 11.0f) * (1.0f / (MAX_RAY_DIST - 11.0f));
     if (f >= 1.0f) return fog_col;
     return fl_lerp_rgb(lit, fog_col, (uint32_t)(f * 256.0f));
 }
 
 /* ============================================================================
-   2D UI DRAWING PRIMITIVES (CRISP RETRO PIXEL UI)
+   2D UI DRAWING PRIMITIVES
    ============================================================================ */
 static void ui_rect(Renderer *r, int x, int y, int w, int h, uint32_t col) {
     int x0 = fl_clampi(x, 0, r->width);
@@ -111,6 +109,46 @@ static void ui_text_centered(Renderer *r, int y, int scale, uint32_t col, const 
     ui_text_shadow(r, (r->width - px_w) / 2, y, scale, col, str);
 }
 
+/* Zero-extra-framebuffer Paeth 3-shear in-place rotation for cinematic death fall roll! */
+static void apply_camera_roll_inplace(Renderer *r, float angle_rad) {
+    if (fabsf(angle_rad) < 0.004f) return;
+    int W = r->width, H = r->height;
+    float s_x = -tanf(angle_rad * 0.5f);
+    float s_y = sinf(angle_rad);
+    int cx = W / 2, cy = H / 2;
+    uint32_t line[MAX_FB_W > MAX_FB_H ? MAX_FB_W : MAX_FB_H];
+
+    /* Pass 1: horizontal shear */
+    for (int y = 0; y < H; y++) {
+        int sh = (int)((float)(y - cy) * s_x);
+        uint32_t *row = &r->fb[y * W];
+        for (int x = 0; x < W; x++) {
+            int sx = fl_clampi(x - sh, 0, W - 1);
+            line[x] = row[sx];
+        }
+        memcpy(row, line, (size_t)W * sizeof(uint32_t));
+    }
+    /* Pass 2: vertical shear */
+    for (int x = 0; x < W; x++) {
+        int sh = (int)((float)(x - cx) * s_y);
+        for (int y = 0; y < H; y++) {
+            int sy = fl_clampi(y - sh, 0, H - 1);
+            line[y] = r->fb[sy * W + x];
+        }
+        for (int y = 0; y < H; y++) r->fb[y * W + x] = line[y];
+    }
+    /* Pass 3: horizontal shear */
+    for (int y = 0; y < H; y++) {
+        int sh = (int)((float)(y - cy) * s_x);
+        uint32_t *row = &r->fb[y * W];
+        for (int x = 0; x < W; x++) {
+            int sx = fl_clampi(x - sh, 0, W - 1);
+            line[x] = row[sx];
+        }
+        memcpy(row, line, (size_t)W * sizeof(uint32_t));
+    }
+}
+
 /* ============================================================================
    1. SKYBOX, FLOOR & INDOOR CEILING PASS
    ============================================================================ */
@@ -128,10 +166,9 @@ static void get_atmosphere(const BattleConfig *cfg, uint32_t *sky_top, uint32_t 
         *sky_hor = fl_rgb(154, 150, 140);
         *fog_col = fl_rgb(136, 132, 124);
     } else {
-        /* Warsaw September 1939 hazy autumn morning */
-        *sky_top = fl_rgb(94, 114, 136);
-        *sky_hor = fl_rgb(186, 178, 158);
-        *fog_col = fl_rgb(158, 152, 138);
+        *sky_top = fl_rgb(86, 118, 152);
+        *sky_hor = fl_rgb(192, 184, 162);
+        *fog_col = fl_rgb(162, 156, 142);
     }
 }
 
@@ -143,29 +180,25 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
     uint32_t sky_top, sky_hor, dummy;
     get_atmosphere(&g->cfg, &sky_top, &sky_hor, &dummy);
 
-    /* Clear Z-buffer to far */
     memset(r->zbuf, 0xFF, (size_t)(W * H) * sizeof(uint16_t));
 
-    /* Precompute per-column sky skyline height, spire accents & cloud wave */
     int roof_h_col[MAX_FB_W];
     float cloud_col[MAX_FB_W];
     float yaw_norm = cam_yaw * (1.0f / FL_TAU);
     float inv_w = 1.0f / (float)W;
-    /* Sun bearing in SE sky (Warsaw September morning) */
     float sun_rel = fl_wrap_angle(-0.95f - cam_yaw);
     int sun_sx = (int)((float)W * (0.5f + sun_rel * 0.65f));
     int sun_sy = horizon_y - (int)((float)H * 0.24f);
     for (int x = 0; x < W; x++) {
         float u = yaw_norm + ((float)x * inv_w) * 0.25f;
         int rh = (int)(9.0f + 8.0f * sinf(floorf(u * 42.0f) * 2.3f) + 5.0f * cosf(floorf(u * 96.0f) * 1.7f));
-        /* Occasional distant Warsaw church spire silhouette */
-        if (((int)floorf(u * 64.0f) & 15) == 7) rh += 10;
+        if (((int)floorf(u * 64.0f) & 15) == 7) rh += 11;
         roof_h_col[x] = rh;
         cloud_col[x]  = sinf(u * 38.0f) * cosf(u * 17.0f) + 0.35f * sinf(u * 71.0f);
     }
 
-    uint32_t skyline_col = fl_lerp_rgb(fl_rgb(84, 86, 92), fog_col, 138);
-    uint32_t cloud_col_rgb = fl_rgb(220, 214, 200);
+    uint32_t skyline_col   = fl_lerp_rgb(fl_rgb(78, 84, 92), fog_col, 138);
+    uint32_t cloud_col_rgb = fl_rgb(224, 218, 206);
     uint32_t sun_halo_col  = fl_rgb(255, 232, 178);
     uint32_t sun_core_col  = fl_rgb(255, 248, 224);
 
@@ -208,23 +241,21 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
         }
     }
 
-    /* Textured floor & indoor ceiling scanline casting (16.16 fixed-point inner loop + hoisted fog!) */
     float ray_lx = dir_x - plane_x;
     float ray_ly = dir_y - plane_y;
     float ray_rx = dir_x + plane_x;
     float ray_ry = dir_y + plane_y;
 
-    /* Floor pass (y = horizon_y + 1 .. H - 1) */
+    /* Ground floor plane (z = 0) */
     int y_start = fl_clampi(horizon_y + 1, 0, H);
     for (int y = y_start; y < H; y++) {
         int p = y - horizon_y;
         float row_dist = (cam_z * proj_scale) / (float)p;
         if (row_dist > MAX_RAY_DIST) continue;
 
-        /* Hoist fog factor once per scanline */
         uint32_t fog_t = 0;
-        if (row_dist > 9.0f) {
-            float ff = (row_dist - 9.0f) * (256.0f / (MAX_RAY_DIST - 9.0f));
+        if (row_dist > 11.0f) {
+            float ff = (row_dist - 11.0f) * (256.0f / (MAX_RAY_DIST - 11.0f));
             fog_t = (ff >= 256.0f) ? 256u : (uint32_t)ff;
         }
 
@@ -276,19 +307,19 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
         }
     }
 
-    /* Indoor ceiling pass (y = 0 .. horizon_y - 1), only drawn on CELL_FLAG_INDOOR tiles */
-    float ceil_dz = 1.0f - cam_z;
+    /* Indoor ceiling pass */
+    float ceil_dz = 1.65f - cam_z;
     if (ceil_dz > 0.05f) {
         int y_end = fl_clampi(horizon_y, 0, H);
         const uint32_t *ceil_tex = g->assets.textures[TEX_PLASTER_CEIL];
         for (int y = 0; y < y_end; y++) {
             int p = horizon_y - y;
             float row_dist = (ceil_dz * proj_scale) / (float)p;
-            if (row_dist > 22.0f) continue;
+            if (row_dist > 24.0f) continue;
 
             uint32_t fog_t = 0;
-            if (row_dist > 9.0f) {
-                float ff = (row_dist - 9.0f) * (256.0f / (MAX_RAY_DIST - 9.0f));
+            if (row_dist > 11.0f) {
+                float ff = (row_dist - 11.0f) * (256.0f / (MAX_RAY_DIST - 11.0f));
                 fog_t = (ff >= 256.0f) ? 256u : (uint32_t)ff;
             }
 
@@ -308,7 +339,7 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
                     if ((mc->flags & CELL_FLAG_INDOOR) && mc->kind != CELL_SOLID) {
                         int tx = (fx >> 9) & TEX_MASK;
                         int ty = (fy >> 9) & TEX_MASK;
-                        uint32_t lit = fl_shade(ceil_tex[ty * TEX_SIZE + tx], 152);
+                        uint32_t lit = fl_shade(ceil_tex[ty * TEX_SIZE + tx], 156);
                         row[x] = fog_t ? fl_lerp_rgb(lit, fog_col, fog_t) : lit;
                         zrow[x] = zq;
                     }
@@ -321,7 +352,7 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
 }
 
 /* ============================================================================
-   2. MULTI-HEIGHT Z-BUFFERED DDA WALL, WINDOW, DOORWAY & LOW-COVER PASS
+   2. MULTI-HEIGHT & MULTI-ELEVATION Z-BUFFERED DDA WALL & PLATFORM PASS
    ============================================================================ */
 typedef struct {
     float x, y;
@@ -381,10 +412,9 @@ static void draw_wall_span(Renderer *r, const GameState *g, int x, int horizon_y
     int32_t u_fp = (int32_t)(wall_x * (float)TEX_SIZE * 65536.0f);
     bool smooth = g->settings.smooth_textures && (dist < 16.0f);
 
-    /* Hoist distance fog factor once per column span */
     uint32_t fog_t = 0;
-    if (dist > 9.0f) {
-        float ff = (dist - 9.0f) * (256.0f / (MAX_RAY_DIST - 9.0f));
+    if (dist > 11.0f) {
+        float ff = (dist - 11.0f) * (256.0f / (MAX_RAY_DIST - 11.0f));
         fog_t = (ff >= 256.0f) ? 256u : (uint32_t)ff;
     }
 
@@ -401,10 +431,9 @@ static void draw_wall_span(Renderer *r, const GameState *g, int x, int horizon_y
                 int ty = TEX_MASK - ((int)(story_f * (float)TEX_SIZE) & TEX_MASK);
                 col = tex[ty * TEX_SIZE + tex_x];
             }
-            /* Ground contact AO & rooftop sunlit cornice highlight for GTA 3 urban depth */
             uint32_t s = shade;
-            if (world_z < 0.22f) s = (s * (uint32_t)(192 + (int)(world_z * 280.0f))) >> 8;
-            else if (world_z > z_hi - 0.08f && z_hi > 0.9f) s = (s < 236u) ? s + 20u : 256u;
+            if (world_z < z_lo + 0.20f) s = (s * (uint32_t)(196 + (int)((world_z - z_lo) * 280.0f))) >> 8;
+            else if (world_z > z_hi - 0.08f && z_hi > 0.85f) s = (s < 236u) ? s + 20u : 256u;
             uint32_t lit = fl_shade(col, s);
             if (warm_boost) lit = add_warm_light(lit, warm_boost);
             r->fb[idx] = fog_t ? fl_lerp_rgb(lit, fog_col, fog_t) : lit;
@@ -414,20 +443,60 @@ static void draw_wall_span(Renderer *r, const GameState *g, int x, int horizon_y
     }
 }
 
+/* Perspective-correct textured horizontal top cap for walkable elevated platforms, ramps & bridges! */
+static void draw_elevated_cap(Renderer *r, const GameState *g, int x, int horizon_y, float proj_scale,
+                              float cam_x, float cam_y, float cam_z, float rdx, float rdy,
+                              float d_near, float d_far, float cap_z,
+                              uint8_t tex_id, uint32_t light, uint32_t warm_boost, uint32_t fog_col) {
+    if (cam_z <= cap_z + 0.015f) return;
+    int W = r->width, H = r->height;
+    float dz = cam_z - cap_z;
+    int y_far  = horizon_y + (int)(dz * proj_scale / d_far);
+    int y_near = horizon_y + (int)(dz * proj_scale / d_near);
+    int cy0 = fl_clampi(y_far, 0, H - 1);
+    int cy1 = fl_clampi(y_near, 0, H - 1);
+    if (cy0 > cy1) return;
+
+    const uint32_t *tex = g->assets.textures[tex_id];
+    for (int y = cy0; y <= cy1; y++) {
+        int p = y - horizon_y;
+        if (p <= 0) continue;
+        float dist = (dz * proj_scale) / (float)p;
+        if (dist > MAX_RAY_DIST) continue;
+        uint16_t zq = encode_z(dist);
+        int idx = y * W + x;
+        if (zq < r->zbuf[idx]) {
+            float wx = cam_x + rdx * dist;
+            float wy = cam_y + rdy * dist;
+            int tx = ((int)(wx * (float)TEX_SIZE)) & TEX_MASK;
+            int ty = ((int)(wy * (float)TEX_SIZE)) & TEX_MASK;
+            uint32_t col = tex[ty * TEX_SIZE + tx];
+            uint32_t lit = apply_fog_shade(col, light, dist, fog_col);
+            if (warm_boost) lit = add_warm_light(lit, warm_boost);
+            r->fb[idx] = lit;
+            r->zbuf[idx] = zq;
+        }
+    }
+}
+
 static void draw_walls(Renderer *r, const GameState *g,
                        float cam_x, float cam_y, float cam_z,
                        float dir_x, float dir_y, float plane_x, float plane_y,
                        int horizon_y, float proj_scale, uint32_t fog_col,
                        const DynLight *dlights, int dlight_count) {
     int W = r->width, H = r->height;
+    int start_mx = (int)floorf(cam_x);
+    int start_my = (int)floorf(cam_y);
+    const MapCell *start_mc = map_at(&g->map, start_mx, start_my);
+    float start_fh = map_floor_height(start_mc);
 
     for (int x = 0; x < W; x++) {
         float cam_u = 2.0f * (float)x / (float)W - 1.0f;
         float rdx = dir_x + plane_x * cam_u;
         float rdy = dir_y + plane_y * cam_u;
 
-        int mx = (int)floorf(cam_x);
-        int my = (int)floorf(cam_y);
+        int mx = start_mx;
+        int my = start_my;
         float ddx = (fabsf(rdx) < 1e-7f) ? 1e30f : fabsf(1.0f / rdx);
         float ddy = (fabsf(rdy) < 1e-7f) ? 1e30f : fabsf(1.0f / rdy);
 
@@ -438,9 +507,20 @@ static void draw_walls(Renderer *r, const GameState *g,
         if (rdy < 0.0f) { stepy = -1; sdy = (cam_y - (float)my) * ddy; }
         else            { stepy =  1; sdy = ((float)my + 1.0f - cam_y) * ddy; }
 
-        int highest_solid_top = H;
+        /* If camera is standing on an elevated platform/bridge, paint our own tile's deck! */
+        if (start_fh > 0.01f) {
+            float first_exit = (sdx < sdy) ? sdx : sdy;
+            if (first_exit > 0.08f) {
+                draw_elevated_cap(r, g, x, horizon_y, proj_scale, cam_x, cam_y, cam_z, rdx, rdy,
+                                  0.08f, fminf(first_exit, MAX_RAY_DIST), start_fh,
+                                  start_mc->floor_tex, start_mc->light, 0, fog_col);
+            }
+        }
 
-        for (int step = 0; step < 52; step++) {
+        int highest_solid_top = H;
+        float prev_fh = start_fh;
+
+        for (int step = 0; step < 64; step++) {
             int side;
             float dist;
             if (sdx < sdy) { dist = sdx; sdx += ddx; mx += stepx; side = 0; }
@@ -450,17 +530,20 @@ static void draw_walls(Renderer *r, const GameState *g,
             if ((unsigned)mx >= MAP_W || (unsigned)my >= MAP_H) break;
 
             const MapCell *mc = &g->map.cells[my * MAP_W + mx];
-            if (mc->kind == CELL_OPEN) continue;
+            float fh = map_floor_height(mc);
+
+            if (mc->kind == CELL_OPEN && fh <= 0.001f) {
+                prev_fh = 0.0f;
+                continue;
+            }
 
             if (dist < 0.08f) dist = 0.08f;
             float wall_x = (side == 0) ? (cam_y + dist * rdy) : (cam_x + dist * rdx);
             wall_x -= floorf(wall_x);
 
-            int tex_x = ((int)(wall_x * (float)TEX_SIZE)) & TEX_MASK;
             uint32_t shade = (side == 1) ? 206 : 254;
             if (mc->flags & CELL_FLAG_INDOOR) shade = (shade * 196) >> 8;
 
-            /* Solid classical colonnade pillars with fluted shading */
             if (mc->kind == CELL_PILLAR) {
                 float flt = sinf(wall_x * FL_TAU * 3.0f);
                 if (flt > 0.25f) shade = (uint32_t)fl_clampi((int)shade + 24, 0, 256);
@@ -468,14 +551,12 @@ static void draw_walls(Renderer *r, const GameState *g,
             }
 
             float h = map_cell_height(mc);
-            /* Battle-damaged irregular skyline notch */
             if (mc->flags & CELL_FLAG_DAMAGED) {
                 float notch = sinf((float)mx * 3.1f + (float)my * 1.9f + wall_x * 5.0f) * 0.28f;
                 if (h > 1.2f) h += notch;
             }
             uint16_t zq = encode_z(dist);
 
-            /* Evaluate dynamic explosion / muzzle point lighting at hit world pos */
             uint32_t warm_boost = 0;
             if (dlight_count > 0) {
                 float hx = cam_x + dist * rdx;
@@ -492,54 +573,103 @@ static void draw_walls(Renderer *r, const GameState *g,
                 if (acc > 1.0f) warm_boost = (uint32_t)(acc > 190.0f ? 190.0f : acc);
             }
 
+            /* Render walkable elevated platform riser + perspective-correct top deck! (#10) */
+            if (fh > 0.001f && mc->kind != CELL_SOLID && mc->kind != CELL_PILLAR) {
+                if (fh > prev_fh + 0.005f) {
+                    draw_wall_span(r, g, x, horizon_y, proj_scale, cam_z, dist, zq,
+                                   prev_fh, fh, wall_x, mc->wall_tex, mc->wall_tex, shade, warm_boost, fog_col);
+                }
+                float exit_d = (sdx < sdy) ? sdx : sdy;
+                if (exit_d > MAX_RAY_DIST) exit_d = MAX_RAY_DIST;
+                draw_elevated_cap(r, g, x, horizon_y, proj_scale, cam_x, cam_y, cam_z, rdx, rdy,
+                                  dist, exit_d, fh, mc->floor_tex, mc->light, warm_boost, fog_col);
+            }
+
             if (mc->kind == CELL_SOLID || mc->kind == CELL_PILLAR) {
                 draw_wall_span(r, g, x, horizon_y, proj_scale, cam_z, dist, zq,
                                0.0f, h, wall_x, mc->wall_tex, mc->upper_tex, shade, warm_boost, fog_col);
                 int y_top = horizon_y - (int)((h - cam_z) * proj_scale / dist);
                 if (mc->kind == CELL_SOLID && y_top < highest_solid_top) {
                     highest_solid_top = y_top;
-                    if (highest_solid_top <= 0) break; /* fully occluded to top of screen! */
+                    if (highest_solid_top <= 0) break;
                 }
             } else if (mc->kind == CELL_DOORWAY) {
-                /* Open passage [0..0.82], solid upper wall & lintel [0.82..h] */
-                if (h > 0.82f) {
+                if (h > fh + 0.82f) {
                     draw_wall_span(r, g, x, horizon_y, proj_scale, cam_z, dist, zq,
-                                   0.82f, h, wall_x, mc->wall_tex, mc->upper_tex, shade, warm_boost, fog_col);
+                                   fh + 0.82f, h, wall_x, mc->wall_tex, mc->upper_tex, shade, warm_boost, fog_col);
                 }
             } else if (mc->kind == CELL_WINDOW) {
-                /* Lower sill [0..0.34] + upper wall [0.78..h] + wooden side mullions */
                 if (wall_x < 0.14f || wall_x > 0.86f) {
                     draw_wall_span(r, g, x, horizon_y, proj_scale, cam_z, dist, zq,
                                    0.0f, h, wall_x, mc->wall_tex, mc->upper_tex, shade, warm_boost, fog_col);
                 } else {
                     draw_wall_span(r, g, x, horizon_y, proj_scale, cam_z, dist, zq,
-                                   0.0f, 0.34f, wall_x, mc->wall_tex, mc->upper_tex, shade, warm_boost, fog_col);
+                                   0.0f, fh + 0.34f, wall_x, mc->wall_tex, mc->upper_tex, shade, warm_boost, fog_col);
                     draw_wall_span(r, g, x, horizon_y, proj_scale, cam_z, dist, zq,
-                                   0.78f, h, wall_x, mc->wall_tex, mc->upper_tex, shade, warm_boost, fog_col);
+                                   fh + 0.78f, h, wall_x, mc->wall_tex, mc->upper_tex, shade, warm_boost, fog_col);
                 }
             } else if (mc->kind == CELL_LOW_COVER) {
-                /* Front vertical face of sandbag/barricade/tram/vehicle */
+                float cov_top = fh + h;
                 draw_wall_span(r, g, x, horizon_y, proj_scale, cam_z, dist, zq,
-                               0.0f, h, wall_x, mc->wall_tex, mc->wall_tex, shade, warm_boost, fog_col);
-                /* 3D horizontal top cap when player eyes are above cover height! */
-                if (cam_z > h + 0.02f) {
+                               fh, cov_top, wall_x, mc->wall_tex, mc->wall_tex, shade, warm_boost, fog_col);
+                if (cam_z > cov_top + 0.02f) {
                     float exit_d = (sdx < sdy) ? sdx : sdy;
                     if (exit_d > MAX_RAY_DIST) exit_d = MAX_RAY_DIST;
-                    int y_far  = horizon_y - (int)((h - cam_z) * proj_scale / exit_d);
-                    int y_near = horizon_y - (int)((h - cam_z) * proj_scale / dist);
-                    int cy0 = fl_clampi(y_far, 0, H - 1);
-                    int cy1 = fl_clampi(y_near, 0, H - 1);
-                    uint32_t top_col = g->assets.textures[mc->wall_tex][16 * TEX_SIZE + tex_x];
-                    uint32_t top_lit = apply_fog_shade(top_col, 232, dist, fog_col);
-                    if (warm_boost) top_lit = add_warm_light(top_lit, warm_boost);
-                    for (int y = cy0; y <= cy1; y++) {
-                        int idx = y * W + x;
-                        if (zq < r->zbuf[idx]) {
-                            r->fb[idx] = top_lit;
-                            r->zbuf[idx] = zq;
-                        }
-                    }
+                    draw_elevated_cap(r, g, x, horizon_y, proj_scale, cam_x, cam_y, cam_z, rdx, rdy,
+                                      dist, exit_d, cov_top, mc->wall_tex, 232, warm_boost, fog_col);
                 }
+            }
+            prev_fh = fh;
+        }
+    }
+}
+
+/* Glowing Translucent 3D Battle Royale Crimson Storm Wall! (1 quadratic intersection per screen column!) */
+static void draw_storm_wall(Renderer *r, const GameState *g,
+                            float cam_x, float cam_y, float cam_z,
+                            float dir_x, float dir_y, float plane_x, float plane_y,
+                            int horizon_y, float proj_scale) {
+    if (g->cfg.mode != MODE_BATTLE_ROYALE) return;
+    int W = r->width, H = r->height;
+    float ocx = cam_x - g->storm_cx;
+    float ocy = cam_y - g->storm_cy;
+    float c = ocx * ocx + ocy * ocy - g->storm_r * g->storm_r;
+    uint32_t storm_col = fl_rgb(224, 34, 68);
+    uint32_t storm_hi  = fl_rgb(255, 114, 148);
+
+    for (int x = 0; x < W; x++) {
+        float cam_u = 2.0f * (float)x / (float)W - 1.0f;
+        float rdx = dir_x + plane_x * cam_u;
+        float rdy = dir_y + plane_y * cam_u;
+        float a = rdx * rdx + rdy * rdy;
+        float b = 2.0f * (ocx * rdx + ocy * rdy);
+        float disc = b * b - 4.0f * a * c;
+        if (disc < 0.0f) continue;
+
+        float sq = sqrtf(disc);
+        float t1 = (-b - sq) / (2.0f * a);
+        float t2 = (-b + sq) / (2.0f * a);
+        float t = (t1 > 0.25f) ? t1 : t2;
+        if (t <= 0.25f || t > MAX_RAY_DIST) continue;
+
+        /* Perpendicular depth matches our Z-buffer convention! */
+        float inv_len = 1.0f / sqrtf(a);
+        float perp_t = t / sqrtf(1.0f + cam_u * cam_u * (plane_x * plane_x + plane_y * plane_y));
+        (void)inv_len;
+        uint16_t zq = encode_z(perp_t);
+
+        int y_bot = horizon_y - (int)((0.0f - cam_z) * proj_scale / perp_t);
+        int y_top = horizon_y - (int)((7.5f - cam_z) * proj_scale / perp_t);
+        int cy0 = fl_clampi(y_top, 0, H - 1);
+        int cy1 = fl_clampi(y_bot, 0, H - 1);
+        float shimmer = 0.5f + 0.5f * sinf((float)x * 0.14f + g->battle_time * 5.0f);
+        uint32_t col = fl_lerp_rgb(storm_col, storm_hi, (uint32_t)(shimmer * 96.0f));
+        uint32_t alpha = (uint32_t)(72 + shimmer * 38.0f);
+
+        for (int y = cy0; y <= cy1; y++) {
+            int idx = y * W + x;
+            if (zq < r->zbuf[idx]) {
+                r->fb[idx] = fl_lerp_rgb(r->fb[idx], col, alpha);
             }
         }
     }
@@ -554,7 +684,6 @@ static void draw_tracers_and_particles(Renderer *r, const GameState *g,
                                        float inv_det, int horizon_y, float proj_scale, uint32_t fog_col) {
     int W = r->width, H = r->height;
 
-    /* 3D bullet tracers */
     for (int i = 0; i < MAX_TRACERS; i++) {
         const Tracer *tr = &g->tracers[i];
         if (!tr->active) continue;
@@ -569,7 +698,6 @@ static void draw_tracers_and_particles(Renderer *r, const GameState *g,
         float tx1 = inv_det * (dir_y * sx1 - dir_x * sy1);
         float z0 = tr->z0, z1 = tr->z1;
 
-        /* Near-plane clip */
         if (tz0 < 0.2f) {
             float t = (0.2f - tz0) / (tz1 - tz0);
             tx0 = fl_lerpf(tx0, tx1, t); tz0 = 0.2f; z0 = fl_lerpf(z0, z1, t);
@@ -595,13 +723,10 @@ static void draw_tracers_and_particles(Renderer *r, const GameState *g,
             if ((unsigned)px >= (unsigned)W || (unsigned)py >= (unsigned)H) continue;
             float z = fl_lerpf(tz0, tz1, f);
             uint16_t zq = encode_z(z);
-            if (zq < r->zbuf[py * W + px]) {
-                r->fb[py * W + px] = tr->color;
-            }
+            if (zq < r->zbuf[py * W + px]) r->fb[py * W + px] = tr->color;
         }
     }
 
-    /* Particles (sparks, brick dust, smoke, blood) */
     for (int i = 0; i < MAX_PARTICLES; i++) {
         const Particle *pt = &g->particles[i];
         if (!pt->active) continue;
@@ -622,11 +747,8 @@ static void draw_tracers_and_particles(Renderer *r, const GameState *g,
                 int xx = px + dx;
                 if ((unsigned)xx >= (unsigned)W) continue;
                 if (zq < r->zbuf[yy * W + xx]) {
-                    if (pt->kind == PARTICLE_SMOKE) {
-                        r->fb[yy * W + xx] = fl_lerp_rgb(r->fb[yy * W + xx], col, 96);
-                    } else {
-                        r->fb[yy * W + xx] = col;
-                    }
+                    if (pt->kind == PARTICLE_SMOKE) r->fb[yy * W + xx] = fl_lerp_rgb(r->fb[yy * W + xx], col, 96);
+                    else r->fb[yy * W + xx] = col;
                 }
             }
         }
@@ -634,10 +756,10 @@ static void draw_tracers_and_particles(Renderer *r, const GameState *g,
 }
 
 /* ============================================================================
-   5. TACTICAL MINIMAP & PERIOD-INSPIRED MILITARY HUD
+   5. TACTICAL MINIMAP & ZERO-CLUTTER MILITARY HUD
    ============================================================================ */
 static void draw_minimap(Renderer *r, const GameState *g) {
-    int size = (r->width >= 480) ? 76 : 58;
+    int size = (r->width >= 480) ? 84 : 62;
     int ox = r->width - size - 6;
     int oy = 24;
     ui_rect_alpha(r, ox - 2, oy - 2, size + 4, size + 4, fl_rgb(16, 18, 16), 210);
@@ -649,21 +771,44 @@ static void draw_minimap(Renderer *r, const GameState *g) {
             int mx = (px * MAP_W) / size;
             const MapCell *mc = &g->map.cells[my * MAP_W + mx];
             uint32_t col;
-            if (mc->kind == CELL_SOLID || mc->kind == CELL_WINDOW) col = fl_rgb(64, 60, 54);
+            if (mc->kind == CELL_SOLID || mc->kind == CELL_WINDOW) col = fl_rgb(66, 62, 56);
             else if (mc->kind == CELL_LOW_COVER) col = fl_rgb(122, 110, 84);
+            else if (mc->floor_h_q > 0) col = fl_rgb(84, 88, 72); /* Highlight elevated bridges & bunkers! */
             else if (mc->flags & CELL_FLAG_INDOOR) col = fl_rgb(44, 42, 38);
             else col = fl_rgb(28, 30, 28);
+
+            /* Battle Royale shrinking crimson storm zone shading on minimap! */
+            if (g->cfg.mode == MODE_BATTLE_ROYALE) {
+                float dx = (float)mx - g->storm_cx;
+                float dy = (float)my - g->storm_cy;
+                float d = sqrtf(dx * dx + dy * dy);
+                if (fabsf(d - g->storm_r) < 1.8f) col = fl_rgb(255, 68, 92);
+                else if (d > g->storm_r) col = fl_lerp_rgb(col, fl_rgb(156, 20, 44), 115);
+            }
             r->fb[(oy + py) * r->width + (ox + px)] = col;
         }
     }
 
-    /* Objectives */
-    for (int i = 0; i < MAX_OBJECTIVES; i++) {
-        int mx = ox + (int)(g->map.objectives[i].x * (float)size / (float)MAP_W);
-        int my = oy + (int)(g->map.objectives[i].y * (float)size / (float)MAP_H);
-        uint32_t oc = (g->map.objectives[i].owner == g->cfg.player_side)
-                          ? fl_rgb(142, 212, 134) : fl_rgb(224, 96, 82);
-        ui_rect(r, mx - 2, my - 2, 5, 5, oc);
+    /* Unopened Golden Loot Chests on minimap */
+    for (int i = 0; i < MAX_CRATES; i++) {
+        if (!g->crates[i].active || g->crates[i].opened) continue;
+        int mx = ox + (int)(g->crates[i].x * (float)size / (float)MAP_W);
+        int my = oy + (int)(g->crates[i].y * (float)size / (float)MAP_H);
+        if (mx > ox && mx < ox + size - 1 && my > oy && my < oy + size - 1) {
+            r->fb[my * r->width + mx] = fl_rgb(255, 214, 62);
+            r->fb[my * r->width + mx + 1] = fl_rgb(255, 214, 62);
+        }
+    }
+
+    /* Objectives (Conquest) */
+    if (g->cfg.mode == MODE_CONQUEST) {
+        for (int i = 0; i < MAX_OBJECTIVES; i++) {
+            int mx = ox + (int)(g->map.objectives[i].x * (float)size / (float)MAP_W);
+            int my = oy + (int)(g->map.objectives[i].y * (float)size / (float)MAP_H);
+            uint32_t oc = (g->map.objectives[i].owner == g->cfg.player_side)
+                              ? fl_rgb(142, 212, 134) : fl_rgb(224, 96, 82);
+            ui_rect(r, mx - 2, my - 2, 5, 5, oc);
+        }
     }
 
     /* NPCs */
@@ -672,7 +817,7 @@ static void draw_minimap(Renderer *r, const GameState *g) {
         int mx = ox + (int)(g->npcs.x[i] * (float)size / (float)MAP_W);
         int my = oy + (int)(g->npcs.y[i] * (float)size / (float)MAP_H);
         if (mx < ox || mx >= ox + size || my < oy || my >= oy + size) continue;
-        bool friendly = (g->npcs.side[i] == (uint8_t)g->cfg.player_side);
+        bool friendly = (g->cfg.mode != MODE_BATTLE_ROYALE) && (g->npcs.side[i] == (uint8_t)g->cfg.player_side);
         r->fb[my * r->width + mx] = friendly ? fl_rgb(134, 206, 134) : fl_rgb(226, 86, 76);
     }
 
@@ -695,11 +840,11 @@ static void draw_hud(Renderer *r, const GameState *g) {
     uint32_t bg_col   = fl_rgb(20, 22, 18);
     uint32_t bdr_col  = fl_rgb(134, 126, 102);
     uint32_t txt_col  = fl_rgb(224, 218, 196);
-    uint32_t gold_col = fl_rgb(226, 196, 114);
+    uint32_t gold_col = fl_rgb(232, 200, 108);
+    uint32_t shld_col = fl_rgb(56, 176, 255);
     uint32_t fr_col   = fl_rgb(138, 198, 128);
-    uint32_t en_col   = fl_rgb(218, 88, 76);
+    uint32_t en_col   = fl_rgb(226, 82, 74);
 
-    /* Battlefield suppression edge tension */
     if (pl->suppression > 0.08f) {
         uint32_t sa = (uint32_t)(pl->suppression * 125.0f);
         ui_rect_alpha(r, 0, 0, W, 14, fl_rgb(12, 12, 14), sa);
@@ -708,7 +853,6 @@ static void draw_hud(Renderer *r, const GameState *g) {
         ui_rect_alpha(r, W - 14, 0, 14, H, fl_rgb(12, 12, 14), sa);
     }
 
-    /* Damage red vignette & Directional Hit Indicator Arc pointing toward shooter! */
     if (pl->hurt_flash > 0.0f) {
         uint32_t a = (uint32_t)(fl_clampf(pl->hurt_flash, 0.0f, 0.6f) * 200.0f);
         ui_rect_alpha(r, 0, 0, W, 6, fl_rgb(168, 22, 18), a);
@@ -716,14 +860,16 @@ static void draw_hud(Renderer *r, const GameState *g) {
         ui_rect_alpha(r, 0, 0, 6, H, fl_rgb(168, 22, 18), a);
         ui_rect_alpha(r, W - 6, 0, 6, H, fl_rgb(168, 22, 18), a);
 
-        float rel = fl_wrap_angle(pl->hurt_dir - pl->yaw);
-        int cx = W / 2, cy = H / 2;
-        int ix = cx + (int)(sinf(rel) * 38.0f);
-        int iy = cy - (int)(cosf(rel) * 38.0f);
-        ui_rect(r, ix - 4, iy - 4, 9, 9, fl_rgb(242, 46, 38));
+        if (pl->alive) {
+            float rel = fl_wrap_angle(pl->hurt_dir - pl->yaw);
+            int cx = W / 2, cy = H / 2;
+            int ix = cx + (int)(sinf(rel) * 38.0f);
+            int iy = cy - (int)(cosf(rel) * 38.0f);
+            ui_rect(r, ix - 4, iy - 4, 9, 9, fl_rgb(242, 46, 38));
+        }
     }
 
-    /* Crosshair (shrinks on ADS/crouch; crisp military reticle) */
+    /* Crosshair & Proximity Loot Chest Prompt */
     if (pl->alive) {
         int cx = W / 2, cy = H / 2;
         int gap = pl->aiming ? 2 : (pl->crouching ? 4 : 6);
@@ -733,8 +879,8 @@ static void draw_hud(Renderer *r, const GameState *g) {
         ui_rect(r, cx + gap + 1,   cy, arm, 1, cc);
         ui_rect(r, cx, cy - gap - arm, 1, arm, cc);
         ui_rect(r, cx, cy + gap + 1,   1, arm, cc);
+
         if (pl->kill_marker_t > 0.0f) {
-            /* Bright crimson thick X confirms an enemy kill immediately */
             uint32_t kc = fl_rgb(248, 66, 56);
             for (int k = 3; k <= 8; k++) {
                 ui_rect(r, cx - k, cy - k, 2, 2, kc);
@@ -751,22 +897,46 @@ static void draw_hud(Renderer *r, const GameState *g) {
                 ui_rect(r, cx + k, cy + k, 1, 1, hc);
             }
         }
-        /* Crisp kill confirmation & Battlefield XP/Score popup below crosshair */
-        if (pl->kill_popup_t > 0.0f) {
-            ui_text_centered(r, cy + 16, 1, fl_rgb(255, 198, 92), pl->kill_popup);
-        }
-        if (pl->score_popup_t > 0.0f) {
-            ui_text_centered(r, cy + 28, 1, fl_rgb(168, 232, 152), pl->score_popup);
-        }
-        /* Flashing danger warning if a live grenade is nearby! */
+        if (pl->kill_popup_t > 0.0f) ui_text_centered(r, cy + 16, 1, fl_rgb(255, 198, 92), pl->kill_popup);
+        if (pl->score_popup_t > 0.0f) ui_text_centered(r, cy + 28, 1, fl_rgb(168, 232, 152), pl->score_popup);
         if (pl->grenade_warn && (((int)(g->battle_time * 10.0f)) & 1)) {
             ui_rect_alpha(r, cx - 50, cy + 40, 100, 14, fl_rgb(138, 22, 18), 215);
             ui_box_border(r, cx - 50, cy + 40, 100, 14, fl_rgb(255, 206, 82));
             ui_text_centered(r, cy + 44, 1, fl_rgb(255, 236, 148), "! GRENADE !");
         }
+
+        /* Show crisp [E] OPEN LOOT CHEST prompt when standing beside an unopened golden chest */
+        bool near_chest = false;
+        for (int i = 0; i < MAX_CRATES; i++) {
+            if (!g->crates[i].active || g->crates[i].opened) continue;
+            float dx = g->crates[i].x - pl->x, dy = g->crates[i].y - pl->y;
+            if (dx * dx + dy * dy < 3.2f * 3.2f) { near_chest = true; break; }
+        }
+        if (near_chest) {
+            ui_rect_alpha(r, cx - 76, cy + 56, 152, 16, fl_rgb(26, 22, 12), 215);
+            ui_box_border(r, cx - 76, cy + 56, 152, 16, fl_rgb(255, 206, 62));
+            ui_text_centered(r, cy + 60, 1, fl_rgb(255, 232, 128), "[E] OPEN LOOT CHEST");
+        }
     }
 
-    /* Tactical Compass Tape with Objective Heading Pips (below top bar) */
+    /* Animated Fortnite Loot Roll Reveal Card! */
+    if (pl->loot_anim_t > 0.0f) {
+        float t_in = fl_clampf((3.4f - pl->loot_anim_t) * 5.0f, 0.0f, 1.0f);
+        float t_out = fl_clampf(pl->loot_anim_t * 2.5f, 0.0f, 1.0f);
+        float slide = t_in * t_out;
+        int cw = 264, ch = 40;
+        int cx = (W - cw) / 2;
+        int cy = (int)fl_lerpf(12.0f, 46.0f, slide);
+        uint32_t rc = game_rarity_color(pl->loot_rarity);
+        ui_rect_alpha(r, cx, cy, cw, ch, fl_rgb(14, 16, 20), 232);
+        ui_rect(r, cx, cy, cw, 3, rc);
+        ui_rect(r, cx, cy + ch - 2, cw, 2, rc);
+        ui_box_border(r, cx, cy, cw, ch, rc);
+        ui_text_centered(r, cy + 8,  1, rc,      pl->loot_title);
+        ui_text_centered(r, cy + 23, 1, txt_col, pl->loot_sub);
+    }
+
+    /* Tactical Compass Tape */
     {
         int comp_w = 180;
         int comp_x = (W - comp_w) / 2;
@@ -783,51 +953,69 @@ static void draw_hud(Renderer *r, const GameState *g) {
                 ui_text(r, sx - 3, comp_y + 2, 1, txt_col, DIRS[d]);
             }
         }
-        for (int o = 0; o < MAX_OBJECTIVES; o++) {
-            float oang = atan2f(g->map.objectives[o].y - pl->y, g->map.objectives[o].x - pl->x);
-            float rel = fl_wrap_angle(oang - pl->yaw);
-            if (fabsf(rel) < 1.15f) {
-                int sx = W / 2 + (int)(rel * ((float)comp_w * 0.42f));
-                uint32_t oc = (g->map.objectives[o].owner == g->cfg.player_side) ? fr_col : en_col;
-                char tag[2] = {(char)('1' + o), '\0'};
-                ui_rect(r, sx - 4, comp_y + 1, 9, 9, oc);
-                ui_text(r, sx - 2, comp_y + 2, 1, fl_rgb(16, 16, 14), tag);
+        if (g->cfg.mode == MODE_CONQUEST) {
+            for (int o = 0; o < MAX_OBJECTIVES; o++) {
+                float oang = atan2f(g->map.objectives[o].y - pl->y, g->map.objectives[o].x - pl->x);
+                float rel = fl_wrap_angle(oang - pl->yaw);
+                if (fabsf(rel) < 1.15f) {
+                    int sx = W / 2 + (int)(rel * ((float)comp_w * 0.42f));
+                    uint32_t oc = (g->map.objectives[o].owner == g->cfg.player_side) ? fr_col : en_col;
+                    char tag[2] = {(char)('1' + o), '\0'};
+                    ui_rect(r, sx - 4, comp_y + 1, 9, 9, oc);
+                    ui_text(r, sx - 2, comp_y + 2, 1, fl_rgb(16, 16, 14), tag);
+                }
             }
         }
     }
 
-    /* Top tactical strip: 3 Objectives + Force Manpower + Timer */
-    ui_rect_alpha(r, 0, 0, W, 20, bg_col, 204);
+    /* Mode-Specific Top Tactical Strip */
+    char buf[96];
+    ui_rect_alpha(r, 0, 0, W, 20, bg_col, 208);
     ui_rect(r, 0, 20, W, 1, bdr_col);
 
-    int obj_w = 56;
-    int obj_start_x = (W - (obj_w * 3 + 12)) / 2;
-    const char *obj_labels[3] = {"I RAIL", "II SQ", "III GOV"};
-    for (int i = 0; i < MAX_OBJECTIVES; i++) {
-        const Objective *ob = &g->map.objectives[i];
-        int bx = obj_start_x + i * (obj_w + 6);
-        bool fr = (ob->owner == g->cfg.player_side);
-        ui_rect(r, bx, 3, obj_w, 14, fl_rgb(32, 34, 30));
-        /* Capture fill bar */
-        float norm = (ob->capture + 1.0f) * 0.5f; /* 0=DEF, 1=ATK */
-        if (g->cfg.player_side == SIDE_DEFENDER) norm = 1.0f - norm;
-        int fw = (int)(norm * (float)(obj_w - 2));
-        ui_rect(r, bx + 1, 13, fw, 3, fr ? fr_col : gold_col);
-        ui_box_border(r, bx, 3, obj_w, 14, fr ? fr_col : en_col);
-        ui_text(r, bx + 4, 5, 1, txt_col, obj_labels[i]);
+    if (g->cfg.mode == MODE_BATTLE_ROYALE) {
+        float sd = sqrtf((pl->x - g->storm_cx) * (pl->x - g->storm_cx) + (pl->y - g->storm_cy) * (pl->y - g->storm_cy));
+        bool outside = sd > g->storm_r;
+        snprintf(buf, sizeof(buf), "BATTLE ROYALE   ALIVE: %d / %d   KILLS: %d",
+                 g->br_alive_count, g->br_total_players, pl->kills);
+        ui_text_centered(r, 6, 1, gold_col, buf);
+        snprintf(buf, sizeof(buf), outside ? "! IN STORM !" : "SAFE ZONE: %.0fM", (g->storm_r - sd) * 3.5f);
+        ui_text(r, 6, 6, 1, outside ? en_col : fr_col, buf);
+    } else if (g->cfg.mode == MODE_TDM) {
+        snprintf(buf, sizeof(buf), "TEAM DEATHMATCH (50)    %s %d  -  %d %s",
+                 g->cfg.attacker.country, g->tdm_atk_kills, g->tdm_def_kills, g->cfg.defender.country);
+        ui_text_centered(r, 6, 1, gold_col, buf);
+    } else if (g->cfg.mode == MODE_LAST_STAND) {
+        Side eside = (g->cfg.player_side == SIDE_ATTACKER) ? SIDE_DEFENDER : SIDE_ATTACKER;
+        int e_rem = (eside == SIDE_ATTACKER) ? g->attacker_alive : g->defender_alive;
+        int f_rem = (g->cfg.player_side == SIDE_ATTACKER) ? g->attacker_alive : g->defender_alive;
+        snprintf(buf, sizeof(buf), "WAVE SURVIVAL   WAVE %d / 5   HOSTILES: %d   SQUAD: %d",
+                 g->wave_num, e_rem, f_rem);
+        ui_text_centered(r, 6, 1, gold_col, buf);
+    } else {
+        int obj_w = 64;
+        int obj_start_x = (W - (obj_w * 3 + 12)) / 2;
+        const char *obj_labels[3] = {"I AIRFLD", "II VIADT", "III CITD"};
+        for (int i = 0; i < MAX_OBJECTIVES; i++) {
+            const Objective *ob = &g->map.objectives[i];
+            int bx = obj_start_x + i * (obj_w + 6);
+            bool fr = (ob->owner == g->cfg.player_side);
+            ui_rect(r, bx, 3, obj_w, 14, fl_rgb(32, 34, 30));
+            float norm = (ob->capture + 1.0f) * 0.5f;
+            if (g->cfg.player_side == SIDE_DEFENDER) norm = 1.0f - norm;
+            int fw = (int)(norm * (float)(obj_w - 2));
+            ui_rect(r, bx + 1, 13, fw, 3, fr ? fr_col : gold_col);
+            ui_box_border(r, bx, 3, obj_w, 14, fr ? fr_col : en_col);
+            ui_text(r, bx + 4, 5, 1, txt_col, obj_labels[i]);
+        }
+        snprintf(buf, sizeof(buf), "%s:%d+%d", g->cfg.attacker.country, g->attacker_alive, g->attacker_manpower_rem);
+        ui_text(r, 6, 6, 1, (g->cfg.player_side == SIDE_ATTACKER) ? fr_col : en_col, buf);
+        snprintf(buf, sizeof(buf), "%s:%d+%d", g->cfg.defender.country, g->defender_alive, g->defender_manpower_rem);
+        ui_text(r, W - 78, 6, 1, (g->cfg.player_side == SIDE_DEFENDER) ? fr_col : en_col, buf);
     }
 
-    /* Left top: Attacker vs Defender forces */
-    char buf[80];
-    snprintf(buf, sizeof(buf), "%s:%d+%d", g->cfg.attacker.country, g->attacker_alive, g->attacker_manpower_rem);
-    ui_text(r, 6, 6, 1, (g->cfg.player_side == SIDE_ATTACKER) ? fr_col : en_col, buf);
-    snprintf(buf, sizeof(buf), "%s:%d+%d", g->cfg.defender.country, g->defender_alive, g->defender_manpower_rem);
-    ui_text(r, W - 78, 6, 1, (g->cfg.player_side == SIDE_DEFENDER) ? fr_col : en_col, buf);
-
-    /* Minimap */
     if (g->settings.show_minimap) draw_minimap(r, g);
 
-    /* FPS / telemetry (if enabled) */
     if (g->settings.show_fps) {
         snprintf(buf, sizeof(buf), "FPS:%d SIM:%.1fMS RND:%.1fMS NPC:%d",
                  (int)g->fps_smooth, g->last_sim_ms, g->last_render_ms,
@@ -835,7 +1023,6 @@ static void draw_hud(Renderer *r, const GameState *g) {
         ui_text_shadow(r, 6, 24, 1, gold_col, buf);
     }
 
-    /* Combat feed (top-left below strip) */
     int fy = g->settings.show_fps ? 36 : 26;
     for (int i = 0; i < MAX_FEED; i++) {
         if (g->feed[i].timer <= 0.0f) continue;
@@ -843,57 +1030,72 @@ static void draw_hud(Renderer *r, const GameState *g) {
         fy += 10;
     }
 
-    /* Center objective/status banner */
-    if (g->banner_timer > 0.0f) {
-        ui_rect_alpha(r, W / 2 - 120, 32, 240, 18, bg_col, 192);
-        ui_box_border(r, W / 2 - 120, 32, 240, 18, gold_col);
-        ui_text_centered(r, 38, 1, gold_col, g->banner_text);
+    if (g->banner_timer > 0.0f && pl->loot_anim_t <= 0.0f) {
+        ui_rect_alpha(r, W / 2 - 140, 36, 280, 18, bg_col, 196);
+        ui_box_border(r, W / 2 - 140, 36, 280, 18, gold_col);
+        ui_text_centered(r, 42, 1, gold_col, g->banner_text);
     }
 
-    /* Bottom-left: Health & Stamina */
-    int bl_w = 114, bl_h = 34;
-    int bl_y = H - bl_h - 6;
-    ui_rect_alpha(r, 6, bl_y, bl_w, bl_h, bg_col, 210);
-    ui_box_border(r, 6, bl_y, bl_w, bl_h, bdr_col);
+    /* Bottom-left & Bottom-right combat HUD (hidden during Death Screen for clean cinema!) */
+    if (pl->alive) {
+        int bl_w = 128, bl_h = 46;
+        int bl_y = H - bl_h - 6;
+        ui_rect_alpha(r, 6, bl_y, bl_w, bl_h, bg_col, 214);
+        ui_box_border(r, 6, bl_y, bl_w, bl_h, bdr_col);
 
-    snprintf(buf, sizeof(buf), "HP %3d  %s", (int)pl->hp,
-             !pl->grounded ? "AIR" : (pl->crouching ? "CROUCH" : (pl->sprinting ? "SPRINT" : "STAND")));
-    ui_text(r, 11, bl_y + 5, 1, txt_col, buf);
-    int hp_w = (int)(fl_clampf(pl->hp / pl->max_hp, 0.0f, 1.0f) * (float)(bl_w - 10));
-    ui_rect(r, 11, bl_y + 15, bl_w - 10, 6, fl_rgb(42, 34, 32));
-    ui_rect(r, 11, bl_y + 15, hp_w, 6, (pl->hp > 35.0f) ? fr_col : en_col);
+        snprintf(buf, sizeof(buf), "SHLD %3d  %s", (int)pl->shield,
+                 !pl->grounded ? "AIR" : (pl->crouching ? "CROUCH" : (pl->sprinting ? "SPRINT" : "STAND")));
+        ui_text(r, 11, bl_y + 4, 1, shld_col, buf);
+        int sh_w = (int)(fl_clampf(pl->shield * 0.01f, 0.0f, 1.0f) * (float)(bl_w - 10));
+        ui_rect(r, 11, bl_y + 13, bl_w - 10, 5, fl_rgb(24, 34, 46));
+        if (sh_w > 0) ui_rect(r, 11, bl_y + 13, sh_w, 5, shld_col);
 
-    int st_w = (int)(fl_clampf(pl->stamina * 0.01f, 0.0f, 1.0f) * (float)(bl_w - 10));
-    ui_rect(r, 11, bl_y + 24, bl_w - 10, 4, fl_rgb(38, 38, 34));
-    ui_rect(r, 11, bl_y + 24, st_w, 4, gold_col);
+        snprintf(buf, sizeof(buf), "HP   %3d", (int)pl->hp);
+        ui_text(r, 11, bl_y + 21, 1, txt_col, buf);
+        int hp_w = (int)(fl_clampf(pl->hp / pl->max_hp, 0.0f, 1.0f) * (float)(bl_w - 10));
+        ui_rect(r, 11, bl_y + 30, bl_w - 10, 6, fl_rgb(42, 34, 32));
+        ui_rect(r, 11, bl_y + 30, hp_w, 6, (pl->hp > 35.0f) ? fr_col : en_col);
 
-    /* Compact Score & Kills badge next to HP box */
-    snprintf(buf, sizeof(buf), "SCORE:%d  KILLS:%d  [TAB]", pl->score, pl->kills);
-    ui_text_shadow(r, 128, H - 24, 1, gold_col, buf);
+        int st_w = (int)(fl_clampf(pl->stamina * 0.01f, 0.0f, 1.0f) * (float)(bl_w - 10));
+        ui_rect(r, 11, bl_y + 39, bl_w - 10, 3, fl_rgb(38, 38, 34));
+        ui_rect(r, 11, bl_y + 39, st_w, 3, gold_col);
 
-    /* Bottom-right: Weapon, Ammunition, Grenades & Controls */
-    int br_w = (sc == 2) ? 168 : 148;
-    int br_h = (sc == 2) ? 52  : 42;
-    int br_x = W - br_w - 6;
-    int br_y = H - br_h - 6;
-    ui_rect_alpha(r, br_x, br_y, br_w, br_h, bg_col, 214);
-    ui_box_border(r, br_x, br_y, br_w, br_h, bdr_col);
+        snprintf(buf, sizeof(buf), "SCORE:%d  KILLS:%d  [TAB]", pl->score, pl->kills);
+        ui_text_shadow(r, 142, H - 22, 1, gold_col, buf);
 
-    const char *wname = weapon_name_for_side(pl->weapon, g->cfg.player_side);
-    ui_text(r, br_x + 6, br_y + 4, 1, gold_col, wname);
-    snprintf(buf, sizeof(buf), "G:%d", pl->grenades);
-    ui_text(r, br_x + br_w - 28, br_y + 4, 1, fl_rgb(162, 224, 144), buf);
-    if (pl->reload_t > 0.0f) {
-        ui_text(r, br_x + 6, br_y + 16, 1, fl_rgb(246, 206, 98), "RELOADING...");
-    } else {
-        snprintf(buf, sizeof(buf), "%3d / %-3d", pl->ammo_mag[pl->weapon], pl->ammo_res[pl->weapon]);
-        ui_text(r, br_x + 6, br_y + 15, sc, txt_col, buf);
+        uint8_t wrar = pl->weapon_rarity[pl->weapon];
+        uint32_t rar_col = game_rarity_color(wrar);
+        int br_w = (sc == 2) ? 196 : 164;
+        int br_h = (sc == 2) ? 56  : 46;
+        int br_x = W - br_w - 6;
+        int br_y = H - br_h - 6;
+        ui_rect_alpha(r, br_x, br_y, br_w, br_h, bg_col, 218);
+        ui_box_border(r, br_x, br_y, br_w, br_h, (wrar > 0) ? rar_col : bdr_col);
+        if (wrar > 0) ui_rect(r, br_x, br_y, br_w, 2, rar_col);
+
+        const char *wname = weapon_name_for_side(pl->weapon, g->cfg.player_side);
+        snprintf(buf, sizeof(buf), "%s", wname);
+        ui_text(r, br_x + 6, br_y + 5, 1, (wrar > 0) ? rar_col : gold_col, buf);
+        snprintf(buf, sizeof(buf), "G:%d", pl->grenades);
+        ui_text(r, br_x + br_w - 28, br_y + 5, 1, fl_rgb(162, 224, 144), buf);
+
+        if (pl->reload_t > 0.0f) {
+            ui_text(r, br_x + 6, br_y + 18, 1, fl_rgb(246, 206, 98), "RELOADING...");
+        } else {
+            snprintf(buf, sizeof(buf), "%3d / %-3d", pl->ammo_mag[pl->weapon], pl->ammo_res[pl->weapon]);
+            ui_text(r, br_x + 6, br_y + 16, sc, txt_col, buf);
+        }
+        if (wrar > 0) {
+            const char *rname = game_rarity_name(wrar);
+            int rw = (int)strlen(rname) * 6;
+            ui_text(r, br_x + br_w - rw - 6, br_y + 21, 1, rar_col, rname);
+        }
+        ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(154, 150, 134), "1:RFL 2:SMG 3:PST 4:MINI");
     }
-    ui_text(r, br_x + 6, br_y + br_h - 10, 1, fl_rgb(154, 150, 134), "1:RFL 2:SMG 3:PST 4:MINI");
 
-    /* Hold TAB: Military Tactical Scoreboard & Battle Overview */
+    /* TAB Scoreboard */
     if (g->show_scoreboard) {
-        int sw = 320, sh = 176;
+        int sw = 330, sh = 178;
         int sx = (W - sw) / 2, sy = (H - sh) / 2;
         ui_rect_alpha(r, sx, sy, sw, sh, fl_rgb(14, 16, 13), 232);
         ui_box_border(r, sx, sy, sw, sh, gold_col);
@@ -901,7 +1103,7 @@ static void draw_hud(Renderer *r, const GameState *g) {
 
         int mins = (int)g->battle_time / 60;
         int secs = (int)g->battle_time % 60;
-        snprintf(buf, sizeof(buf), "WARSAW 1939 -- BATTLE REPORT (%02d:%02d)", mins, secs);
+        snprintf(buf, sizeof(buf), "OPERATION CITADEL -- %s (%02d:%02d)", game_mode_name(g->cfg.mode), mins, secs);
         ui_text_centered(r, sy + 7, 1, gold_col, buf);
 
         int y = sy + 28;
@@ -927,7 +1129,7 @@ static void draw_hud(Renderer *r, const GameState *g) {
         ui_text(r, sx + 14, y, 1, (g->cfg.player_side == SIDE_DEFENDER) ? fr_col : en_col, buf); y += 18;
 
         ui_rect(r, sx + 10, y - 5, sw - 20, 1, fl_rgb(76, 74, 62));
-        ui_text(r, sx + 14, y, 1, gold_col, "DISTRICT OBJECTIVES"); y += 12;
+        ui_text(r, sx + 14, y, 1, gold_col, "CITADEL SECTORS"); y += 12;
         for (int i = 0; i < MAX_OBJECTIVES; i++) {
             const Objective *ob = &g->map.objectives[i];
             const char *own = (ob->owner == SIDE_ATTACKER) ? g->cfg.attacker.country : g->cfg.defender.country;
@@ -937,41 +1139,66 @@ static void draw_hud(Renderer *r, const GameState *g) {
         }
     }
 
-    /* Killed In Action + Interactive 4-Slot Tactical Spawn Selector Overlay */
+    /* Dramatic Cinematic Death Screen Overlay */
     if (!pl->alive) {
-        int kw = 320, kh = 132;
+        /* Subtle bottom crimson letterbox bar while kill-cam tilts & pans toward killer */
+        ui_rect_alpha(r, 0, H - 24, W, 24, fl_rgb(18, 6, 6), 210);
+
+        int kw = 340, kh = 166;
         int kx = (W - kw) / 2, ky = (H - kh) / 2;
-        ui_rect_alpha(r, kx, ky, kw, kh, fl_rgb(24, 12, 12), 232);
+        ui_rect_alpha(r, kx, ky, kw, kh, fl_rgb(20, 10, 10), 232);
+        ui_rect(r, kx, ky, kw, 3, en_col);
         ui_box_border(r, kx, ky, kw, kh, en_col);
-        ui_text_centered(r, ky + 8, sc, en_col, "KILLED IN ACTION");
-        int mp_rem = (g->cfg.player_side == SIDE_ATTACKER) ? g->attacker_manpower_rem : g->defender_manpower_rem;
-        if (mp_rem > 0) {
-            ui_text_centered(r, ky + 30, 1, gold_col, "SELECT DEPLOYMENT POINT [1-4]:");
-            const char *sp_names[4] = {
-                "[1] FORWARD HQ",
-                "[2] TRANSPORT DEPOT",
-                "[3] CENTRAL MARKET SQUARE",
-                "[4] FORWARD COMBAT SQUAD"
-            };
-            for (int sp = 0; sp < 4; sp++) {
-                float dx, dy, dyaw;
-                bool avail = game_spawn_point_available(g, sp, &dx, &dy, &dyaw);
-                int sy = ky + 44 + sp * 15;
-                bool sel = (pl->selected_spawn == sp);
-                if (sel) ui_rect(r, kx + 18, sy - 2, kw - 36, 12, fl_rgb(64, 48, 34));
-                snprintf(buf, sizeof(buf), "%-26s %s", sp_names[sp], avail ? "[READY]" : "[LOCKED]");
-                ui_text(r, kx + 24, sy, 1, avail ? (sel ? gold_col : fr_col) : fl_rgb(112, 106, 98), buf);
-            }
-            snprintf(buf, sizeof(buf), "PRESS [SPACE] OR [R] TO DEPLOY (%d REINFORCEMENTS)", mp_rem);
-            ui_text_centered(r, ky + kh - 16, 1, txt_col, buf);
+
+        ui_text_centered(r, ky + 10, sc, en_col,
+                         (g->cfg.mode == MODE_BATTLE_ROYALE) ? "ELIMINATED" : "KILLED IN ACTION");
+
+        snprintf(buf, sizeof(buf), "BY %s  (%.0fM AWAY)", pl->killer_name, pl->killer_dist);
+        ui_text_centered(r, ky + 32, 1, gold_col, buf);
+
+        if (g->cfg.mode == MODE_BATTLE_ROYALE) {
+            snprintf(buf, sizeof(buf), "PLACEMENT: #%d / %d", pl->br_placement, g->br_total_players);
+            ui_text_centered(r, ky + 56, sc, fl_rgb(255, 214, 78), buf);
+            snprintf(buf, sizeof(buf), "ELIMINATIONS: %d   HEADSHOTS: %d   SCORE: %d",
+                     pl->kills, pl->headshots, pl->score);
+            ui_text_centered(r, ky + 84, 1, txt_col, buf);
+            ui_text_centered(r, ky + kh - 24, 1, fr_col, "PRESS [R] OR [SPACE] TO DROP AGAIN  /  [ESC] MENU");
+        } else if (g->cfg.mode == MODE_LAST_STAND) {
+            snprintf(buf, sizeof(buf), "SURVIVED TO WAVE %d / 5", g->wave_num);
+            ui_text_centered(r, ky + 56, sc, gold_col, buf);
+            snprintf(buf, sizeof(buf), "KILLS: %d   HEADSHOTS: %d   SCORE: %d",
+                     pl->kills, pl->headshots, pl->score);
+            ui_text_centered(r, ky + 84, 1, txt_col, buf);
+            ui_text_centered(r, ky + kh - 24, 1, fr_col, "PRESS [R] OR [SPACE] TO RETRY  /  [ESC] MENU");
         } else {
-            ui_text_centered(r, ky + 58, 1, txt_col, "NO REINFORCEMENTS REMAINING...");
+            int mp_rem = (g->cfg.player_side == SIDE_ATTACKER) ? g->attacker_manpower_rem : g->defender_manpower_rem;
+            if (g->cfg.mode == MODE_TDM || mp_rem > 0) {
+                ui_text_centered(r, ky + 48, 1, txt_col, "SELECT DEPLOYMENT POINT [1-4]:");
+                const char *sp_names[4] = {
+                    "[1] FORWARD HQ",
+                    "[2] AIRFIELD & RIDGE",
+                    "[3] IRON VIADUCT",
+                    "[4] FORWARD COMBAT SQUAD"
+                };
+                for (int sp = 0; sp < 4; sp++) {
+                    float dx, dy, dyaw;
+                    bool avail = game_spawn_point_available(g, sp, &dx, &dy, &dyaw);
+                    int sy = ky + 62 + sp * 15;
+                    bool sel = (pl->selected_spawn == sp);
+                    if (sel) ui_rect(r, kx + 18, sy - 2, kw - 36, 12, fl_rgb(64, 48, 34));
+                    snprintf(buf, sizeof(buf), "%-26s %s", sp_names[sp], avail ? "[READY]" : "[LOCKED]");
+                    ui_text(r, kx + 24, sy, 1, avail ? (sel ? gold_col : fr_col) : fl_rgb(112, 106, 98), buf);
+                }
+                ui_text_centered(r, ky + kh - 18, 1, fr_col, "PRESS [SPACE] OR [R] TO DEPLOY");
+            } else {
+                ui_text_centered(r, ky + 72, 1, txt_col, "NO REINFORCEMENTS REMAINING...");
+            }
         }
     }
 }
 
 /* ============================================================================
-   6. MENUS (MAIN, PAUSE, SETTINGS, VICTORY / DEFEAT)
+   6. MENUS (MAIN WITH 4-MODE SELECTOR, PAUSE, SETTINGS, VICTORY / DEFEAT)
    ============================================================================ */
 static void draw_menu_overlay(Renderer *r, const GameState *g) {
     int W = r->width, H = r->height;
@@ -983,27 +1210,31 @@ static void draw_menu_overlay(Renderer *r, const GameState *g) {
     uint32_t hi   = fl_rgb(252, 240, 174);
     uint32_t dim  = fl_rgb(148, 144, 128);
 
-    ui_rect_alpha(r, 0, 0, W, H, bg, (g->screen == SCREEN_MAIN_MENU) ? 148 : 196);
+    ui_rect_alpha(r, 0, 0, W, H, bg, (g->screen == SCREEN_MAIN_MENU) ? 142 : 196);
 
     if (g->screen == SCREEN_MAIN_MENU) {
-        ui_text_centered(r, H / 6, sc + 1, gold, "PROJECT FRONTLINE");
-        ui_text_centered(r, H / 6 + (sc + 1) * 9 + 4, 1, txt, "WARSAW - SEPTEMBER 1939  --  TACTICAL INFANTRY ENGINE");
+        ui_text_centered(r, H / 7, sc + 1, gold, "PROJECT FRONTLINE");
+        ui_text_centered(r, H / 7 + (sc + 1) * 9 + 4, 1, txt,
+                         "OPERATION CITADEL -- 6-ZONE MULTI-ELEVATION ENGINE");
 
-        int pw = 180, ph = 84;
-        int px = (W - pw) / 2, py = H / 2 - 14;
-        ui_rect_alpha(r, px, py, pw, ph, bg, 224);
+        int pw = 248, ph = 112;
+        int px = (W - pw) / 2, py = H / 2 - 22;
+        ui_rect_alpha(r, px, py, pw, ph, bg, 228);
         ui_box_border(r, px, py, pw, ph, bdr);
 
-        const char *items[3] = {"BEGIN BATTLE", "SETTINGS", "QUIT"};
-        for (int i = 0; i < 3; i++) {
-            int iy = py + 14 + i * 22;
+        char mode_line[48];
+        snprintf(mode_line, sizeof(mode_line), "< MODE: %s >", game_mode_name(g->cfg.mode));
+        const char *items[4] = {"BEGIN BATTLE", mode_line, "SETTINGS", "QUIT"};
+        for (int i = 0; i < 4; i++) {
+            int iy = py + 12 + i * 24;
             if (g->menu_sel == i) {
-                ui_rect(r, px + 10, iy - 3, pw - 20, 15, fl_rgb(56, 62, 48));
-                ui_box_border(r, px + 10, iy - 3, pw - 20, 15, gold);
+                ui_rect(r, px + 10, iy - 4, pw - 20, 16, fl_rgb(56, 62, 48));
+                ui_box_border(r, px + 10, iy - 4, pw - 20, 16, gold);
             }
-            ui_text_centered(r, iy, 1, (g->menu_sel == i) ? hi : txt, items[i]);
+            ui_text_centered(r, iy, 1, (g->menu_sel == i) ? hi : ((i == 1) ? gold : txt), items[i]);
         }
-        ui_text_centered(r, H - 18, 1, dim, "WASD MOVE  SHIFT CROUCH  SPACE JUMP  1-4 WEAPONS (4 MINIGUN)  G GRENADE  T KNIFE  TAB SCORES");
+        ui_text_centered(r, H - 18, 1, dim,
+                         "WASD MOVE  SHIFT CROUCH  SPACE JUMP  E LOOT CHEST  1-4 WEAPONS  G GRENADE  TAB SCORES");
     } else if (g->screen == SCREEN_PAUSED) {
         int pw = 180, ph = 112;
         int px = (W - pw) / 2, py = (H - ph) / 2;
@@ -1031,7 +1262,7 @@ static void draw_menu_overlay(Renderer *r, const GameState *g) {
         snprintf(lines[3], sizeof(lines[3]), "BG MUSIC VOLUME   : %d%%", (int)(g->settings.music_volume * 100.0f + 0.5f));
         snprintf(lines[4], sizeof(lines[4]), "FIELD OF VIEW     : %d DEG", (int)(g->settings.fov_deg + 0.5f));
         snprintf(lines[5], sizeof(lines[5]), "INTERNAL RES      : %s", res_names[g->settings.res_preset]);
-        snprintf(lines[6], sizeof(lines[6]), "SMOOTH TEXTURES   : %s", g->settings.smooth_textures ? "ON (GTA3)" : "OFF (RETRO)");
+        snprintf(lines[6], sizeof(lines[6]), "SMOOTH TEXTURES   : %s", g->settings.smooth_textures ? "ON (SMOOTH)" : "OFF (RETRO)");
         snprintf(lines[7], sizeof(lines[7]), "SHOW FPS COUNTER  : %s", g->settings.show_fps ? "ON" : "OFF");
         snprintf(lines[8], sizeof(lines[8]), "BACK");
 
@@ -1044,20 +1275,22 @@ static void draw_menu_overlay(Renderer *r, const GameState *g) {
         BattleResult res;
         game_build_result(g, &res);
 
-        int pw = 270, ph = 166;
+        int pw = 290, ph = 172;
         int px = (W - pw) / 2, py = (H - ph) / 2;
         ui_rect(r, px, py, pw, ph, bg);
         bool win = (g->screen == SCREEN_VICTORY);
         ui_box_border(r, px, py, pw, ph, win ? fl_rgb(142, 206, 132) : fl_rgb(218, 86, 74));
 
-        ui_text_centered(r, py + 10, sc, win ? fl_rgb(154, 224, 142) : fl_rgb(232, 92, 82),
-                         win ? "VICTORY IN WARSAW" : "DEFEAT IN WARSAW");
+        const char *title = win
+            ? (g->cfg.mode == MODE_BATTLE_ROYALE ? "VICTORY ROYALE (#1)" : "VICTORY AT CITADEL")
+            : "DEFEAT AT CITADEL";
+        ui_text_centered(r, py + 10, sc, win ? fl_rgb(154, 224, 142) : fl_rgb(232, 92, 82), title);
 
         char line[64];
-        int ly = py + 32;
+        int ly = py + 34;
+        snprintf(line, sizeof(line), "MODE               : %s", game_mode_name(g->cfg.mode));
+        ui_text(r, px + 16, ly, 1, gold, line); ly += 13;
         snprintf(line, sizeof(line), "BATTLE DURATION    : %dM %02dS", res.duration_seconds / 60, res.duration_seconds % 60);
-        ui_text(r, px + 16, ly, 1, txt, line); ly += 13;
-        snprintf(line, sizeof(line), "OBJECTIVES HELD    : %d / 3", res.objectives_captured);
         ui_text(r, px + 16, ly, 1, txt, line); ly += 13;
         snprintf(line, sizeof(line), "ATTACKER LOSSES    : %d  (ORG %d%%)", res.attacker_casualties, res.attacker_organisation_remaining);
         ui_text(r, px + 16, ly, 1, txt, line); ly += 13;
@@ -1066,10 +1299,10 @@ static void draw_menu_overlay(Renderer *r, const GameState *g) {
         int acc = (res.player_shots_fired > 0) ? (res.player_shots_hit * 100 / res.player_shots_fired) : 0;
         snprintf(line, sizeof(line), "YOUR PERFORMANCE   : %d KILLS  (%d%% ACC)", res.player_kills, acc);
         ui_text(r, px + 16, ly, 1, gold, line); ly += 14;
-        snprintf(line, sizeof(line), "REPORT EXPORTED    : %s", g->result_exported ? g->cfg.result_path : "PENDING");
+        snprintf(line, sizeof(line), "SCORE              : %d   HEADSHOTS: %d", g->player.score, g->player.headshots);
         ui_text(r, px + 16, ly, 1, dim, line);
 
-        const char *opts[2] = {"RESTART BATTLE", "RETURN TO MAIN MENU"};
+        const char *opts[2] = {"PLAY AGAIN", "RETURN TO MAIN MENU"};
         for (int i = 0; i < 2; i++) {
             int iy = py + ph - 38 + i * 16;
             if (g->menu_sel == i) ui_rect(r, px + 40, iy - 3, pw - 80, 13, fl_rgb(56, 62, 48));
@@ -1079,29 +1312,27 @@ static void draw_menu_overlay(Renderer *r, const GameState *g) {
 }
 
 void renderer_draw_frame(Renderer *r, const GameState *g) {
-    /* Camera setup: live player camera or slow cinematic vista on main menu */
     float cam_x = g->player.x;
     float cam_y = g->player.y;
     float cam_z = g->player.eye_z + sinf(g->player.bob_phase) * 0.015f * g->player.bob_amp;
-    float cam_yaw = g->player.yaw;
-    float cam_pitch = g->player.pitch + g->player.recoil_pitch;
-    if (g->player.cam_shake > 0.001f && g->screen == SCREEN_PLAYING) {
+    float cam_yaw = g->player.alive ? g->player.yaw : g->player.death_cam_yaw;
+    float cam_pitch = g->player.alive ? (g->player.pitch + g->player.recoil_pitch) : g->player.death_cam_pitch;
+    if (g->player.cam_shake > 0.001f && g->screen == SCREEN_PLAYING && g->player.alive) {
         cam_yaw   += sinf(g->battle_time * 74.0f) * g->player.cam_shake;
         cam_pitch += cosf(g->battle_time * 61.0f) * g->player.cam_shake * 0.75f;
     }
 
     if (g->screen == SCREEN_MAIN_MENU) {
-        /* Cinematic vista looking north up the Warsaw boulevard toward Central Square */
-        cam_x = 47.5f;
-        cam_y = 75.0f;
-        cam_z = 0.72f;
-        cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.22f;
+        /* Sweeping scenic vista overlooking the Elevated Iron Viaduct & Limestone Citadel! */
+        cam_x = 63.5f;
+        cam_y = 82.0f;
+        cam_z = 1.15f;
+        cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.26f;
         cam_pitch = 0.04f;
     }
 
-    /* Adjustable horizontal FOV (60..105 deg) with exact aspect-preserving projection scale! */
     float half_fov_rad = fl_clampf(g->settings.fov_deg, 60.0f, 105.0f) * (FL_PI / 360.0f);
-    float fov = tanf(half_fov_rad) * (g->player.aiming ? 0.72f : 1.0f);
+    float fov = tanf(half_fov_rad) * ((g->player.aiming && g->player.alive) ? 0.72f : 1.0f);
     float dir_x = cosf(cam_yaw);
     float dir_y = sinf(cam_yaw);
     float plane_x = -dir_y * fov;
@@ -1114,7 +1345,6 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
     uint32_t sky_t, sky_h, fog_col;
     get_atmosphere(&g->cfg, &sky_t, &sky_h, &fog_col);
 
-    /* Gather dynamic point lights (muzzle flash + active explosions) */
     DynLight dlights[8];
     int dlight_count = gather_dyn_lights(g, dlights, 8);
 
@@ -1122,11 +1352,10 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
     draw_sky_and_planes(r, g, cam_x, cam_y, cam_z, cam_yaw,
                         dir_x, dir_y, plane_x, plane_y, horizon_y, proj_scale, fog_col);
 
-    /* 2. Multi-height buildings, windows, doorways, low cover (with AO & dynamic lights!) */
+    /* 2. Multi-height buildings, windows, doorways, low cover & multi-elevation bridges/ramps */
     draw_walls(r, g, cam_x, cam_y, cam_z, dir_x, dir_y, plane_x, plane_y,
                horizon_y, proj_scale, fog_col, dlights, dlight_count);
 
-    /* 3. True 3D Low-Poly Environmental Props (GTA 3 / Blocky-Faceted 3D) */
     View3D v3d = {
         .w = r->width, .h = r->height, .fb = r->fb, .zbuf = r->zbuf,
         .cam_x = cam_x, .cam_y = cam_y, .cam_z = cam_z,
@@ -1135,13 +1364,26 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
         .fog_col = fog_col, .time = g->battle_time
     };
 
+    /* 2B. Persistent Wall Bullet-Hole Decals (#6) */
+    for (int i = 0; i < MAX_DECALS; i++) {
+        if (g->decals[i].active) mesh3d_draw_decal(&v3d, &g->decals[i]);
+    }
+
+    /* 3. True 3D Environmental Props at exact platform elevation */
     for (int i = 0; i < g->map.prop_count; i++) {
         const MapProp *pr = &g->map.props[i];
         const MapCell *mc = map_at(&g->map, (int)pr->x, (int)pr->y);
-        mesh3d_draw_prop(&v3d, pr, mc->light);
+        mesh3d_draw_prop(&v3d, pr, map_floor_height(mc), mc->light);
     }
 
-    /* 4. True 3D Articulated WWII Soldiers (all active combatants + fallen casualties) */
+    /* 3B. Fortnite-Style Glowing 3D Loot Chests + Rarity Pillars! */
+    for (int i = 0; i < MAX_CRATES; i++) {
+        if (!g->crates[i].active) continue;
+        const MapCell *mc = map_at(&g->map, (int)g->crates[i].x, (int)g->crates[i].y);
+        mesh3d_draw_loot_crate(&v3d, &g->crates[i], mc->light);
+    }
+
+    /* 4. Sculpted 3D Humanoid WWII Soldiers (elevation-aware + pop-off helmets!) */
     const NpcPool *np = &g->npcs;
     for (int i = 0; i < np->count; i++) {
         if (!np->active[i]) continue;
@@ -1163,15 +1405,20 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
         const MapCell *mc = map_at(&g->map, (int)np->x[i], (int)np->y[i]);
         uint32_t shade = (np->flash_t[i] > 0.0f) ? 256u : (uint32_t)fl_clampi(mc->light + 22, 130, 256);
         uint32_t tint  = (np->hurt_t[i] > 0.0f) ? fl_rgb(232, 48, 42) : 0u;
-        bool is_friendly = (np->side[i] == (uint8_t)g->cfg.player_side) && (np->state[i] != AI_DEAD);
+        bool is_friendly = (g->cfg.mode != MODE_BATTLE_ROYALE) &&
+                           (np->side[i] == (uint8_t)g->cfg.player_side) &&
+                           (np->state[i] != AI_DEAD);
 
-        mesh3d_draw_soldier(&v3d, np->x[i], np->y[i], np->yaw[i],
+        mesh3d_draw_soldier(&v3d, np->x[i], np->y[i], np->z[i], np->yaw[i],
                             (Side)np->side[i], pose, np->anim_t[i],
                             shade, tint, is_friendly && g->screen == SCREEN_PLAYING,
-                            np->weapon[i] == WEAP_SMG);
+                            np->weapon[i] == WEAP_SMG, np->helmet_off[i] != 0);
     }
 
-    /* 4B. 3D Grenades & Volumetric Fireball Explosions */
+    /* 4B. Popped-Off Flying Steel Helmets, 3D Grenades & Volumetric Explosions */
+    for (int i = 0; i < MAX_HELMETS; i++) {
+        if (g->helmets[i].active) mesh3d_draw_flying_helmet(&v3d, &g->helmets[i], 240);
+    }
     for (int i = 0; i < MAX_GRENADES; i++) {
         if (g->grenades[i].active) mesh3d_draw_grenade(&v3d, &g->grenades[i]);
     }
@@ -1179,9 +1426,17 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
         if (g->explosions[i].active) mesh3d_draw_explosion(&v3d, &g->explosions[i]);
     }
 
+    /* 4C. Battle Royale Glowing 3D Shrinking Storm Curtain! */
+    draw_storm_wall(r, g, cam_x, cam_y, cam_z, dir_x, dir_y, plane_x, plane_y, horizon_y, proj_scale);
+
     /* 5. Tracers & Particles */
     draw_tracers_and_particles(r, g, cam_x, cam_y, cam_z, dir_x, dir_y, plane_x, plane_y,
                                inv_det, horizon_y, proj_scale, fog_col);
+
+    /* 5B. Cinematic Death Camera Roll Tilt (rotates 3D world smoothly while keeping Death Screen text crisp!) */
+    if (g->screen == SCREEN_PLAYING && !g->player.alive && g->player.death_roll > 0.01f) {
+        apply_camera_roll_inplace(r, g->player.death_roll);
+    }
 
     /* 6. True 3D Weapon Viewmodel & HUD or Menus */
     const MapCell *pmc = map_at(&g->map, (int)g->player.x, (int)g->player.y);

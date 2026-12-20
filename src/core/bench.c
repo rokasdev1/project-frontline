@@ -30,11 +30,11 @@ int run_benchmark(const BattleConfig *cfg, double startup_ms) {
     double *sim_ms    = (double *)malloc((size_t)total_frames * sizeof(double));
     double *rnd_ms    = (double *)malloc((size_t)total_frames * sizeof(double));
     double *aud_ms    = (double *)malloc((size_t)total_frames * sizeof(double));
-    int16_t audio_tmp[368 * 2]; /* ~1 frame of stereo audio at 22050Hz/60fps */
+    int16_t audio_tmp[368 * 2];
 
-    /* Place player in middle of Central Warsaw action looking along avenue */
-    g->player.x = 47.5f;
-    g->player.y = 66.5f;
+    /* Place player overlooking central Operation Citadel Iron Viaduct */
+    g->player.x = 63.5f;
+    g->player.y = 84.5f;
     g->player.yaw = -FL_HALF_PI;
 
     PlatformInput in;
@@ -44,7 +44,6 @@ int run_benchmark(const BattleConfig *cfg, double startup_ms) {
     size_t peak_rss = platform_rss_bytes();
 
     for (int f = 0; f < total_frames; f++) {
-        /* Deterministic gentle camera sweep & occasional walk/fire to exercise all paths */
         in.keys[KEY_W] = ((f / 90) % 4 == 0);
         in.mouse_dx = sinf((float)f * 0.025f) * 3.0f;
         in.mouse_left_pressed = ((f % 45) == 0);
@@ -82,7 +81,7 @@ int run_benchmark(const BattleConfig *cfg, double startup_ms) {
     double p99_ms  = frame_ms[(int)(total_frames * 0.99)];
     double max_ms  = frame_ms[total_frames - 1];
 
-    printf("=== PROJECT FRONTLINE BENCHMARK ===\n");
+    printf("=== PROJECT FRONTLINE BENCHMARK (OPERATION CITADEL 128x128) ===\n");
     printf("Platform       : %s\n", platform_os_name());
     printf("Resolution     : %dx%d\n", fb_w, fb_h);
     printf("Seed           : %u\n", cfg->seed);
@@ -125,14 +124,14 @@ int run_screenshot_tour(const BattleConfig *cfg) {
     PlatformInput in;
     memset(&in, 0, sizeof(in));
 
-    /* 1. Main Menu */
+    /* 1. Main Menu (4-Mode Selector over Operation Citadel Iron Viaduct Vista) */
     g->screen = SCREEN_MAIN_MENU;
     g->battle_time = 1.2f;
     renderer_draw_frame(r, g);
     snprintf(out, sizeof(out), "%s/01_main_menu.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* Simulate 8 seconds of live battle so squads engage in Warsaw streets! */
+    /* Simulate 8 seconds of live battle */
     g->screen = SCREEN_PLAYING;
     g->settings.show_fps = true;
     g->fps_smooth = 240.0f;
@@ -140,48 +139,72 @@ int run_screenshot_tour(const BattleConfig *cfg) {
         game_step_simulation(g, &in, FIXED_DT);
     }
 
-    /* 2. South Boulevard Advance & Railway Depot Approach (Rifle) */
-    g->player.x = 47.5f; g->player.y = 75.5f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.04f;
-    g->player.weapon = WEAP_RIFLE; g->player.flash_t = 0.0f;
+    /* 2. Opened Legendary Fortnite Loot Chest + Blue Shield + Gold Rifle on Airfield! */
+    g->player.x = 63.5f; g->player.y = 75.5f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.02f;
+    g->player.pos_z = map_floor_height(map_at(&g->map, 63, 75));
+    g->player.eye_z = g->player.pos_z + 0.60f;
+    g->crates[0].active = true; g->crates[0].opened = true; g->crates[0].rarity = RARITY_LEGENDARY;
+    g->crates[0].x = 63.5f; g->crates[0].y = 70.5f;
+    g->crates[0].z = map_floor_height(map_at(&g->map, 63, 70));
+    g->crates[0].open_anim = 0.95f; g->crates[0].beam_t = 3.2f;
+    g->player.weapon = WEAP_RIFLE; g->player.weapon_rarity[WEAP_RIFLE] = RARITY_LEGENDARY;
+    g->player.shield = 100.0f;
+    g->player.loot_anim_t = 2.6f; g->player.loot_rarity = RARITY_LEGENDARY;
+    snprintf(g->player.loot_title, sizeof(g->player.loot_title), "LEGENDARY KARABINER 98K");
+    snprintf(g->player.loot_sub, sizeof(g->player.loot_sub), "+100 SHIELD  DMG +54%%  FULL AMMO");
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/02_transport_approach.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/02_loot_chest_viaduct.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
+    g->player.loot_anim_t = 0.0f;
 
-    /* 3. Active Firefight + Live 3D Explosion & Spinning 6-Barrel Minigun! */
-    g->player.x = 46.5f; g->player.y = 70.5f; g->player.yaw = -FL_HALF_PI + 0.08f; g->player.pitch = 0.03f;
-    g->player.weapon = WEAP_MINIGUN; g->player.flash_t = 0.04f; g->player.minigun_spin_ang = 0.45f;
-    game_trigger_explosion(g, 49.5f, 64.5f, 0.35f, 4.8f, 120.0f, true);
+    /* 3. Elevated Iron Viaduct Overpass Firefight + Sculpted Soldiers + Spinning Minigun! */
+    g->player.x = 62.5f; g->player.y = 66.5f; g->player.yaw = -FL_HALF_PI + 0.14f; g->player.pitch = -0.02f;
+    g->player.pos_z = map_floor_height(map_at(&g->map, 62, 66));
+    g->player.eye_z = g->player.pos_z + 0.60f;
+    g->player.weapon = WEAP_MINIGUN; g->player.weapon_rarity[WEAP_MINIGUN] = RARITY_EPIC;
+    g->player.flash_t = 0.04f; g->player.minigun_spin_ang = 0.45f;
+    /* Place a sculpted friendly & enemy soldier right in view on the viaduct */
+    int s0 = npc_spawn(&g->npcs, SIDE_DEFENDER, 64.5f, 61.5f, FL_HALF_PI - 0.3f, WEAP_RIFLE, 0, 1);
+    if (s0 >= 0) g->npcs.z[s0] = map_floor_height(map_at(&g->map, 64, 61));
+    int s1 = npc_spawn(&g->npcs, SIDE_ATTACKER, 60.5f, 62.0f, -FL_HALF_PI + 0.2f, WEAP_SMG, 0, 1);
+    if (s1 >= 0) g->npcs.z[s1] = map_floor_height(map_at(&g->map, 60, 62));
+    game_trigger_explosion(g, 66.5f, 60.0f, 0.95f, 4.6f, 100.0f, true);
     g->explosions[0].age = 0.14f;
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/03_railway_firefight.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/03_elevated_viaduct_combat.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* 4. Central Market Square & Derailed Warsaw Tramcar (Higher-Poly MP 38 SMG) */
-    g->player.x = 41.5f; g->player.y = 46.5f; g->player.yaw = -FL_HALF_PI + 0.36f; g->player.pitch = 0.08f;
-    g->player.weapon = WEAP_SMG; g->player.flash_t = 0.0f;
+    /* 4. Grand Limestone Citadel Fortress Courtyard + Elevated Ramparts + MP 38 SMG! */
+    g->player.x = 63.5f; g->player.y = 35.5f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.06f;
+    g->player.pos_z = map_floor_height(map_at(&g->map, 63, 35));
+    g->player.eye_z = g->player.pos_z + 0.60f;
+    g->player.weapon = WEAP_SMG; g->player.weapon_rarity[WEAP_SMG] = RARITY_RARE; g->player.flash_t = 0.0f;
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/04_market_square_tram.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/04_citadel_fortress.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* 5. Administrative Plaza & Grand Classical Colonnade Palace (Higher-Poly P08 Luger Pistol) */
-    g->player.x = 42.5f; g->player.y = 24.5f; g->player.yaw = -FL_HALF_PI + 0.22f; g->player.pitch = 0.08f;
-    g->player.weapon = WEAP_PISTOL; g->player.flash_t = 0.0f;
+    /* 5. Battle Royale Mode with Glowing 3D Shrinking Crimson Storm Wall! */
+    g->cfg.mode = MODE_BATTLE_ROYALE;
+    game_start_battle(g);
+    g->screen = SCREEN_PLAYING;
+    g->storm_cx = 63.5f; g->storm_cy = 63.5f; g->storm_r = 22.0f;
+    g->player.x = 63.5f; g->player.y = 75.5f; g->player.yaw = -FL_HALF_PI + 0.48f; g->player.pitch = 0.04f;
+    g->player.pos_z = map_floor_height(map_at(&g->map, 63, 75));
+    g->player.eye_z = g->player.pos_z + 0.60f;
+    g->player.weapon = WEAP_PISTOL; g->player.shield = 75.0f;
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/05_admin_palace.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/05_battle_royale_storm.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* 6. Tab Tactical Scoreboard & Kill Confirmation Overlay */
-    g->player.kills = 7;
-    g->player.headshots = 3;
-    g->player.shots_fired = 19;
-    g->player.shots_hit = 14;
-    g->show_scoreboard = true;
+    /* 6. Cinematic Rolled Death Camera + Dramatic Death Screen! */
+    g->player.kills = 7; g->player.headshots = 3; g->player.score = 1450;
+    game_damage_player_ex(g, 250.0f, 68.5f, 64.5f, 0.9f, "POLISH SHARPSHOOTER");
+    for (int f = 0; f < 45; f++) game_step_simulation(g, &in, FIXED_DT);
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/06_tab_scoreboard.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/06_cinematic_death_screen.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
-    g->show_scoreboard = false;
 
-    printf("Saved 6 Warsaw showcase screenshots to %s\n", cfg->screenshot_path);
+    printf("Saved 6 Operation Citadel showcase screenshots to %s\n", cfg->screenshot_path);
     game_shutdown(g);
     free(g); free(r);
     return 0;

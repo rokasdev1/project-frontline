@@ -12,11 +12,20 @@ typedef struct {
     int  supply;
 } ForceConfig;
 
+typedef enum {
+    MODE_CONQUEST = 0,       /* 3 Capture Points across Airfield -> Iron Viaduct -> Citadel */
+    MODE_BATTLE_ROYALE = 1,  /* 48-Player FFA + Shrinking 3D Storm Ring + Loot Chests */
+    MODE_TDM = 2,            /* 24v24 Team Deathmatch (First to 50 Kills) */
+    MODE_LAST_STAND = 3,     /* Escalating Wave Survival Defense */
+    MODE_COUNT = 4
+} GameMode;
+
 typedef struct {
     char        battle_id[64];
     char        map[32];
     uint32_t    seed;
     Side        player_side;
+    GameMode    mode;
     ForceConfig attacker;
     ForceConfig defender;
     WeatherType weather;

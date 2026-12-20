@@ -101,7 +101,11 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
         [SFX_GRENADE_BOUNCE] = 2205,  /* 0.10s */
         [SFX_BOLT_CYCLE]     = 7717,  /* 0.35s */
         [SFX_KILL_CHIME]     = 3307,  /* 0.15s */
-        [SFX_MELEE_SWIPE]    = 4410   /* 0.20s bayonet slash */
+        [SFX_MELEE_SWIPE]    = 4410,  /* 0.20s bayonet slash */
+        [SFX_BULLET_WHIZ]    = 3307,  /* 0.15s stereo supersonic bullet snap/whiz */
+        [SFX_HELMET_PING]    = 4410,  /* 0.20s crisp hollow steel helmet headshot DING! */
+        [SFX_LOOT_OPEN]      = 11025, /* 0.50s loot chest creak + shimmering chime */
+        [SFX_LOOT_LEGENDARY] = 17640  /* 0.80s epic/legendary golden fanfare chord! */
     };
 
     size_t total_samples = 0;
@@ -360,6 +364,67 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
             lp += (synth_noise(&r) - lp) * (0.12f + 0.35f * sinf(u * FL_PI));
             float steel_s = sinf(FL_TAU * (1600.0f - u * 900.0f) * t) * 0.25f;
             d[i] = f_to_s16((lp * 0.9f + steel_s) * sinf(u * FL_PI) * 0.85f);
+        }
+    }
+
+    /* Supersonic bullet snap + Doppler air whiz past ear! */
+    {
+        int16_t *d = ae->sfx[SFX_BULLET_WHIZ].samples;
+        int n = LENS[SFX_BULLET_WHIZ];
+        float lp = 0.0f, ph = 0.0f;
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float u = (float)i / (float)n;
+            float wn = synth_noise(&r);
+            lp += (wn - lp) * 0.30f;
+            float crack = wn * expf(-t * 140.0f) * 1.15f;
+            float wf = 2400.0f - u * 1650.0f;
+            ph += FL_TAU * wf / (float)AUDIO_SAMPLE_RATE;
+            float whiz = (sinf(ph) * 0.35f + (wn - lp) * 0.65f) * sinf(u * FL_PI) * 0.65f;
+            d[i] = f_to_s16((crack + whiz) * 0.92f);
+        }
+    }
+
+    /* Headshot steel helmet POP/DING! (hollow ringing M35/wz.31 steel impact) */
+    {
+        int16_t *d = ae->sfx[SFX_HELMET_PING].samples;
+        int n = LENS[SFX_HELMET_PING];
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float ring = sinf(FL_TAU * 1840.0f * t) * 0.55f +
+                         sinf(FL_TAU * 2790.0f * t) * 0.35f +
+                         sinf(FL_TAU * 4120.0f * t) * 0.22f;
+            float hit  = synth_noise(&r) * expf(-t * 95.0f) * 0.75f;
+            d[i] = f_to_s16((ring * expf(-t * 14.5f) + hit) * 0.95f);
+        }
+    }
+
+    /* Fortnite-style Loot Chest Open: wooden latch pop + ascending crystal shimmer */
+    {
+        int16_t *d = ae->sfx[SFX_LOOT_OPEN].samples;
+        int n = LENS[SFX_LOOT_OPEN];
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float pop = synth_noise(&r) * expf(-t * 60.0f) * 0.5f;
+            float f1 = (t < 0.14f) ? 523.25f : ((t < 0.28f) ? 659.25f : 783.99f);
+            float sh = (sinf(FL_TAU * f1 * t) * 0.5f + sinf(FL_TAU * f1 * 2.0f * t) * 0.28f) * expf(-t * 3.8f);
+            d[i] = f_to_s16((pop + sh) * 0.85f);
+        }
+    }
+
+    /* Epic / Legendary Loot Fanfare: triumphant shimmering golden major-9th chord! */
+    {
+        int16_t *d = ae->sfx[SFX_LOOT_LEGENDARY].samples;
+        int n = LENS[SFX_LOOT_LEGENDARY];
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float env = (t < 0.025f ? t / 0.025f : 1.0f) * expf(-t * 2.6f);
+            float chord = sinf(FL_TAU * 523.25f * t) * 0.30f +
+                          sinf(FL_TAU * 659.25f * t) * 0.26f +
+                          sinf(FL_TAU * 783.99f * t) * 0.26f +
+                          sinf(FL_TAU * 1046.5f * t) * 0.22f +
+                          sinf(FL_TAU * 1174.6f * t) * 0.16f * (t > 0.12f ? 1.0f : 0.0f);
+            d[i] = f_to_s16(chord * env * 0.92f);
         }
     }
 }
