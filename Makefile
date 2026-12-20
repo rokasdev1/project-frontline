@@ -58,17 +58,17 @@ win64:
 	@mkdir -p release
 	x86_64-w64-mingw32-gcc -std=c11 -O3 -flto $(CORE_SRCS) $(WIN_SRCS) -o release/frontline-win64.exe -mwindows -lgdi32 -luser32 -lwinmm -lpsapi -lm -s
 
-# WebAssembly browser build (GitHub Pages / static web, requires wasi-sdk clang)
+# WebAssembly simulation+audio core for hardware-accelerated WebGL2 browser build
 WASI_CC ?= /tmp/wasi-sdk/bin/clang
 WEB_SRCS := \
-	src/core/config.c src/core/map.c src/core/assets.c src/core/audio.c \
-	src/core/weapon.c src/core/npc.c src/core/game.c src/core/mesh3d.c \
-	src/core/render.c src/platform/platform_web.c
+	src/core/config.c src/core/map.c src/core/audio.c \
+	src/core/weapon.c src/core/npc.c src/core/game.c \
+	src/platform/platform_web.c
 
 web: docs/frontline.wasm
 
 docs/frontline.wasm: $(WEB_SRCS)
-	$(WASI_CC) -std=c11 -O3 -flto -mexec-model=reactor $(WARN_FLAGS) $(WEB_SRCS) -o $@ -lm -Wl,--gc-sections -Wl,--strip-all
+	$(WASI_CC) -std=c11 -Os -flto -DFRONTLINE_WEBGL -mexec-model=reactor $(WARN_FLAGS) $(WEB_SRCS) -o $@ -lm -Wl,--gc-sections -Wl,--strip-all
 
 # Automated test suite (Sanitizer-clean + unit + deterministic battle + leak check)
 test: build/test_suite

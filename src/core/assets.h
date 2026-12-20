@@ -31,7 +31,11 @@ typedef enum {
 #define SOLDIER_ANGLES 4
 
 typedef struct {
+#ifdef FRONTLINE_WEBGL
+    uint8_t dummy;
+#else
     uint32_t textures[TEX_COUNT][TEX_SIZE * TEX_SIZE];
+#endif
 } AssetPack;
 
 void assets_generate(AssetPack *a, uint32_t seed);

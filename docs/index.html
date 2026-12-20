@@ -6,277 +6,721 @@
 <title>PROJECT FRONTLINE — Warsaw 1939 (Ultra-Compact 3D WWII FPS)</title>
 <style>
   *{box-sizing:border-box;margin:0;padding:0}
-  html,body{height:100%;background:#0e100d;color:#ded8c2;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow:hidden;user-select:none}
-  #wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:8px;gap:6px}
-  #stage{position:relative;width:100%;max-width:1280px;aspect-ratio:16/9;max-height:calc(100vh - 46px);background:#000;border:1px solid #888062;box-shadow:0 8px 36px rgba(0,0,0,.75)}
-  canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rendering:crisp-edges;cursor:crosshair}
-  #lock-hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(16,18,15,.88);border:1px solid #d4b86a;color:#f4e6a8;padding:4px 12px;font-size:11px;letter-spacing:.6px;pointer-events:none;display:none}
-  #loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#10120f;gap:8px;color:#e8c66c;letter-spacing:1.2px}
-  #bar{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:1280px;gap:10px;font-size:11px;color:#a8a28e;flex-wrap:wrap}
-  .pill{border:1px solid #524e3d;background:#161814;padding:2px 8px;color:#d6cfba}
-  button{background:#23271e;color:#e8c66c;border:1px solid #888062;padding:3px 10px;font:inherit;cursor:pointer;letter-spacing:.5px}
-  button:hover{background:#343a2c;color:#fff2bd}
-  #stage:fullscreen{max-width:none;max-height:none;border:none}
+  html,body{width:100%;height:100%;overflow:hidden;background:#0c0e0b;color:#eae4d0;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;user-select:none}
+  #gl{position:fixed;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+
+  /* ===== CS 1.6 / GOLDSRC CRISP NATIVE-DPI HUD ===== */
+  #hud{position:fixed;inset:0;pointer-events:none;display:none}
+  #vignette{position:fixed;inset:0;pointer-events:none;transition:box-shadow .08s}
+
+  /* Top-Left Circular Green CS 1.6 Tactical Radar */
+  #radar-wrap{position:fixed;top:14px;left:14px;width:136px;height:136px;border-radius:50%;overflow:hidden;border:2px solid rgba(110,235,110,.65);box-shadow:0 0 18px rgba(0,0,0,.65),inset 0 0 18px rgba(0,40,0,.85);background:rgba(8,42,14,.62)}
+  #radar{width:100%;height:100%;display:block}
+
+  /* Top-Center Objective Strip & Force Counts */
+  #top-bar{position:fixed;top:12px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:14px;background:rgba(12,14,11,.68);backdrop-filter:blur(6px);border:1px solid rgba(212,186,106,.35);padding:6px 14px;border-radius:4px}
+  .force{font-size:13px;font-weight:700;letter-spacing:.6px;font-variant-numeric:tabular-nums}
+  .f-fr{color:#7ee67e} .f-en{color:#f06a5c}
+  .objs{display:flex;gap:8px}
+  .obj{width:76px;background:rgba(24,26,22,.85);border:1px solid rgba(255,255,255,.22);border-radius:3px;padding:3px 6px;text-align:center}
+  .obj.fr{border-color:#6ed86e} .obj.en{border-color:#e86458}
+  .obj-lbl{font-size:10px;font-weight:700;letter-spacing:.7px;color:#eee8d4}
+  .obj-bar{height:3px;background:rgba(255,255,255,.14);margin-top:3px;border-radius:2px;overflow:hidden}
+  .obj-fill{height:100%;background:#e8c45e;transition:width .12s}
+  #clock{font-size:12px;color:#e8c45e;font-weight:700;font-variant-numeric:tabular-nums;min-width:40px;text-align:center}
+
+  /* Top-Right Killfeed & FPS */
+  #fps-tag{position:fixed;top:14px;right:16px;font-size:12px;font-weight:700;color:#7ee67e;text-shadow:0 1px 4px #000;font-variant-numeric:tabular-nums;display:none}
+  #feed{position:fixed;top:36px;right:16px;display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+  .feed-item{background:rgba(12,14,11,.62);border-right:2px solid #e8c45e;padding:3px 9px;font-size:12px;font-weight:600;color:#f0ead6;text-shadow:0 1px 2px #000;border-radius:2px}
+
+  /* Center Banner, CS 1.6 Dynamic Green Crosshair & Popups */
+  #banner{position:fixed;top:72px;left:50%;transform:translateX(-50%);background:rgba(14,16,12,.78);border:1px solid #e8c45e;color:#f7dfa0;padding:6px 20px;font-size:13px;font-weight:700;letter-spacing:1.4px;border-radius:3px;display:none}
+  #xhair{position:fixed;left:50%;top:50%;pointer-events:none}
+  .xh{position:absolute;background:rgba(72,255,96,.92);box-shadow:0 0 2px rgba(0,0,0,.95)}
+  #xh-t{width:2px;height:9px;left:-1px}
+  #xh-b{width:2px;height:9px;left:-1px}
+  #xh-l{height:2px;width:9px;top:-1px}
+  #xh-r{height:2px;width:9px;top:-1px}
+  #hit-x{position:fixed;left:50%;top:50%;width:22px;height:22px;transform:translate(-50%,-50%);pointer-events:none;display:none}
+  #dmg-arc{position:fixed;left:50%;top:50%;width:120px;height:120px;margin:-60px 0 0 -60px;pointer-events:none;display:none}
+  #popups{position:fixed;left:50%;top:calc(50% + 28px);transform:translateX(-50%);text-align:center;display:flex;flex-direction:column;gap:3px}
+  #kill-pop{font-size:14px;font-weight:800;color:#ffca54;text-shadow:0 1px 6px #000;letter-spacing:.9px}
+  #score-pop{font-size:12px;font-weight:700;color:#8ef08e;text-shadow:0 1px 4px #000;letter-spacing:.6px}
+  #gren-warn{display:none;margin-top:6px;background:rgba(175,24,18,.88);border:1px solid #ffd15c;color:#fff0a8;padding:3px 12px;font-size:12px;font-weight:800;letter-spacing:1px;border-radius:3px}
+
+  /* Bottom CS 1.6 Translucent Amber-Gold HUD (Health / Stamina / Ammo / Weapons) */
+  .cs-num{font-size:34px;font-weight:800;color:#ffbe3b;text-shadow:0 0 12px rgba(255,175,40,.45),0 2px 4px rgba(0,0,0,.9);font-variant-numeric:tabular-nums;line-height:1}
+  .cs-lbl{font-size:10px;font-weight:700;letter-spacing:1.1px;color:rgba(255,216,130,.75);text-transform:uppercase}
+  #hud-bl{position:fixed;bottom:16px;left:18px;display:flex;align-items:flex-end;gap:20px;background:rgba(10,12,9,.45);backdrop-filter:blur(4px);padding:8px 16px;border-radius:5px;border:1px solid rgba(255,190,60,.22)}
+  .stat-col{display:flex;flex-direction:column;gap:2px}
+  #hp-num.low{color:#ff5044;text-shadow:0 0 14px rgba(255,60,40,.7)}
+  #stam-bar{width:84px;height:4px;background:rgba(255,255,255,.15);border-radius:2px;overflow:hidden;margin-top:3px}
+  #stam-fill{height:100%;background:#ffbe3b}
+
+  #hud-br{position:fixed;bottom:16px;right:18px;display:flex;flex-direction:column;align-items:flex-end;gap:5px;background:rgba(10,12,9,.45);backdrop-filter:blur(4px);padding:8px 16px;border-radius:5px;border:1px solid rgba(255,190,60,.22)}
+  #weap-row{display:flex;align-items:baseline;gap:10px}
+  #ammo-res{font-size:20px;font-weight:700;color:rgba(255,204,96,.72);font-variant-numeric:tabular-nums}
+  #weap-name{font-size:12px;font-weight:700;letter-spacing:1px;color:#f5e6be}
+  #slots{display:flex;gap:5px;margin-top:2px}
+  .slot{font-size:10px;font-weight:700;padding:2px 6px;border-radius:2px;background:rgba(255,255,255,.07);color:#a8a08a;border:1px solid rgba(255,255,255,.12)}
+  .slot.active{background:rgba(255,190,60,.22);color:#ffda7a;border-color:#ffbe3b}
+
+  #lock-banner{position:fixed;bottom:84px;left:50%;transform:translateX(-50%);background:rgba(14,16,12,.86);border:1px solid #e8c45e;color:#fff0b4;padding:6px 16px;font-size:12px;font-weight:700;letter-spacing:.7px;border-radius:4px;display:none}
+
+  /* ===== SLEEK MILITARY GLASS MENUS (MAIN, PAUSE, SETTINGS, KIA, SCOREBOARD, END) ===== */
+  .overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(12,14,10,.42),rgba(6,8,6,.82));backdrop-filter:blur(3px);z-index:20}
+  .overlay.show{display:flex}
+  .panel{width:440px;max-width:94vw;background:rgba(15,18,14,.92);border:1px solid rgba(226,196,112,.45);border-radius:6px;padding:26px 28px;box-shadow:0 20px 60px rgba(0,0,0,.8)}
+  .title{font-size:28px;font-weight:900;letter-spacing:2.4px;color:#f2ce6b;text-align:center;text-shadow:0 2px 14px rgba(242,206,107,.25)}
+  .sub{font-size:11px;font-weight:700;letter-spacing:2px;color:#b8b09a;text-align:center;margin:4px 0 20px}
+  .btn-col{display:flex;flex-direction:column;gap:9px}
+  .btn{background:linear-gradient(180deg,rgba(46,52,40,.9),rgba(28,32,24,.95));border:1px solid rgba(212,188,116,.4);color:#f2ecd8;padding:11px 16px;font-size:13px;font-weight:700;letter-spacing:1.2px;border-radius:4px;cursor:pointer;transition:all .12s;text-align:center}
+  .btn:hover{background:linear-gradient(180deg,rgba(78,86,58,.95),rgba(48,54,36,.98));border-color:#f2ce6b;color:#fff6cf;transform:translateY(-1px)}
+  .btn.primary{background:linear-gradient(180deg,#b88c2c,#846118);border-color:#ffd978;color:#fffbe8}
+  .btn.primary:hover{background:linear-gradient(180deg,#d1a23a,#997220)}
+  .side-row{display:flex;gap:8px;margin-bottom:14px}
+  .side-btn{flex:1;padding:8px;font-size:11px;font-weight:700;letter-spacing:.8px;background:rgba(28,32,26,.85);border:1px solid rgba(255,255,255,.18);color:#c2baa6;border-radius:4px;cursor:pointer}
+  .side-btn.sel{border-color:#f2ce6b;color:#ffebb0;background:rgba(130,104,36,.32)}
+  .meta-foot{margin-top:16px;padding-top:12px;border-top:1px solid rgba(255,255,255,.1);font-size:11px;color:#9c9684;text-align:center;line-height:1.6}
+
+  /* Settings Sliders */
+  .set-row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:10px 0;font-size:12px;font-weight:600;color:#dfd8c4}
+  .set-row input[type=range]{width:170px;accent-color:#e8c45e;cursor:pointer}
+  .set-val{min-width:48px;text-align:right;color:#f2ce6b;font-variant-numeric:tabular-nums;font-weight:700}
+
+  /* Tab Scoreboard */
+  #scoreboard{position:fixed;inset:0;display:none;align-items:center;justify-content:center;pointer-events:none;z-index:15}
+  #scoreboard.show{display:flex}
+  .sb-box{width:540px;max-width:94vw;background:rgba(12,15,11,.90);backdrop-filter:blur(8px);border:1px solid rgba(232,196,94,.55);border-radius:6px;padding:18px 22px;box-shadow:0 16px 50px rgba(0,0,0,.8)}
+  .sb-grid{display:grid;grid-template-columns:1.6fr repeat(4,1fr);gap:6px;font-size:12px;margin-top:10px;padding-top:8px;border-top:1px solid rgba(255,255,255,.12)}
+  .sb-hdr{color:#e8c45e;font-weight:700;font-size:10px;letter-spacing:.9px}
+
+  /* KIA Spawn Panel */
+  #kia-overlay{background:radial-gradient(ellipse at center,rgba(70,10,8,.42),rgba(16,4,4,.86))}
+  .sp-btn{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;background:rgba(32,24,22,.85);border:1px solid rgba(255,255,255,.16);color:#ddd5c0;border-radius:4px;font-size:12px;font-weight:700;cursor:pointer}
+  .sp-btn.sel{border-color:#f2ce6b;background:rgba(120,86,28,.35);color:#fff2bd}
+  .sp-btn.locked{opacity:.42;cursor:not-allowed}
+
+  #loading{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#0c0e0b;z-index:50;gap:10px}
 </style>
 </head>
 <body>
-<div id="wrap">
-  <div id="stage">
-    <canvas id="screen" width="800" height="450"></canvas>
-    <div id="lock-hint">CLICK CANVAS TO LOCK MOUSE &amp; ENABLE AIMING (ESC TO PAUSE)</div>
-    <div id="loading">
-      <div style="font-size:18px;font-weight:700">PROJECT FRONTLINE — WARSAW 1939</div>
-      <div id="status" style="font-size:11px;color:#b8b29c">LOADING ULTRA-COMPACT WASM ENGINE...</div>
+<canvas id="gl"></canvas>
+<div id="vignette"></div>
+
+<!-- CRISP CS 1.6 NATIVE-DPI HUD -->
+<div id="hud">
+  <div id="radar-wrap"><canvas id="radar" width="272" height="272"></canvas></div>
+
+  <div id="top-bar">
+    <div class="force" id="f-atk">GER 40+80</div>
+    <div class="objs">
+      <div class="obj" id="obj0"><div class="obj-lbl">I RAIL</div><div class="obj-bar"><div class="obj-fill" id="of0"></div></div></div>
+      <div class="obj" id="obj1"><div class="obj-lbl">II MARKET</div><div class="obj-bar"><div class="obj-fill" id="of1"></div></div></div>
+      <div class="obj" id="obj2"><div class="obj-lbl">III PALACE</div><div class="obj-bar"><div class="obj-fill" id="of2"></div></div></div>
+    </div>
+    <div id="clock">00:00</div>
+    <div class="force" id="f-def">POL 40+70</div>
+  </div>
+
+  <div id="fps-tag">0 FPS</div>
+  <div id="feed"></div>
+  <div id="banner"></div>
+
+  <div id="xhair">
+    <div class="xh" id="xh-t"></div><div class="xh" id="xh-b"></div>
+    <div class="xh" id="xh-l"></div><div class="xh" id="xh-r"></div>
+  </div>
+  <svg id="hit-x" viewBox="0 0 24 24"><path id="hit-path" d="M4 4 L9 9 M20 4 L15 9 M4 20 L9 15 M20 20 L15 15" stroke="#ffd24c" stroke-width="2.4" stroke-linecap="round"/></svg>
+  <svg id="dmg-arc" viewBox="0 0 120 120"><path d="M 38 14 A 48 48 0 0 1 82 14" fill="none" stroke="#ff382e" stroke-width="6" stroke-linecap="round"/></svg>
+
+  <div id="popups">
+    <div id="kill-pop"></div>
+    <div id="score-pop"></div>
+    <div id="gren-warn">! LIVE GRENADE NEARBY !</div>
+  </div>
+
+  <div id="hud-bl">
+    <div class="stat-col">
+      <span class="cs-lbl">HEALTH</span>
+      <span class="cs-num" id="hp-num">100</span>
+    </div>
+    <div class="stat-col">
+      <span class="cs-lbl" id="stance-lbl">STAND</span>
+      <div id="stam-bar"><div id="stam-fill" style="width:100%"></div></div>
+      <span class="cs-lbl" style="margin-top:4px;color:#e8c45e" id="score-mini">SCORE 0 · KILLS 0</span>
     </div>
   </div>
-  <div id="bar">
-    <div><span class="pill">WASD</span> Move &nbsp;<span class="pill">SHIFT</span> Crouch &nbsp;<span class="pill">CTRL</span> Sprint &nbsp;<span class="pill">SPACE</span> Jump &nbsp;<span class="pill">1-4</span> Rifle/SMG/Pistol/Minigun &nbsp;<span class="pill">LMB/RMB</span> Fire/Aim &nbsp;<span class="pill">R</span> Reload &nbsp;<span class="pill">G</span> Grenade &nbsp;<span class="pill">T</span> Knife &nbsp;<span class="pill">TAB</span> Scores &nbsp;<span class="pill">ESC</span> Pause/Settings</div>
-    <div style="display:flex;gap:6px;align-items:center">
-      <span class="pill" id="meta">WASM · 100% C11</span>
-      <button id="fs-btn" type="button">FULLSCREEN</button>
+
+  <div id="hud-br">
+    <div id="weap-name">KARABINER 98K</div>
+    <div id="weap-row">
+      <span class="cs-num" id="ammo-mag">5</span>
+      <span id="ammo-res">/ 55</span>
+      <span class="cs-lbl" style="margin-left:8px;color:#8ee68e" id="gren-cnt">G: 3</span>
+    </div>
+    <div id="slots">
+      <span class="slot active" id="sl0">1 RIFLE</span>
+      <span class="slot" id="sl1">2 SMG</span>
+      <span class="slot" id="sl2">3 PISTOL</span>
+      <span class="slot" id="sl3">4 MINIGUN</span>
+    </div>
+  </div>
+
+  <div id="lock-banner">CLICK ANYWHERE TO LOCK MOUSE &amp; AIM &nbsp;·&nbsp; ESC TO PAUSE</div>
+</div>
+
+<!-- TAB SCOREBOARD -->
+<div id="scoreboard">
+  <div class="sb-box">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <span style="font-size:15px;font-weight:800;letter-spacing:1.4px;color:#f2ce6b">WARSAW 1939 — TACTICAL BATTLE REPORT</span>
+      <span id="sb-time" style="font-size:12px;font-weight:700;color:#b8b09a">00:00</span>
+    </div>
+    <div style="display:flex;gap:18px;margin-top:10px;font-size:13px;font-weight:700;color:#fff4d0">
+      <span>SCORE: <b id="sb-score" style="color:#f2ce6b">0</b></span>
+      <span>KILLS: <b id="sb-kills">0</b></span>
+      <span>HEADSHOTS: <b id="sb-hs">0</b></span>
+      <span>DEATHS: <b id="sb-deaths">0</b></span>
+      <span>ACC: <b id="sb-acc">0%</b></span>
+    </div>
+    <div class="sb-grid">
+      <div class="sb-hdr">FORCE</div><div class="sb-hdr">ACTIVE</div><div class="sb-hdr">RESERVE</div><div class="sb-hdr">CASUALTIES</div><div class="sb-hdr">ORG</div>
+      <div class="f-fr" style="font-weight:700">ATTACKER (GER)</div><div id="sb-aa">0</div><div id="sb-ar">0</div><div id="sb-ac">0</div><div id="sb-ao">0%</div>
+      <div class="f-en" style="font-weight:700">DEFENDER (POL)</div><div id="sb-da">0</div><div id="sb-dr">0</div><div id="sb-dc">0</div><div id="sb-do">0%</div>
     </div>
   </div>
 </div>
 
-<script>
-(() => {
-  const canvas = document.getElementById('screen');
-  const stage  = document.getElementById('stage');
-  const ctx    = canvas.getContext('2d', { alpha: false });
-  const hint   = document.getElementById('lock-hint');
-  const loading = document.getElementById('loading');
-  const statusEl = document.getElementById('status');
-  const metaEl = document.getElementById('meta');
+<!-- MAIN MENU -->
+<div class="overlay show" id="menu-main">
+  <div class="panel">
+    <div class="title">PROJECT FRONTLINE</div>
+    <div class="sub">WARSAW · SEPTEMBER 1939 · GOLDSRC WEBGL2 ENGINE</div>
+    <div class="side-row">
+      <button class="side-btn sel" id="side-atk" type="button">PLAY ATTACKER (GER)</button>
+      <button class="side-btn" id="side-def" type="button">PLAY DEFENDER (POL)</button>
+    </div>
+    <div class="btn-col">
+      <button class="btn primary" id="btn-play" type="button">BEGIN BATTLE</button>
+      <button class="btn" id="btn-settings-main" type="button">SETTINGS</button>
+      <button class="btn" id="btn-fs-main" type="button">FULLSCREEN</button>
+    </div>
+    <div class="meta-foot">
+      <b>WASD</b> Move · <b>SHIFT</b> Crouch · <b>CTRL</b> Sprint · <b>SPACE</b> Jump<br>
+      <b>1–4</b> Rifle / SMG / Pistol / <b>6-Barrel Minigun</b> · <b>G</b> Grenade · <b>T</b> Knife · <b>E</b> Resupply · <b>TAB</b> Scores<br>
+      <span id="pkg-badge" style="color:#e8c45e">ULTRA-COMPACT C11 WASM + WEBGL2 + 44S ROCK BGM</span>
+    </div>
+  </div>
+</div>
 
-  /* Exact KeyCode enum matching src/platform/platform.h */
-  const KEY_MAP = {
-    KeyW: 0, KeyA: 1, KeyS: 2, KeyD: 3, KeyR: 4, KeyE: 5, KeyF: 6, KeyG: 7,
-    KeyQ: 8, KeyV: 9, KeyX: 10, KeyT: 11,
-    ShiftLeft: 12, ShiftRight: 12,
-    ControlLeft: 13, ControlRight: 13,
-    KeyC: 14, Space: 15,
-    Digit1: 16, Digit2: 17, Digit3: 18, Digit4: 19, Digit5: 20,
-    Escape: 21, Enter: 22,
-    ArrowUp: 23, ArrowDown: 24, ArrowLeft: 25, ArrowRight: 26,
-    Tab: 27, KeyM: 28, F11: 29, F12: 30
+<!-- PAUSE MENU -->
+<div class="overlay" id="menu-pause">
+  <div class="panel">
+    <div class="title" style="font-size:22px">BATTLE PAUSED</div>
+    <div class="sub">WARSAW — SEPTEMBER 1939</div>
+    <div class="btn-col">
+      <button class="btn primary" id="btn-resume" type="button">RESUME BATTLE</button>
+      <button class="btn" id="btn-restart" type="button">RESTART BATTLE</button>
+      <button class="btn" id="btn-settings-pause" type="button">SETTINGS</button>
+      <button class="btn" id="btn-fs-pause" type="button">TOGGLE FULLSCREEN</button>
+      <button class="btn" id="btn-exit" type="button">RETURN TO MAIN MENU</button>
+    </div>
+  </div>
+</div>
+
+<!-- SETTINGS MENU (LIVE SLIDERS) -->
+<div class="overlay" id="menu-settings">
+  <div class="panel">
+    <div class="title" style="font-size:22px">SETTINGS</div>
+    <div class="sub">LIVE AUDIO, CAMERA &amp; GRAPHICS CONTROLS</div>
+    <div class="set-row"><span>Mouse Sensitivity</span><input id="s-sens" type="range" min="0.25" max="3.0" step="0.05" value="1.0"><span class="set-val" id="v-sens">1.00</span></div>
+    <div class="set-row"><span>Field of View (FOV)</span><input id="s-fov" type="range" min="60" max="110" step="2" value="78"><span class="set-val" id="v-fov">78°</span></div>
+    <div class="set-row"><span>SFX Volume</span><input id="s-sfx" type="range" min="0" max="100" step="5" value="50"><span class="set-val" id="v-sfx">50%</span></div>
+    <div class="set-row"><span>BG Music Volume</span><input id="s-bgm" type="range" min="0" max="100" step="5" value="50"><span class="set-val" id="v-bgm">50%</span></div>
+    <div class="set-row"><span>Invert Mouse Y</span><input id="s-inv" type="checkbox"><span class="set-val" id="v-inv">OFF</span></div>
+    <div class="set-row"><span>Retina HiDPI MSAA</span><input id="s-dpi" type="checkbox" checked><span class="set-val" id="v-dpi">ULTRA</span></div>
+    <div class="set-row"><span>Show FPS Counter</span><input id="s-fps" type="checkbox"><span class="set-val" id="v-fps">OFF</span></div>
+    <div class="btn-col" style="margin-top:16px">
+      <button class="btn primary" id="btn-set-back" type="button">DONE</button>
+    </div>
+  </div>
+</div>
+
+<!-- KIA 4-SLOT DEPLOYMENT OVERLAY -->
+<div class="overlay" id="kia-overlay">
+  <div class="panel" style="border-color:rgba(240,90,76,.65)">
+    <div class="title" style="font-size:24px;color:#ff6052">KILLED IN ACTION</div>
+    <div class="sub" id="kia-sub">SELECT DEPLOYMENT POINT [1–4]</div>
+    <div class="btn-col" id="kia-spawns">
+      <button class="sp-btn sel" data-sp="0" type="button"><span>[1] FORWARD HQ</span><span class="sp-st">READY</span></button>
+      <button class="sp-btn" data-sp="1" type="button"><span>[2] TRANSPORT DEPOT</span><span class="sp-st">LOCKED</span></button>
+      <button class="sp-btn" data-sp="2" type="button"><span>[3] CENTRAL MARKET SQUARE</span><span class="sp-st">LOCKED</span></button>
+      <button class="sp-btn" data-sp="3" type="button"><span>[4] FORWARD COMBAT SQUAD</span><span class="sp-st">READY</span></button>
+    </div>
+    <div class="btn-col" style="margin-top:14px">
+      <button class="btn primary" id="btn-deploy" type="button">DEPLOY REINFORCEMENT [SPACE / R]</button>
+    </div>
+  </div>
+</div>
+
+<!-- VICTORY / DEFEAT OVERLAY -->
+<div class="overlay" id="menu-end">
+  <div class="panel">
+    <div class="title" id="end-title">VICTORY IN WARSAW</div>
+    <div class="sub" id="end-sub">BATTLE COMPLETE</div>
+    <div id="end-stats" style="font-size:13px;line-height:1.9;color:#e6dfc8;margin-bottom:18px;text-align:center"></div>
+    <div class="btn-col">
+      <button class="btn primary" id="btn-end-restart" type="button">PLAY AGAIN</button>
+      <button class="btn" id="btn-end-menu" type="button">MAIN MENU</button>
+    </div>
+  </div>
+</div>
+
+<div id="loading">
+  <div class="title" style="font-size:24px">PROJECT FRONTLINE</div>
+  <div id="load-msg" style="font-size:12px;color:#b8b09a;letter-spacing:1.2px">INITIALIZING ULTRA-COMPACT C11 WASM + WEBGL2 ENGINE...</div>
+</div>
+
+<script type="module">
+import { WebGLRenderer } from './engine/renderer.js';
+
+const glCanvas = document.getElementById('gl');
+const radarCv  = document.getElementById('radar');
+const radarCtx = radarCv.getContext('2d');
+const $ = (id) => document.getElementById(id);
+
+const KEY_MAP = {
+  KeyW:0, KeyA:1, KeyS:2, KeyD:3, KeyR:4, KeyE:5, KeyF:6, KeyG:7,
+  KeyQ:8, KeyV:9, KeyX:10, KeyT:11, ShiftLeft:12, ShiftRight:12,
+  ControlLeft:13, ControlRight:13, KeyC:14, Space:15,
+  Digit1:16, Digit2:17, Digit3:18, Digit4:19, Digit5:20,
+  Escape:21, Enter:22, ArrowUp:23, ArrowDown:24, ArrowLeft:25, ArrowRight:26,
+  Tab:27, KeyM:28, F11:29, F12:30
+};
+
+let wasm = null, renderer = null, audioCtx = null;
+let selectedSide = 0, settingsReturn = 0, wasLocked = false, lastT = performance.now();
+let fpsSmooth = 60, uiFrames = 0;
+
+function makeWasiImports(getMem) {
+  const view = () => new DataView(getMem().buffer);
+  const u8   = () => new Uint8Array(getMem().buffer);
+  return {
+    wasi_snapshot_preview1: {
+      fd_close: () => 0, fd_fdstat_get: () => 8, fd_fdstat_set_flags: () => 0,
+      fd_prestat_get: () => 8, fd_prestat_dir_name: () => 8, fd_read: () => 8, fd_seek: () => 8,
+      fd_write: (fd, iovs, len, nw) => {
+        let tot = 0; const dv = view();
+        for (let i = 0; i < len; i++) tot += dv.getUint32(iovs + i * 8 + 4, true);
+        dv.setUint32(nw, tot, true); return 0;
+      },
+      path_open: () => 44, proc_exit: () => {},
+      random_get: (b, l) => { crypto.getRandomValues(u8().subarray(b, b + l)); return 0; }
+    }
   };
+}
 
-  let wasm = null;
-  let audioCtx = null;
-  let audioStarted = false;
-  let wantLock = false;
-  let wasLocked = false;
-  let lastT = performance.now();
-
-  /* Minimal zero-bloat WASI Preview 1 shim (11 imports, ~15 lines) */
-  function makeWasiImports(getMem) {
-    const view = () => new DataView(getMem().buffer);
-    const u8   = () => new Uint8Array(getMem().buffer);
-    return {
-      wasi_snapshot_preview1: {
-        fd_close: () => 0,
-        fd_fdstat_get: () => 8,
-        fd_fdstat_set_flags: () => 0,
-        fd_prestat_get: () => 8,       /* EBADF: no preopened dirs */
-        fd_prestat_dir_name: () => 8,
-        fd_read: () => 8,
-        fd_seek: () => 8,
-        fd_write: (fd, iovs, iovsLen, nwritten) => {
-          let total = 0;
-          const dv = view();
-          for (let i = 0; i < iovsLen; i++) total += dv.getUint32(iovs + i * 8 + 4, true);
-          dv.setUint32(nwritten, total, true);
-          return 0;
-        },
-        path_open: () => 44,           /* ENOENT */
-        proc_exit: () => {},
-        random_get: (buf, len) => {
-          crypto.getRandomValues(u8().subarray(buf, buf + len));
-          return 0;
+function startAudio() {
+  if (!wasm) return;
+  if (!audioCtx) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = new AC();
+    const step = 22050 / audioCtx.sampleRate;
+    let frac = 0, pL = 0, pR = 0, cL = 0, cR = 0;
+    const node = audioCtx.createScriptProcessor(1024, 0, 2);
+    node.onaudioprocess = (ev) => {
+      const oL = ev.outputBuffer.getChannelData(0), oR = ev.outputBuffer.getChannelData(1);
+      const n = oL.length, need = Math.min(2048, Math.ceil(n * step) + 4);
+      const ptr = wasm.web_audio_mix(need);
+      const pcm = new Int16Array(wasm.memory.buffer, ptr, need * 2);
+      let idx = 0;
+      for (let i = 0; i < n; i++) {
+        frac += step;
+        while (frac >= 1.0 && idx < need) {
+          frac -= 1.0; pL = cL; pR = cR;
+          cL = pcm[idx * 2] * (1 / 32768);
+          cR = pcm[idx * 2 + 1] * (1 / 32768);
+          idx++;
         }
+        oL[i] = pL + (cL - pL) * frac;
+        oR[i] = pR + (cR - pR) * frac;
       }
     };
+    node.connect(audioCtx.destination);
+  }
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function reqLock() {
+  if (document.pointerLockElement !== glCanvas && glCanvas.requestPointerLock) {
+    try { const p = glCanvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+  }
+}
+function toggleFS() {
+  if (!document.fullscreenElement) document.documentElement.requestFullscreen?.().catch(() => {});
+  else document.exitFullscreen?.().catch(() => {});
+}
+
+/* Settings synchronization */
+function applySettingsFromUI() {
+  const sens = parseFloat($('s-sens').value);
+  const fov  = parseFloat($('s-fov').value);
+  const sfx  = parseInt($('s-sfx').value, 10) / 100;
+  const bgm  = parseInt($('s-bgm').value, 10) / 100;
+  const inv  = $('s-inv').checked ? 1 : 0;
+  const dpi  = $('s-dpi').checked;
+  const fps  = $('s-fps').checked ? 1 : 0;
+  $('v-sens').textContent = sens.toFixed(2);
+  $('v-fov').textContent  = `${Math.round(fov)}°`;
+  $('v-sfx').textContent  = `${Math.round(sfx * 100)}%`;
+  $('v-bgm').textContent  = `${Math.round(bgm * 100)}%`;
+  $('v-inv').textContent  = inv ? 'ON' : 'OFF';
+  $('v-dpi').textContent  = dpi ? 'ULTRA' : 'PERF';
+  $('v-fps').textContent  = fps ? 'ON' : 'OFF';
+  if (renderer) renderer.highDpi = dpi;
+  if (wasm) wasm.web_set_settings(sens, inv, sfx, bgm, fov, fps);
+}
+for (const id of ['s-sens','s-fov','s-sfx','s-bgm','s-inv','s-dpi','s-fps']) {
+  $(id).addEventListener('input', applySettingsFromUI);
+}
+
+/* Menu button wiring */
+$('side-atk').onclick = () => { selectedSide = 0; $('side-atk').classList.add('sel'); $('side-def').classList.remove('sel'); };
+$('side-def').onclick = () => { selectedSide = 1; $('side-def').classList.add('sel'); $('side-atk').classList.remove('sel'); };
+$('btn-play').onclick = () => { startAudio(); wasm.web_start_battle(selectedSide); applySettingsFromUI(); reqLock(); };
+$('btn-resume').onclick = () => { startAudio(); wasm.web_set_screen(1); reqLock(); };
+$('btn-restart').onclick = () => { startAudio(); wasm.web_start_battle(selectedSide); applySettingsFromUI(); reqLock(); };
+$('btn-exit').onclick = () => { wasm.web_set_screen(0); };
+$('btn-settings-main').onclick = () => { settingsReturn = 0; wasm.web_set_screen(3); };
+$('btn-settings-pause').onclick = () => { settingsReturn = 2; wasm.web_set_screen(3); };
+$('btn-set-back').onclick = () => { wasm.web_set_screen(settingsReturn); };
+$('btn-fs-main').onclick = toggleFS;
+$('btn-fs-pause').onclick = toggleFS;
+$('btn-end-restart').onclick = () => { startAudio(); wasm.web_start_battle(selectedSide); reqLock(); };
+$('btn-end-menu').onclick = () => { wasm.web_set_screen(0); };
+$('btn-deploy').onclick = () => { startAudio(); wasm.web_key(4, 1); setTimeout(() => wasm.web_key(4, 0), 50); reqLock(); };
+document.querySelectorAll('.sp-btn').forEach(btn => {
+  btn.onclick = () => {
+    if (btn.classList.contains('locked')) return;
+    wasm.web_select_spawn(parseInt(btn.dataset.sp, 10));
+  };
+});
+
+/* Input bindings */
+window.addEventListener('keydown', (e) => {
+  if (!wasm) return;
+  startAudio();
+  const k = KEY_MAP[e.code];
+  if (k !== undefined) {
+    if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
+    wasm.web_key(k, 1);
+  }
+});
+window.addEventListener('keyup', (e) => {
+  if (!wasm) return;
+  const k = KEY_MAP[e.code];
+  if (k !== undefined) wasm.web_key(k, 0);
+});
+glCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+glCanvas.addEventListener('mousedown', (e) => {
+  if (!wasm) return;
+  e.preventDefault();
+  startAudio();
+  if (document.pointerLockElement !== glCanvas) {
+    const si = new Int32Array(wasm.memory.buffer, wasm.web_get_state_i32(), 32);
+    if (si[0] === 1 && si[1] === 1) reqLock();
+    return;
+  }
+  wasm.web_mouse_btn(e.button, 1);
+});
+window.addEventListener('mouseup', (e) => { if (wasm) wasm.web_mouse_btn(e.button, 0); });
+window.addEventListener('mousemove', (e) => {
+  if (!wasm || document.pointerLockElement !== glCanvas) return;
+  const dx = Math.max(-180, Math.min(180, e.movementX || 0));
+  const dy = Math.max(-180, Math.min(180, e.movementY || 0));
+  wasm.web_mouse_move(dx, dy);
+});
+document.addEventListener('pointerlockchange', () => {
+  const locked = (document.pointerLockElement === glCanvas);
+  if (wasLocked && !locked && wasm) {
+    const si = new Int32Array(wasm.memory.buffer, wasm.web_get_state_i32(), 32);
+    if (si[0] === 1 && si[1] === 1) wasm.web_focus_lost();
+  }
+  wasLocked = locked;
+});
+
+/* Crisp CS 1.6 Circular Green Radar Renderer */
+function drawRadar(sf, si, npcsF, npcN) {
+  const ctx = radarCtx, W = radarCv.width, C = W * 0.5, R = C - 4;
+  ctx.clearRect(0, 0, W, W);
+
+  /* Classic translucent dark-emerald CS 1.6 radar rings + crosshairs */
+  ctx.strokeStyle = 'rgba(95,235,105,0.28)';
+  ctx.lineWidth = 1.5;
+  for (const frac of [0.33, 0.66, 0.98]) {
+    ctx.beginPath(); ctx.arc(C, C, R * frac, 0, Math.PI * 2); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.moveTo(C, 4); ctx.lineTo(C, W - 4); ctx.moveTo(4, C); ctx.lineTo(W - 4, C); ctx.stroke();
+
+  /* Player forward FOV wedge pointing UP */
+  ctx.fillStyle = 'rgba(130,255,140,0.14)';
+  ctx.beginPath(); ctx.moveTo(C, C);
+  ctx.arc(C, C, R, -Math.PI * 0.5 - 0.62, -Math.PI * 0.5 + 0.62);
+  ctx.closePath(); ctx.fill();
+
+  const px = sf[40], py = sf[41], yaw = sf[3];
+  const pSide = si[27];
+  const scale = R / 28.0; /* 28-tile radar radius */
+  const cy = Math.cos(yaw), sy = Math.sin(yaw);
+
+  const toRadar = (wx, wy) => {
+    const dx = wx - px, dy = wy - py;
+    /* Forward along yaw -> radar -Y (up); Right (-sy, cy) -> radar +X */
+    const fwd = dx * cy + dy * sy;
+    const rgt = dx * (-sy) + dy * cy;
+    let rx = rgt * scale, ry = -fwd * scale;
+    const d = Math.hypot(rx, ry);
+    if (d > R - 6) { rx *= (R - 6) / d; ry *= (R - 6) / d; }
+    return [C + rx, C + ry];
+  };
+
+  /* Objectives (gold/green/red diamonds) */
+  for (let o = 0; o < 3; o++) {
+    const [rx, ry] = toRadar(sf[30 + o * 3], sf[30 + o * 3 + 1]);
+    const own = si[24 + o];
+    ctx.fillStyle = (own === pSide) ? '#72ff7c' : '#ff584a';
+    ctx.beginPath(); ctx.moveTo(rx, ry - 6); ctx.lineTo(rx + 6, ry); ctx.lineTo(rx, ry + 6); ctx.lineTo(rx - 6, ry); ctx.closePath(); ctx.fill();
   }
 
-  /* Pitch-perfect Web Audio mixer streaming directly from WASM audio_mix() at 22050 Hz */
-  function startAudio() {
-    if (!wasm) return;
-    if (!audioCtx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      audioCtx = new AC();
-      const hwRate = audioCtx.sampleRate;
-      const srcRate = 22050;
-      const step = srcRate / hwRate;
-      let frac = 0, prevL = 0, prevR = 0, curL = 0, curR = 0;
-      let srcIdx = 0, srcLen = 0, pcmPtr = 0;
-
-      const node = audioCtx.createScriptProcessor(1024, 0, 2);
-      node.onaudioprocess = (ev) => {
-        const outL = ev.outputBuffer.getChannelData(0);
-        const outR = ev.outputBuffer.getChannelData(1);
-        const n = outL.length;
-        const need = Math.ceil(n * step) + 4;
-        pcmPtr = wasm.web_audio_mix(Math.min(need, 2048));
-        const pcm = new Int16Array(wasm.memory.buffer, pcmPtr, Math.min(need, 2048) * 2);
-        srcIdx = 0;
-        srcLen = pcm.length >> 1;
-        for (let i = 0; i < n; i++) {
-          frac += step;
-          while (frac >= 1.0 && srcIdx < srcLen) {
-            frac -= 1.0;
-            prevL = curL; prevR = curR;
-            curL = pcm[srcIdx * 2]     * (1 / 32768);
-            curR = pcm[srcIdx * 2 + 1] * (1 / 32768);
-            srcIdx++;
-          }
-          outL[i] = prevL + (curL - prevL) * frac;
-          outR[i] = prevR + (curR - prevR) * frac;
-        }
-      };
-      node.connect(audioCtx.destination);
-      audioStarted = true;
-    }
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+  /* NPCs: all friendlies + nearby/firing hostiles */
+  for (let i = 0; i < npcN; i++) {
+    const o = i * 10;
+    const pose = npcsF[o + 4] | 0;
+    if (pose === 5) continue;
+    const side = npcsF[o + 3] | 0, flashT = npcsF[o + 6];
+    const isFr = (side === pSide);
+    if (!isFr && flashT <= 0 && Math.hypot(npcsF[o] - px, npcsF[o + 1] - py) > 14) continue;
+    const [rx, ry] = toRadar(npcsF[o], npcsF[o + 1]);
+    ctx.fillStyle = isFr ? '#8cff94' : '#ff4b3e';
+    ctx.beginPath(); ctx.arc(rx, ry, isFr ? 3.5 : 4.2, 0, Math.PI * 2); ctx.fill();
   }
 
-  function requestLock() {
-    if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
-      try {
-        const p = canvas.requestPointerLock();
-        if (p && p.catch) p.catch(() => {});
-      } catch (_) {}
+  /* Player center pip */
+  ctx.fillStyle = '#fff5b0';
+  ctx.beginPath(); ctx.arc(C, C, 4.5, 0, Math.PI * 2); ctx.fill();
+}
+
+const td = new TextDecoder();
+function readTexts() {
+  const ptr = wasm.web_get_text_buf();
+  const bytes = new Uint8Array(wasm.memory.buffer, ptr, 1024);
+  let end = bytes.indexOf(0);
+  if (end < 0) end = 1024;
+  return td.decode(bytes.subarray(0, end)).split('\n');
+}
+
+function updateUI(sf, si, npcsF, npcN) {
+  const scr = si[0], alive = si[1] === 1, pSide = si[27];
+
+  $('hud').style.display = (scr === 1) ? 'block' : 'none';
+  $('menu-main').classList.toggle('show', scr === 0);
+  $('menu-pause').classList.toggle('show', scr === 2);
+  $('menu-settings').classList.toggle('show', scr === 3);
+  $('kia-overlay').classList.toggle('show', scr === 1 && !alive);
+  $('menu-end').classList.toggle('show', scr === 4 || scr === 5);
+  $('scoreboard').classList.toggle('show', scr === 1 && si[31] === 1);
+
+  if (scr !== 1) {
+    if (document.pointerLockElement === glCanvas && document.exitPointerLock) document.exitPointerLock();
+    if (scr === 4 || scr === 5) {
+      const win = (scr === 4);
+      $('end-title').textContent = win ? 'VICTORY IN WARSAW' : 'DEFEAT IN WARSAW';
+      $('end-title').style.color = win ? '#86f086' : '#ff6052';
+      const acc = si[15] > 0 ? Math.round(si[16] * 100 / si[15]) : 0;
+      const m = Math.floor(sf[25] / 60), s = Math.floor(sf[25] % 60);
+      $('end-stats').innerHTML =
+        `Duration: <b>${m}m ${String(s).padStart(2,'0')}s</b> &nbsp;·&nbsp; Score: <b style="color:#f2ce6b">${si[17]}</b><br>` +
+        `Your Kills: <b>${si[12]}</b> (${si[13]} Headshots · ${acc}% Accuracy)<br>` +
+        `Attacker Losses: <b>${si[20]}</b> (Org ${Math.round(sf[26])}%) &nbsp;·&nbsp; Defender Losses: <b>${si[23]}</b> (Org ${Math.round(sf[27])}%)`;
     }
+    return;
   }
 
-  function toggleFullscreen() {
-    if (!document.fullscreenElement) stage.requestFullscreen?.().catch(() => {});
-    else document.exitFullscreen?.().catch(() => {});
-  }
-  document.getElementById('fs-btn').addEventListener('click', toggleFullscreen);
+  if (!alive && document.pointerLockElement === glCanvas && document.exitPointerLock) document.exitPointerLock();
+  $('lock-banner').style.display = (alive && document.pointerLockElement !== glCanvas) ? 'block' : 'none';
 
-  /* Input handlers */
-  window.addEventListener('keydown', (e) => {
-    if (!wasm) return;
-    startAudio();
-    const k = KEY_MAP[e.code];
-    if (k !== undefined) {
-      if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
-      wasm.web_key(k, 1);
-      if (e.code === 'Enter' || e.code === 'Space') {
-        const scr = wasm.web_get_screen();
-        if (scr === 0 || scr === 2) setTimeout(() => { if (wasm.web_get_screen() === 1) requestLock(); }, 30);
-      }
-    }
-  });
+  /* Top forces, clock & objectives */
+  $('f-atk').textContent = `GER ${si[18]}+${si[19]}`;
+  $('f-def').textContent = `POL ${si[21]}+${si[22]}`;
+  $('f-atk').className = 'force ' + (pSide === 0 ? 'f-fr' : 'f-en');
+  $('f-def').className = 'force ' + (pSide === 1 ? 'f-fr' : 'f-en');
+  const mins = Math.floor(sf[25] / 60), secs = Math.floor(sf[25] % 60);
+  $('clock').textContent = `${String(mins).padStart(2,'0')}:${String(secs).padStart(2,'0')}`;
 
-  window.addEventListener('keyup', (e) => {
-    if (!wasm) return;
-    const k = KEY_MAP[e.code];
-    if (k !== undefined) wasm.web_key(k, 0);
-  });
-
-  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-
-  canvas.addEventListener('mousedown', (e) => {
-    if (!wasm) return;
-    e.preventDefault();
-    startAudio();
-    const rect = canvas.getBoundingClientRect();
-    wasm.web_mouse_pos(Math.round(e.clientX - rect.left), Math.round(e.clientY - rect.top), Math.round(rect.width), Math.round(rect.height));
-    if (wantLock && document.pointerLockElement !== canvas) {
-      requestLock();
-      return;
-    }
-    wasm.web_mouse_btn(e.button, 1);
-    if (!wantLock) {
-      setTimeout(() => { if (wasm && wasm.web_get_screen() === 1) requestLock(); }, 30);
-    }
-  });
-
-  window.addEventListener('mouseup', (e) => {
-    if (!wasm) return;
-    wasm.web_mouse_btn(e.button, 0);
-  });
-
-  window.addEventListener('mousemove', (e) => {
-    if (!wasm) return;
-    if (document.pointerLockElement === canvas) {
-      /* Guard against occasional browser pointer-lock spike packets */
-      const dx = Math.max(-180, Math.min(180, e.movementX || 0));
-      const dy = Math.max(-180, Math.min(180, e.movementY || 0));
-      wasm.web_mouse_move(dx, dy);
-    } else {
-      const rect = canvas.getBoundingClientRect();
-      wasm.web_mouse_pos(Math.round(e.clientX - rect.left), Math.round(e.clientY - rect.top), Math.round(rect.width), Math.round(rect.height));
-    }
-  });
-
-  document.addEventListener('pointerlockchange', () => {
-    const locked = (document.pointerLockElement === canvas);
-    if (wasLocked && !locked && wasm && wasm.web_get_screen() === 1) {
-      /* Browser unlocked pointer via ESC -> open Pause menu cleanly */
-      wasm.web_focus_lost();
-    }
-    wasLocked = locked;
-  });
-
-  window.addEventListener('blur', () => {
-    if (wasm) wasm.web_focus_lost();
-  });
-
-  function frame(now) {
-    const dt = Math.min(0.1, Math.max(0.001, (now - lastT) * 0.001));
-    lastT = now;
-
-    const flags = wasm.web_step_and_render(dt);
-    wantLock = (flags & 1) !== 0;
-    if (flags & 2) toggleFullscreen();
-
-    if (!wantLock && document.pointerLockElement === canvas && document.exitPointerLock) {
-      document.exitPointerLock();
-    }
-    hint.style.display = (wantLock && document.pointerLockElement !== canvas) ? 'block' : 'none';
-
-    const w = wasm.web_get_fb_w();
-    const h = wasm.web_get_fb_h();
-    if (canvas.width !== w || canvas.height !== h) {
-      canvas.width = w;
-      canvas.height = h;
-    }
-    const ptr = wasm.web_get_fb_ptr();
-    const pixels = new Uint8ClampedArray(wasm.memory.buffer, ptr, w * h * 4);
-    ctx.putImageData(new ImageData(pixels, w, h), 0, 0);
-
-    requestAnimationFrame(frame);
+  for (let o = 0; o < 3; o++) {
+    const el = $('obj' + o), own = si[24 + o];
+    el.className = 'obj ' + (own === pSide ? 'fr' : 'en');
+    let norm = (sf[30 + o * 3 + 2] + 1) * 0.5;
+    if (pSide === 1) norm = 1 - norm;
+    $('of' + o).style.width = `${Math.round(norm * 100)}%`;
   }
 
-  async function boot() {
-    try {
-      const resp = await fetch('frontline.wasm');
-      if (!resp.ok) throw new Error('HTTP ' + resp.status);
-      const bytes = await resp.arrayBuffer();
-      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · 100% C11 + 44S ROCK BGM`;
+  /* Dynamic CS 1.6 Green Crosshair */
+  const gap = Math.round((si[8] ? 4 : (si[6] ? 6 : 9)) + sf[9] * 1.4 + sf[12] * 95);
+  $('xh-t').style.top = `${-gap - 9}px`;
+  $('xh-b').style.top = `${gap}px`;
+  $('xh-l').style.left = `${-gap - 9}px`;
+  $('xh-r').style.left = `${gap}px`;
+  $('xhair').style.display = alive ? 'block' : 'none';
 
-      let memRef = null;
-      const imports = makeWasiImports(() => memRef);
-      const inst = await WebAssembly.instantiate(bytes, imports);
-      wasm = inst.instance.exports;
-      memRef = wasm.memory;
-      if (wasm._initialize) wasm._initialize();
-      wasm.web_init(19390901, 1);
-
-      loading.style.display = 'none';
-      lastT = performance.now();
-      requestAnimationFrame(frame);
-    } catch (err) {
-      statusEl.textContent = 'LOAD FAILED: ' + err.message;
-      statusEl.style.color = '#e8685c';
-    }
+  /* Hit & Kill confirmation X */
+  if (sf[24] > 0) {
+    $('hit-x').style.display = 'block'; $('hit-path').setAttribute('stroke', '#ff4238');
+  } else if (sf[23] > 0) {
+    $('hit-x').style.display = 'block'; $('hit-path').setAttribute('stroke', '#ffd858');
+  } else {
+    $('hit-x').style.display = 'none';
   }
 
-  boot();
-})();
+  /* Directional Red Damage Arc + Red/Suppression Vignette */
+  const hurt = sf[20], supp = sf[22];
+  if (hurt > 0.02) {
+    const rel = sf[21] - sf[3];
+    $('dmg-arc').style.display = 'block';
+    $('dmg-arc').style.transform = `rotate(${(rel * 180 / Math.PI).toFixed(1)}deg)`;
+    $('dmg-arc').style.opacity = Math.min(1, hurt * 2.2);
+  } else {
+    $('dmg-arc').style.display = 'none';
+  }
+  const redA = Math.min(0.65, hurt * 1.1), blkA = Math.min(0.55, supp * 0.6);
+  $('vignette').style.boxShadow =
+    `inset 0 0 ${Math.round(60 + redA * 90)}px rgba(190,22,16,${redA.toFixed(2)}), inset 0 0 ${Math.round(50 + blkA * 80)}px rgba(0,0,0,${blkA.toFixed(2)})`;
+
+  /* Bottom HUD */
+  const hp = Math.ceil(sf[6]);
+  $('hp-num').textContent = hp;
+  $('hp-num').className = 'cs-num' + (hp <= 35 ? ' low' : '');
+  $('stance-lbl').textContent = !si[9] ? 'AIRBORNE' : (si[6] ? 'CROUCH' : (si[7] ? 'SPRINT' : 'STAND'));
+  $('stam-fill').style.width = `${Math.round(sf[8])}%`;
+  $('score-mini').textContent = `SCORE ${si[17]} · KILLS ${si[12]}`;
+
+  $('ammo-mag').textContent = si[10] ? 'RLD' : si[3];
+  $('ammo-res').textContent = `/ ${si[4]}`;
+  $('gren-cnt').textContent = `G: ${si[5]}`;
+  for (let w = 0; w < 4; w++) $('sl' + w).classList.toggle('active', si[2] === w);
+  $('gren-warn').style.display = si[11] ? 'block' : 'none';
+
+  /* Texts (weapon name, popups, banner, killfeed) */
+  if ((uiFrames++ & 1) === 0) {
+    const t = readTexts();
+    $('weap-name').textContent = t[0] || '';
+    $('kill-pop').textContent  = t[1] || '';
+    $('score-pop').textContent = t[2] || '';
+    $('banner').style.display  = t[3] ? 'block' : 'none';
+    $('banner').textContent    = t[3] || '';
+    const fEl = $('feed');
+    let html = '';
+    for (let i = 4; i < 8; i++) if (t[i]) html += `<div class="feed-item">${t[i]}</div>`;
+    fEl.innerHTML = html;
+  }
+
+  /* FPS Tag */
+  $('fps-tag').style.display = sf[46] > 0.5 ? 'block' : 'none';
+  $('fps-tag').textContent = `${Math.round(fpsSmooth)} FPS · ${glCanvas.width}×${glCanvas.height}`;
+
+  /* KIA Spawn Selector */
+  if (!alive) {
+    const mask = sf[39] | 0, sel = si[28];
+    const mp = (pSide === 0) ? si[19] : si[22];
+    $('kia-sub').textContent = mp > 0 ? `SELECT DEPLOYMENT POINT [1–4] (${mp} REINFORCEMENTS)` : 'NO REINFORCEMENTS REMAINING';
+    document.querySelectorAll('.sp-btn').forEach(btn => {
+      const idx = parseInt(btn.dataset.sp, 10);
+      const ok = (mask & (1 << idx)) !== 0;
+      btn.classList.toggle('locked', !ok);
+      btn.classList.toggle('sel', idx === sel);
+      btn.querySelector('.sp-st').textContent = ok ? 'READY' : 'LOCKED';
+    });
+  }
+
+  /* Tab Scoreboard */
+  if (si[31] === 1) {
+    $('sb-time').textContent = `${String(mins).padStart(2,'0')}:${String(secs).padStart(2,'0')}`;
+    $('sb-score').textContent = si[17];
+    $('sb-kills').textContent = si[12];
+    $('sb-hs').textContent = si[13];
+    $('sb-deaths').textContent = si[14];
+    $('sb-acc').textContent = `${si[15] > 0 ? Math.round(si[16] * 100 / si[15]) : 0}%`;
+    $('sb-aa').textContent = si[18]; $('sb-ar').textContent = si[19]; $('sb-ac').textContent = si[20]; $('sb-ao').textContent = `${Math.round(sf[26])}%`;
+    $('sb-da').textContent = si[21]; $('sb-dr').textContent = si[22]; $('sb-dc').textContent = si[23]; $('sb-do').textContent = `${Math.round(sf[27])}%`;
+  }
+
+  drawRadar(sf, si, npcsF, npcN);
+}
+
+function loop(now) {
+  const dt = Math.min(0.1, Math.max(0.001, (now - lastT) * 0.001));
+  lastT = now;
+  fpsSmooth = fpsSmooth * 0.9 + (1 / dt) * 0.1;
+
+  wasm.web_step(dt);
+  const mem = wasm.memory.buffer;
+  const sf = new Float32Array(mem, wasm.web_get_state_f32(), 48);
+  const si = new Int32Array(mem, wasm.web_get_state_i32(), 32);
+  const npcN  = wasm.web_get_npc_count();
+  const propN = wasm.web_get_prop_count();
+  const explN = wasm.web_get_explosion_count();
+  const grenN = wasm.web_get_grenade_count();
+  const tracN = wasm.web_get_tracer_count();
+  const partN = wasm.web_get_particle_count();
+  const decN  = wasm.web_get_decal_count();
+
+  const npcsF  = new Float32Array(mem, wasm.web_get_npcs_f32(), npcN * 10);
+  const propsF = new Float32Array(mem, wasm.web_get_props_f32(), propN * 4);
+  const explF  = new Float32Array(mem, wasm.web_get_explosions_f32(), explN * 6);
+  const grenF  = new Float32Array(mem, wasm.web_get_grenades_f32(), grenN * 6);
+  const tracF  = new Float32Array(mem, wasm.web_get_tracers_f32(), tracN * 7);
+  const partF  = new Float32Array(mem, wasm.web_get_particles_f32(), partN * 9);
+  const decF   = new Float32Array(mem, wasm.web_get_decals_f32(), decN * 5);
+
+  if (renderer.worldRev !== si[29]) {
+    const cellsU8 = new Uint8Array(mem, wasm.web_get_map_cells(), 96 * 96 * 8);
+    renderer.rebuildWorldIfNeeded(si[29], cellsU8, propsF, propN);
+  }
+
+  renderer.render(sf, si, npcsF, npcN, propsF, propN, explF, explN, grenF, grenN, tracF, tracN, partF, partN, decF, decN);
+  updateUI(sf, si, npcsF, npcN);
+  requestAnimationFrame(loop);
+}
+
+async function boot() {
+  try {
+    const resp = await fetch('frontline.wasm');
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    const bytes = await resp.arrayBuffer();
+    $('pkg-badge').textContent = `C11 WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · WEBGL2 HD MSAA · 44S ROCK BGM`;
+
+    let memRef = null;
+    const inst = await WebAssembly.instantiate(bytes, makeWasiImports(() => memRef));
+    wasm = inst.instance.exports;
+    memRef = wasm.memory;
+    if (wasm._initialize) wasm._initialize();
+    wasm.web_init(19390901);
+
+    renderer = new WebGLRenderer(glCanvas);
+    applySettingsFromUI();
+    $('loading').style.display = 'none';
+    lastT = performance.now();
+    requestAnimationFrame(loop);
+  } catch (err) {
+    $('load-msg').textContent = 'BOOT ERROR: ' + err.message;
+    $('load-msg').style.color = '#ff6052';
+  }
+}
+
+boot();
 </script>
 </body>
 </html>

@@ -46,6 +46,13 @@ typedef struct {
 #define MAX_GRENADES   24
 #define MAX_EXPLOSIONS 16
 #define MAX_SHELLS     4
+#define MAX_DECALS     48
+
+typedef struct {
+    float x, y, z;
+    float nx, ny;
+    uint8_t active;
+} BulletDecal;
 
 typedef struct {
     bool    active;
@@ -164,6 +171,9 @@ typedef struct GameState {
     Grenade        grenades[MAX_GRENADES];
     Explosion      explosions[MAX_EXPLOSIONS];
     IncomingShell  shells[MAX_SHELLS];
+    BulletDecal    decals[MAX_DECALS];
+    int            decal_cursor;
+    uint32_t       map_rev;
 
     /* Battle strategic state */
     Rng          rng;

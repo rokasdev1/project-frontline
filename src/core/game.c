@@ -257,6 +257,7 @@ void game_trigger_explosion(GameState *g, float x, float y, float z, float radiu
                     mc->kind = CELL_OPEN;
                     mc->floor_tex = TEX_DIRT_CRATER;
                     mc->height_q = 0;
+                    g->map_rev++;
                 }
             }
         }
@@ -340,7 +341,9 @@ void game_init(GameState *g, const BattleConfig *cfg) {
     g->settings.res_preset = cfg->res_preset;
     g->screen = cfg->headless_mode ? SCREEN_PLAYING : SCREEN_MAIN_MENU;
 
+#ifndef FRONTLINE_WEBGL
     assets_generate(&g->assets, cfg->seed);
+#endif
     audio_init(&g->audio, cfg->seed);
     audio_set_volume(&g->audio, g->settings.audio_volume);
     audio_set_music_volume(&g->audio, g->settings.music_volume);
@@ -361,6 +364,9 @@ void game_start_battle(GameState *g) {
     memset(g->grenades, 0, sizeof(g->grenades));
     memset(g->explosions, 0, sizeof(g->explosions));
     memset(g->shells, 0, sizeof(g->shells));
+    memset(g->decals, 0, sizeof(g->decals));
+    g->decal_cursor = 0;
+    g->map_rev++;
     memset(g->feed, 0, sizeof(g->feed));
 
     g->tick_count = 0;
@@ -519,10 +525,25 @@ static void player_fire_weapon(GameState *g) {
         game_trigger_explosion(g, bp->x, bp->y, 0.35f, 5.2f, 145.0f, true);
     } else if (hit_wall) {
         audio_play_3d(&g->audio, SFX_IMPACT, end_x, end_y, 0.55f, 4);
+        /* Record persistent 3D bullet-hole scorch decal on impacted wall face */
+        float hz = fl_clampf(pl->eye_z + tanf(pl->pitch) * wall_dist, 0.14f, 1.85f);
+        float fx_d = end_x - floorf(end_x), fy_d = end_y - floorf(end_y);
+        float dx_e = fminf(fx_d, 1.0f - fx_d), dy_e = fminf(fy_d, 1.0f - fy_d);
+        float dnx = 0.0f, dny = 0.0f;
+        if (dx_e < dy_e) dnx = (rdx > 0.0f) ? -1.0f : 1.0f;
+        else             dny = (rdy > 0.0f) ? -1.0f : 1.0f;
+        BulletDecal *dc = &g->decals[g->decal_cursor];
+        g->decal_cursor = (g->decal_cursor + 1) % MAX_DECALS;
+        dc->active = 1;
+        dc->x = end_x + dnx * 0.014f;
+        dc->y = end_y + dny * 0.014f;
+        dc->z = hz;
+        dc->nx = dnx;
+        dc->ny = dny;
+
         for (int k = 0; k < 5; k++) {
             game_spawn_particle(g, (k < 2) ? PARTICLE_SPARK : PARTICLE_DUST,
-                                end_x - rdx * 0.08f, end_y - rdy * 0.08f,
-                                fl_clampf(pl->eye_z + pl->pitch * wall_dist * 0.4f, 0.15f, 1.5f),
+                                end_x - rdx * 0.08f, end_y - rdy * 0.08f, hz,
                                 rng_range(&g->rng, -1.8f, 1.8f),
                                 rng_range(&g->rng, -1.8f, 1.8f),
                                 rng_range(&g->rng, 0.4f, 2.0f),
