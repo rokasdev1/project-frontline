@@ -206,6 +206,7 @@
       <button class="btn primary" id="btn-play" type="button">BEGIN BATTLE</button>
       <button class="btn" id="btn-settings-main" type="button">SETTINGS</button>
       <button class="btn" id="btn-fs-main" type="button">FULLSCREEN</button>
+      <a class="btn" href="./legacy/" style="text-decoration:none;color:#c9c1ab;border-color:rgba(255,255,255,.22)">PLAY LEGACY RETRO EDITION →</a>
     </div>
     <div class="meta-foot">
       <b>WASD</b> Move · <b>SHIFT</b> Crouch · <b>CTRL</b> Sprint · <b>SPACE</b> Jump<br>
@@ -284,7 +285,7 @@
 </div>
 
 <script type="module">
-import { WebGLRenderer } from './engine/renderer.js';
+import { WebGLRenderer } from './engine/renderer.js?v=2';
 
 const glCanvas = document.getElementById('gl');
 const radarCv  = document.getElementById('radar');
@@ -697,7 +698,7 @@ function loop(now) {
 
 async function boot() {
   try {
-    const resp = await fetch('frontline.wasm');
+    const resp = await fetch('frontline_hd.wasm?v=2', { cache: 'no-cache' });
     if (!resp.ok) throw new Error('HTTP ' + resp.status);
     const bytes = await resp.arrayBuffer();
     $('pkg-badge').textContent = `C11 WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · WEBGL2 HD MSAA · 44S ROCK BGM`;

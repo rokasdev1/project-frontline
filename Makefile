@@ -65,9 +65,9 @@ WEB_SRCS := \
 	src/core/weapon.c src/core/npc.c src/core/game.c \
 	src/platform/platform_web.c
 
-web: docs/frontline.wasm
+web: docs/frontline_hd.wasm
 
-docs/frontline.wasm: $(WEB_SRCS)
+docs/frontline_hd.wasm: $(WEB_SRCS)
 	$(WASI_CC) -std=c11 -Os -flto -DFRONTLINE_WEBGL -mexec-model=reactor $(WARN_FLAGS) $(WEB_SRCS) -o $@ -lm -Wl,--gc-sections -Wl,--strip-all
 
 # Automated test suite (Sanitizer-clean + unit + deterministic battle + leak check)

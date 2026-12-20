@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PROJECT FRONTLINE — Warsaw 1939 (Ultra-Compact 3D WWII FPS)</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:#0e100d;color:#ded8c2;font:12px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;overflow:hidden;user-select:none}
+  #wrap{display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:8px;gap:6px}
+  #stage{position:relative;width:100%;max-width:1280px;aspect-ratio:16/9;max-height:calc(100vh - 46px);background:#000;border:1px solid #888062;box-shadow:0 8px 36px rgba(0,0,0,.75)}
+  canvas{display:block;width:100%;height:100%;image-rendering:pixelated;image-rendering:crisp-edges;cursor:crosshair}
+  #lock-hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);background:rgba(16,18,15,.88);border:1px solid #d4b86a;color:#f4e6a8;padding:4px 12px;font-size:11px;letter-spacing:.6px;pointer-events:none;display:none}
+  #loading{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#10120f;gap:8px;color:#e8c66c;letter-spacing:1.2px}
+  #bar{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:1280px;gap:10px;font-size:11px;color:#a8a28e;flex-wrap:wrap}
+  .pill{border:1px solid #524e3d;background:#161814;padding:2px 8px;color:#d6cfba}
+  button{background:#23271e;color:#e8c66c;border:1px solid #888062;padding:3px 10px;font:inherit;cursor:pointer;letter-spacing:.5px}
+  button:hover{background:#343a2c;color:#fff2bd}
+  #stage:fullscreen{max-width:none;max-height:none;border:none}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <div id="stage">
+    <canvas id="screen" width="800" height="450"></canvas>
+    <div id="lock-hint">CLICK CANVAS TO LOCK MOUSE &amp; ENABLE AIMING (ESC TO PAUSE)</div>
+    <div id="loading">
+      <div style="font-size:18px;font-weight:700">PROJECT FRONTLINE — WARSAW 1939</div>
+      <div id="status" style="font-size:11px;color:#b8b29c">LOADING ULTRA-COMPACT WASM ENGINE...</div>
+    </div>
+  </div>
+  <div id="bar">
+    <div><span class="pill">WASD</span> Move &nbsp;<span class="pill">SHIFT</span> Crouch &nbsp;<span class="pill">CTRL</span> Sprint &nbsp;<span class="pill">SPACE</span> Jump &nbsp;<span class="pill">1-4</span> Rifle/SMG/Pistol/Minigun &nbsp;<span class="pill">LMB/RMB</span> Fire/Aim &nbsp;<span class="pill">R</span> Reload &nbsp;<span class="pill">G</span> Grenade &nbsp;<span class="pill">T</span> Knife &nbsp;<span class="pill">TAB</span> Scores &nbsp;<span class="pill">ESC</span> Pause/Settings</div>
+    <div style="display:flex;gap:6px;align-items:center">
+      <span class="pill" id="meta">WASM · 100% C11</span>
+      <button id="fs-btn" type="button">FULLSCREEN</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('screen');
+  const stage  = document.getElementById('stage');
+  const ctx    = canvas.getContext('2d', { alpha: false });
+  const hint   = document.getElementById('lock-hint');
+  const loading = document.getElementById('loading');
+  const statusEl = document.getElementById('status');
+  const metaEl = document.getElementById('meta');
+
+  /* Exact KeyCode enum matching src/platform/platform.h */
+  const KEY_MAP = {
+    KeyW: 0, KeyA: 1, KeyS: 2, KeyD: 3, KeyR: 4, KeyE: 5, KeyF: 6, KeyG: 7,
+    KeyQ: 8, KeyV: 9, KeyX: 10, KeyT: 11,
+    ShiftLeft: 12, ShiftRight: 12,
+    ControlLeft: 13, ControlRight: 13,
+    KeyC: 14, Space: 15,
+    Digit1: 16, Digit2: 17, Digit3: 18, Digit4: 19, Digit5: 20,
+    Escape: 21, Enter: 22,
+    ArrowUp: 23, ArrowDown: 24, ArrowLeft: 25, ArrowRight: 26,
+    Tab: 27, KeyM: 28, F11: 29, F12: 30
+  };
+
+  let wasm = null;
+  let audioCtx = null;
+  let audioStarted = false;
+  let wantLock = false;
+  let wasLocked = false;
+  let lastT = performance.now();
+
+  /* Minimal zero-bloat WASI Preview 1 shim (11 imports, ~15 lines) */
+  function makeWasiImports(getMem) {
+    const view = () => new DataView(getMem().buffer);
+    const u8   = () => new Uint8Array(getMem().buffer);
+    return {
+      wasi_snapshot_preview1: {
+        fd_close: () => 0,
+        fd_fdstat_get: () => 8,
+        fd_fdstat_set_flags: () => 0,
+        fd_prestat_get: () => 8,       /* EBADF: no preopened dirs */
+        fd_prestat_dir_name: () => 8,
+        fd_read: () => 8,
+        fd_seek: () => 8,
+        fd_write: (fd, iovs, iovsLen, nwritten) => {
+          let total = 0;
+          const dv = view();
+          for (let i = 0; i < iovsLen; i++) total += dv.getUint32(iovs + i * 8 + 4, true);
+          dv.setUint32(nwritten, total, true);
+          return 0;
+        },
+        path_open: () => 44,           /* ENOENT */
+        proc_exit: () => {},
+        random_get: (buf, len) => {
+          crypto.getRandomValues(u8().subarray(buf, buf + len));
+          return 0;
+        }
+      }
+    };
+  }
+
+  /* Pitch-perfect Web Audio mixer streaming directly from WASM audio_mix() at 22050 Hz */
+  function startAudio() {
+    if (!wasm) return;
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = new AC();
+      const hwRate = audioCtx.sampleRate;
+      const srcRate = 22050;
+      const step = srcRate / hwRate;
+      let frac = 0, prevL = 0, prevR = 0, curL = 0, curR = 0;
+      let srcIdx = 0, srcLen = 0, pcmPtr = 0;
+
+      const node = audioCtx.createScriptProcessor(1024, 0, 2);
+      node.onaudioprocess = (ev) => {
+        const outL = ev.outputBuffer.getChannelData(0);
+        const outR = ev.outputBuffer.getChannelData(1);
+        const n = outL.length;
+        const need = Math.ceil(n * step) + 4;
+        pcmPtr = wasm.web_audio_mix(Math.min(need, 2048));
+        const pcm = new Int16Array(wasm.memory.buffer, pcmPtr, Math.min(need, 2048) * 2);
+        srcIdx = 0;
+        srcLen = pcm.length >> 1;
+        for (let i = 0; i < n; i++) {
+          frac += step;
+          while (frac >= 1.0 && srcIdx < srcLen) {
+            frac -= 1.0;
+            prevL = curL; prevR = curR;
+            curL = pcm[srcIdx * 2]     * (1 / 32768);
+            curR = pcm[srcIdx * 2 + 1] * (1 / 32768);
+            srcIdx++;
+          }
+          outL[i] = prevL + (curL - prevL) * frac;
+          outR[i] = prevR + (curR - prevR) * frac;
+        }
+      };
+      node.connect(audioCtx.destination);
+      audioStarted = true;
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function requestLock() {
+    if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+      try {
+        const p = canvas.requestPointerLock();
+        if (p && p.catch) p.catch(() => {});
+      } catch (_) {}
+    }
+  }
+
+  function toggleFullscreen() {
+    if (!document.fullscreenElement) stage.requestFullscreen?.().catch(() => {});
+    else document.exitFullscreen?.().catch(() => {});
+  }
+  document.getElementById('fs-btn').addEventListener('click', toggleFullscreen);
+
+  /* Input handlers */
+  window.addEventListener('keydown', (e) => {
+    if (!wasm) return;
+    startAudio();
+    const k = KEY_MAP[e.code];
+    if (k !== undefined) {
+      if (e.code === 'Space' || e.code === 'Tab' || e.code.startsWith('Arrow')) e.preventDefault();
+      wasm.web_key(k, 1);
+      if (e.code === 'Enter' || e.code === 'Space') {
+        const scr = wasm.web_get_screen();
+        if (scr === 0 || scr === 2) setTimeout(() => { if (wasm.web_get_screen() === 1) requestLock(); }, 30);
+      }
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    if (!wasm) return;
+    const k = KEY_MAP[e.code];
+    if (k !== undefined) wasm.web_key(k, 0);
+  });
+
+  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  canvas.addEventListener('mousedown', (e) => {
+    if (!wasm) return;
+    e.preventDefault();
+    startAudio();
+    const rect = canvas.getBoundingClientRect();
+    wasm.web_mouse_pos(Math.round(e.clientX - rect.left), Math.round(e.clientY - rect.top), Math.round(rect.width), Math.round(rect.height));
+    if (wantLock && document.pointerLockElement !== canvas) {
+      requestLock();
+      return;
+    }
+    wasm.web_mouse_btn(e.button, 1);
+    if (!wantLock) {
+      setTimeout(() => { if (wasm && wasm.web_get_screen() === 1) requestLock(); }, 30);
+    }
+  });
+
+  window.addEventListener('mouseup', (e) => {
+    if (!wasm) return;
+    wasm.web_mouse_btn(e.button, 0);
+  });
+
+  window.addEventListener('mousemove', (e) => {
+    if (!wasm) return;
+    if (document.pointerLockElement === canvas) {
+      /* Guard against occasional browser pointer-lock spike packets */
+      const dx = Math.max(-180, Math.min(180, e.movementX || 0));
+      const dy = Math.max(-180, Math.min(180, e.movementY || 0));
+      wasm.web_mouse_move(dx, dy);
+    } else {
+      const rect = canvas.getBoundingClientRect();
+      wasm.web_mouse_pos(Math.round(e.clientX - rect.left), Math.round(e.clientY - rect.top), Math.round(rect.width), Math.round(rect.height));
+    }
+  });
+
+  document.addEventListener('pointerlockchange', () => {
+    const locked = (document.pointerLockElement === canvas);
+    if (wasLocked && !locked && wasm && wasm.web_get_screen() === 1) {
+      /* Browser unlocked pointer via ESC -> open Pause menu cleanly */
+      wasm.web_focus_lost();
+    }
+    wasLocked = locked;
+  });
+
+  window.addEventListener('blur', () => {
+    if (wasm) wasm.web_focus_lost();
+  });
+
+  function frame(now) {
+    const dt = Math.min(0.1, Math.max(0.001, (now - lastT) * 0.001));
+    lastT = now;
+
+    const flags = wasm.web_step_and_render(dt);
+    wantLock = (flags & 1) !== 0;
+    if (flags & 2) toggleFullscreen();
+
+    if (!wantLock && document.pointerLockElement === canvas && document.exitPointerLock) {
+      document.exitPointerLock();
+    }
+    hint.style.display = (wantLock && document.pointerLockElement !== canvas) ? 'block' : 'none';
+
+    const w = wasm.web_get_fb_w();
+    const h = wasm.web_get_fb_h();
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const ptr = wasm.web_get_fb_ptr();
+    const pixels = new Uint8ClampedArray(wasm.memory.buffer, ptr, w * h * 4);
+    ctx.putImageData(new ImageData(pixels, w, h), 0, 0);
+
+    requestAnimationFrame(frame);
+  }
+
+  async function boot() {
+    try {
+      const resp = await fetch('frontline.wasm');
+      if (!resp.ok) throw new Error('HTTP ' + resp.status);
+      const bytes = await resp.arrayBuffer();
+      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · 100% C11 + 44S ROCK BGM`;
+
+      let memRef = null;
+      const imports = makeWasiImports(() => memRef);
+      const inst = await WebAssembly.instantiate(bytes, imports);
+      wasm = inst.instance.exports;
+      memRef = wasm.memory;
+      if (wasm._initialize) wasm._initialize();
+      wasm.web_init(19390901, 1);
+
+      loading.style.display = 'none';
+      lastT = performance.now();
+      requestAnimationFrame(frame);
+    } catch (err) {
+      statusEl.textContent = 'LOAD FAILED: ' + err.message;
+      statusEl.style.color = '#e8685c';
+    }
+  }
+
+  boot();
+})();
+</script>
+</body>
+</html>
