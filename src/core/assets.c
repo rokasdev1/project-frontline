@@ -13,35 +13,25 @@ static inline uint32_t rgb565_to_argb(uint16_t c) {
     return fl_rgb(r, g, b);
 }
 
-/* Unpack a 4-bit per-tile RGB565 Nano Banana 3 atlas tile (64x64) with crisp 2x bilinear upscale to 128x128 */
+/* Unpack a 4-bit per-tile RGB565 Vibrant Pixel-Art tile (64x64) with ZERO-BLUR exact 2x2 pixel-art crispness! */
 static void unpack_atlas_tile(uint32_t *dst, int tile_idx) {
     uint32_t pal[16];
     for (int i = 0; i < 16; i++) {
         pal[i] = rgb565_to_argb(ATLAS_PAL[tile_idx][i]);
     }
     const uint8_t *idx = ATLAS_IDX[tile_idx];
-    uint32_t tmp[64 * 64];
-    for (int i = 0; i < 2048; i++) {
-        uint8_t b = idx[i];
-        tmp[i * 2 + 0] = pal[b & 0x0Fu];
-        tmp[i * 2 + 1] = pal[b >> 4];
-    }
-
-    for (int y = 0; y < TEX_SIZE; y++) {
-        int y0 = y >> 1;
-        int y1 = (y0 + 1) & 63;
-        uint32_t fy = (y & 1) ? 128u : 0u;
-        for (int x = 0; x < TEX_SIZE; x++) {
-            int x0 = x >> 1;
-            int x1 = (x0 + 1) & 63;
-            uint32_t fx = (x & 1) ? 128u : 0u;
-            uint32_t c00 = tmp[y0 * 64 + x0];
-            uint32_t c10 = tmp[y0 * 64 + x1];
-            uint32_t c01 = tmp[y1 * 64 + x0];
-            uint32_t c11 = tmp[y1 * 64 + x1];
-            uint32_t top = fx ? fl_lerp_rgb(c00, c10, fx) : c00;
-            uint32_t bot = fx ? fl_lerp_rgb(c01, c11, fx) : c01;
-            dst[y * TEX_SIZE + x] = fy ? fl_lerp_rgb(top, bot, fy) : top;
+    for (int y = 0; y < 64; y++) {
+        int dy0 = (y * 2) * TEX_SIZE;
+        int dy1 = (y * 2 + 1) * TEX_SIZE;
+        for (int x = 0; x < 64; x += 2) {
+            uint8_t b = idx[(y * 64 + x) >> 1];
+            uint32_t c0 = pal[b & 0x0Fu];
+            uint32_t c1 = pal[b >> 4];
+            int dx = x * 2;
+            dst[dy0 + dx]     = c0; dst[dy0 + dx + 1] = c0;
+            dst[dy1 + dx]     = c0; dst[dy1 + dx + 1] = c0;
+            dst[dy0 + dx + 2] = c1; dst[dy0 + dx + 3] = c1;
+            dst[dy1 + dx + 2] = c1; dst[dy1 + dx + 3] = c1;
         }
     }
 }

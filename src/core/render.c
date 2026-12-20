@@ -1187,7 +1187,7 @@ static void draw_hud(Renderer *r, const GameState *g) {
             snprintf(buf, sizeof(buf), "SPEED STIM %.0fS!  SCORE:%d  KILLS:%d", pl->speed_boost_t, pl->score, pl->kills);
             ui_text_shadow(r, 152, H - 18, 1, fl_rgb(108, 242, 186), buf);
         } else {
-            snprintf(buf, sizeof(buf), "SCORE:%d  KILLS:%d  [I]INSPECT  [TAB]", pl->score, pl->kills);
+            snprintf(buf, sizeof(buf), "SCORE:%d  KILLS:%d  [Q]INSPECT  [TAB]", pl->score, pl->kills);
             ui_text_shadow(r, 152, H - 18, 1, gold_col, buf);
         }
 
@@ -1490,7 +1490,7 @@ static void draw_menu_overlay(Renderer *r, const GameState *g) {
         }
         ui_text_centered(r, py + ph + 8, 1, fl_rgb(168, 224, 162), game_class_desc(g->player.pclass));
         ui_text_centered(r, H - 16, 1, dim,
-                         "DOUBLE-W SPRINT  I INSPECT  HOLD G THROW  E JEEP/CHEST  1-7 GUNS  V DEPLOY");
+                         "DOUBLE-W SPRINT  Q INSPECT  HOLD G THROW  E TANK/CHEST  1-7 GUNS  V DEPLOY");
     } else if (g->screen == SCREEN_PAUSED) {
         int pw = 180, ph = 112;
         int px = (W - pw) / 2, py = (H - ph) / 2;

@@ -1007,7 +1007,7 @@ void game_start_battle(GameState *g) {
         game_spawn_convoy(g);
         game_spawn_ace_sniper(g);
         set_banner(g, config_map_name(g->cfg.map_id), 3.6f);
-        game_push_feed(g, "[E]DRIVE TANK/JEEP  [N]WEATHER  [I]INSPECT", fl_rgb(232, 206, 134));
+        game_push_feed(g, "[E]DRIVE TANK/JEEP  [N]WEATHER  [Q]INSPECT", fl_rgb(232, 206, 134));
         game_push_feed(g, "KAUNAS LAISVES ALEJA: BLOW WALLS TO COLLAPSE!", fl_rgb(122, 198, 255));
     }
 }
@@ -1773,8 +1773,8 @@ static void update_player(GameState *g, const PlatformInput *in, float dt) {
         audio_play_2d(&g->audio, SFX_UI_CLICK, 0.45f, 0.9f, 6);
     }
 
-    /* CS:GO-Style [I] Weapon Inspect Animation! */
-    if (in->keys_pressed[KEY_I] && pl->reload_t <= 0.0f && !pl->aiming) {
+    /* CS:GO-Style [Q] Weapon Inspect Animation ([I] kept as secondary alias)! */
+    if ((in->keys_pressed[KEY_Q] || in->keys_pressed[KEY_I]) && pl->reload_t <= 0.0f && !pl->aiming) {
         pl->inspect_t = 2.60f;
         audio_play_2d(&g->audio, SFX_UI_CLICK, 0.48f, 1.18f, 6);
     }
@@ -1889,13 +1889,12 @@ static void update_player(GameState *g, const PlatformInput *in, float dt) {
         if (hit_n >= 0) { pl->hit_marker_t = 0.22f; npc_apply_damage(g, hit_n, 130.0f, pl->x, pl->y, true, false); }
     }
 
-    /* Battlefield [Q] 3D Enemy Spotting & [F] Class Gadget! */
-    if (in->keys_pressed[KEY_Q] && pl->spot_cd <= 0.0f) {
-        pl->spot_cd = 1.6f;
-        float range = (pl->pclass == CLASS_RECON) ? 58.0f : 38.0f;
-        int nsp = game_spot_enemies(g, range, 0.78f);
+    /* Battlefield Auto-Spotting while Aiming (RMB) & [F] Class Gadget! */
+    if (pl->aiming && pl->spot_cd <= 0.0f) {
+        int nsp = game_spot_enemies(g, (pl->pclass == CLASS_RECON) ? 62.0f : 42.0f, 0.88f);
         if (nsp > 0) {
-            audio_play_2d(&g->audio, SFX_SPOT_PING, 0.85f, 1.0f, 8);
+            pl->spot_cd = 2.5f;
+            audio_play_2d(&g->audio, SFX_SPOT_PING, 0.65f, 1.0f, 8);
             char sm[56];
             snprintf(sm, sizeof(sm), "ENEMY SPOTTED (%d) +%d", nsp, nsp * 25);
             game_award_score(g, nsp * 25, sm);

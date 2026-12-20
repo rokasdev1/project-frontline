@@ -936,37 +936,57 @@ void mesh3d_draw_explosion(const View3D *v, const Explosion *ex) {
     float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
     if (tz_c <= 0.25f || tz_c > M3D_MAX_DIST) return;
 
-    float u = ex->age / ex->max_age;
-    float grow = sinf(fl_clampf(u * 1.45f, 0.0f, 1.0f) * FL_HALF_PI);
-    float rad = ex->radius * 0.22f * (0.25f + 0.75f * grow);
+    float u = fl_clampf(ex->age / ex->max_age, 0.0f, 1.0f);
+    float grow = sinf(fl_clampf(u * 1.60f, 0.0f, 1.0f) * FL_HALF_PI);
+    float rad = ex->radius * 0.34f;
 
-    if (u < 0.58f) {
-        float fl = (1.0f - u / 0.58f);
-        float r_core = rad * (0.55f + 0.45f * fl);
-        draw_entity_box(v, ex->x, ex->y, ex->z + 0.12f + u * 0.4f, ex->age * 5.0f, 0.0f, 0.0f, 0.0f,
-                        r_core, r_core, r_core * 1.1f, 0.35f, fl_rgb(255, 244, 176), 256, 0, tz_c);
-
-        static const float OFFS[4][3] = {
-            { 0.55f,  0.30f, 0.20f}, {-0.50f,  0.35f, 0.32f},
-            { 0.30f, -0.55f, 0.26f}, {-0.40f, -0.45f, 0.45f}
-        };
-        for (int k = 0; k < 4; k++) {
-            float ox = OFFS[k][0] * rad * (1.2f + u * 1.4f);
-            float oy = OFFS[k][1] * rad * (1.2f + u * 1.4f);
-            float oz = OFFS[k][2] * rad * (1.0f + u * 2.2f);
-            float lr = rad * (0.42f + 0.22f * fl);
-            uint32_t fc = (k & 1) ? fl_rgb(255, 166, 42) : fl_rgb(236, 94, 24);
-            draw_entity_box(v, ex->x + ox, ex->y + oy, ex->z + oz, ex->age * (3.0f + k), 0.0f, 0.0f, 0.0f,
-                            lr, lr, lr, ex->age * 1.5f, fc, 256, 0, tz_c);
+    /* 1. White-hot incandescent micro-voxels at blast center */
+    if (u < 0.40f) {
+        float cf = 1.0f - u / 0.40f;
+        for (int k = 0; k < 3; k++) {
+            float a = (float)k * 2.094f + ex->age * 5.0f;
+            float r = rad * 0.22f * grow;
+            float s = 0.09f + 0.11f * cf;
+            draw_entity_box(v, ex->x + cosf(a) * r, ex->y + sinf(a) * r, ex->z + 0.14f + (float)k * 0.08f + u * 0.5f,
+                            a, 0.0f, 0.0f, 0.0f, s, s, s, ex->age * 3.0f, fl_rgb(255, 248, 192), 256, 0, tz_c);
         }
     }
-    if (u > 0.10f) {
-        float sr = rad * (0.40f + u * 0.55f);
-        float sh = ex->z + 0.45f + u * 1.65f;
-        draw_entity_box(v, ex->x + 0.18f, ex->y - 0.12f, sh, ex->age * 1.4f, 0.0f, 0.0f, 0.0f,
-                        sr, sr, sr * 0.8f, 0.2f, fl_rgb(64, 60, 56), 220, 0, tz_c);
-        draw_entity_box(v, ex->x - 0.25f, ex->y + 0.22f, sh + 0.32f, -ex->age * 1.8f, 0.0f, 0.0f, 0.0f,
-                        sr * 0.78f, sr * 0.78f, sr * 0.72f, -0.2f, fl_rgb(82, 78, 74), 215, 0, tz_c);
+    /* 2. 12 Tumbling vibrant fiery micro-voxels bursting outward */
+    if (u < 0.70f) {
+        float ff = 1.0f - u / 0.70f;
+        for (int k = 0; k < 12; k++) {
+            float a = (float)k * 2.39996f;
+            float el = 0.15f + (float)(k % 4) * 0.24f;
+            float dist = rad * (0.50f + (float)(k & 3) * 0.22f) * (0.22f + 1.10f * grow);
+            float s = (0.065f + 0.085f * ff) * (0.8f + (float)(k & 1) * 0.3f);
+            uint32_t fc = (k % 3 == 0) ? fl_rgb(255, 212, 62) : ((k & 1) ? fl_rgb(255, 134, 34) : fl_rgb(228, 62, 22));
+            draw_entity_box(v, ex->x + cosf(a) * dist, ex->y + sinf(a) * dist, ex->z + 0.12f + el * dist * 1.25f + u * 0.65f,
+                            a + ex->age * 3.5f, 0.0f, 0.0f, 0.0f, s, s, s, ex->age * 2.4f, fc, 256, 0, tz_c);
+        }
+    }
+    /* 3. 8 Rising billowing pixel-smoke micro-voxels */
+    if (u > 0.08f) {
+        float sf = fl_clampf((1.0f - u) * 1.35f, 0.0f, 1.0f);
+        for (int k = 0; k < 8; k++) {
+            float a = (float)k * 2.39996f + ex->age * 0.8f;
+            float rr = rad * (0.20f + 0.55f * u) * (0.5f + 0.5f * sinf((float)k * 1.9f));
+            float pz = ex->z + 0.32f + u * (1.45f + (float)(k % 4) * 0.38f);
+            float s = (0.10f + 0.12f * grow) * (0.7f + 0.3f * sf);
+            uint32_t sc = (k & 1) ? fl_rgb(64, 58, 54) : fl_rgb(86, 80, 74);
+            draw_entity_box(v, ex->x + cosf(a) * rr, ex->y + sinf(a) * rr, pz,
+                            a, 0.0f, 0.0f, 0.0f, s, s, s * 0.85f, ex->age * 1.2f, sc, 218, 0, tz_c);
+        }
+    }
+    /* 4. 8 Fast arcing shrapnel spark micro-voxels */
+    for (int k = 0; k < 8; k++) {
+        float a = (float)k * (FL_TAU / 8.0f) + 0.2f;
+        float vh = (1.5f + (float)(k % 3) * 0.7f) * rad;
+        float vz = 2.5f + (float)(k & 1) * 1.2f;
+        float t = ex->age;
+        float pz = ex->z + 0.14f + vz * t - 4.4f * t * t;
+        if (pz < ex->z + 0.04f) pz = ex->z + 0.04f;
+        draw_entity_box(v, ex->x + cosf(a) * vh * t, ex->y + sinf(a) * vh * t, pz,
+                        a, 0.0f, 0.0f, 0.0f, 0.032f, 0.032f, 0.055f, t * 6.0f, fl_rgb(255, 224, 96), 256, 0, tz_c);
     }
 }
 

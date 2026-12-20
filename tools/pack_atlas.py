@@ -26,15 +26,60 @@ def load_bmp_rgb(bmp_path):
             img[y][x] = (r, g, b)
     return w, h, img
 
+def stylize_pixel_art(pixels):
+    """Purposeful Vibrant HD Pixel-Art Pass (64x64):
+    1. Edge-sharpening unsharp mask so brick/window/leaf edges snap crisply to pixel boundaries
+    2. Vibrant saturation + contrast S-curve + classic pixel-art hue-shifting (warm sunlit highs, cool indigo shadows!)
+    """
+    W = H = 64
+    out = [None] * (W * H)
+    for y in range(H):
+        ym = max(0, y - 1); yp = min(H - 1, y + 1)
+        for x in range(W):
+            xm = max(0, x - 1); xp = min(W - 1, x + 1)
+            c = pixels[y * W + x]
+            n0 = pixels[ym * W + x]; n1 = pixels[yp * W + x]
+            n2 = pixels[y * W + xm]; n3 = pixels[y * W + xp]
+            # Crisp unsharp mask (snaps blurry photo edges into sharp pixel edges!)
+            sr = c[0] + (c[0] * 4 - n0[0] - n1[0] - n2[0] - n3[0]) * 0.34
+            sg = c[1] + (c[1] * 4 - n0[1] - n1[1] - n2[1] - n3[1]) * 0.34
+            sb = c[2] + (c[2] * 4 - n0[2] - n1[2] - n2[2] - n3[2]) * 0.34
+            # Contrast S-curve around midtone
+            lum = (sr * 0.299 + sg * 0.587 + sb * 0.114) / 255.0
+            # Vibrant saturation boost (1.36x)
+            sat = 1.36
+            gl = sr * 0.299 + sg * 0.587 + sb * 0.114
+            sr = gl + (sr - gl) * sat
+            sg = gl + (sg - gl) * sat
+            sb = gl + (sb - gl) * sat
+            # Contrast punch (1.14x) + subtle pixel-art hue-shift (warm highs, cool shadows!)
+            sr = (sr - 124.0) * 1.14 + 124.0
+            sg = (sg - 124.0) * 1.14 + 124.0
+            sb = (sb - 124.0) * 1.14 + 124.0
+            if lum < 0.42:
+                sh = (0.42 - lum) * 26.0
+                sr -= sh * 0.35; sb += sh * 0.65
+            elif lum > 0.62:
+                hi = (lum - 0.62) * 24.0
+                sr += hi * 0.65; sg += hi * 0.25; sb -= hi * 0.20
+            out[y * W + x] = (
+                max(0, min(255, int(sr))),
+                max(0, min(255, int(sg))),
+                max(0, min(255, int(sb)))
+            )
+    return out
+
 def quantize_tile_16(pixels):
-    """Fast deterministic 16-color k-means quantizer -> RGB565 palette + 4-bit Bayer-dithered indices."""
+    """Crisp Purposeful 12-Color Pixel-Art Palette Quantizer -> RGB565 + sharp 4-bit pixel clusters."""
+    pixels = stylize_pixel_art(pixels)
+    K = 12
     sorted_p = sorted(pixels, key=lambda c: c[0] * 3 + c[1] * 6 + c[2])
     n = len(sorted_p)
-    centroids = [list(sorted_p[int((i + 0.5) * n / 16)]) for i in range(16)]
+    centroids = [list(sorted_p[int((i + 0.5) * n / K)]) for i in range(K)]
 
     sample = sorted_p[::4]
-    for _ in range(8):
-        sums = [[0, 0, 0, 0] for _ in range(16)]
+    for _ in range(10):
+        sums = [[0, 0, 0, 0] for _ in range(K)]
         for r, g, b in sample:
             best_i = 0
             best_d = 1e18
@@ -45,10 +90,14 @@ def quantize_tile_16(pixels):
                     best_d = d; best_i = i
             s = sums[best_i]
             s[0] += r; s[1] += g; s[2] += b; s[3] += 1
-        for i in range(16):
+        for i in range(K):
             cnt = sums[i][3]
             if cnt > 0:
                 centroids[i] = [sums[i][0] // cnt, sums[i][1] // cnt, sums[i][2] // cnt]
+
+    # Pad to 16 entries (indices 0..11 used -> crisp pixel clusters + better gzip compression!)
+    while len(centroids) < 16:
+        centroids.append(centroids[-1])
 
     pal565 = []
     pal_rgb = []
@@ -59,7 +108,8 @@ def quantize_tile_16(pixels):
         pal565.append((r5 << 11) | (g6 << 5) | b5)
         pal_rgb.append(((r5 << 3) | (r5 >> 2), (g6 << 2) | (g6 >> 4), (b5 << 3) | (b5 >> 2)))
 
-    bayer = ((-6, 4), (6, -4))
+    # Crisp subtle 2x2 pixel-art ordered dithering (clean retro craft, zero noisy static!)
+    bayer = ((-3, 2), (2, -3))
     packed = bytearray(len(pixels) // 2)
     for idx in range(0, len(pixels), 2):
         byte = 0
@@ -74,7 +124,8 @@ def quantize_tile_16(pixels):
             b = max(0, min(255, b + dth))
             best_i = 0
             best_d = 1e18
-            for i, (cr, cg, cb) in enumerate(pal_rgb):
+            for i in range(K):
+                cr, cg, cb = pal_rgb[i]
                 dr = r - cr; dg = g - cg; db = b - cb
                 d = dr * dr * 2 + dg * dg * 4 + db * db
                 if d < best_d:

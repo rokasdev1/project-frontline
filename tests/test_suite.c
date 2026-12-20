@@ -311,11 +311,11 @@ static int test_v5_sprint_inspect_grenades_chests_bomber_ai(void) {
     game_step_simulation(g, &in, FIXED_DT);
     CHECK(!g->player.w_sprint_lock, "releasing W ends double-tap sprint");
 
-    /* 2. CS:GO [I] Weapon Inspect Animation */
-    in.keys_pressed[KEY_I] = true;
+    /* 2. CS:GO [Q] Weapon Inspect Animation */
+    in.keys_pressed[KEY_Q] = true;
     game_step_simulation(g, &in, FIXED_DT);
-    in.keys_pressed[KEY_I] = false;
-    CHECK(g->player.inspect_t > 2.2f, "I key triggered CS:GO weapon inspect");
+    in.keys_pressed[KEY_Q] = false;
+    CHECK(g->player.inspect_t > 2.2f, "Q key triggered CS:GO weapon inspect");
 
     /* 3. Aimable & Chargeable Grenade Throw [G] */
     memset(g->grenades, 0, sizeof(g->grenades));

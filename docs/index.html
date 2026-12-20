@@ -11,7 +11,7 @@
   #stage{position:relative;width:100%;max-width:1360px;aspect-ratio:16/9;max-height:calc(100vh - 46px);background:#000;border:1px solid #888062;box-shadow:0 8px 40px rgba(0,0,0,.85);overflow:hidden}
   #gl,#screen{position:absolute;inset:0;width:100%;height:100%;display:block}
   #gl{z-index:1}
-  #screen{z-index:2;cursor:crosshair;image-rendering:auto}
+  #screen{z-index:2;cursor:crosshair;image-rendering:pixelated}
   #lock-hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);z-index:4;background:rgba(14,16,13,.88);border:1px solid #d4b86a;color:#f4e6a8;padding:4px 12px;font-size:11px;letter-spacing:.6px;pointer-events:none;display:none}
   #loading{position:absolute;inset:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;background:#10120f;gap:8px;color:#e8c66c;letter-spacing:1.2px}
   #bar{display:flex;align-items:center;justify-content:space-between;width:100%;max-width:1360px;gap:8px;font-size:11px;color:#a8a28e;flex-wrap:wrap}
@@ -37,7 +37,7 @@
     </div>
   </div>
   <div id="bar">
-    <div><span class="pill">DOUBLE-W</span> Sprint &nbsp;<span class="pill">I</span> Inspect &nbsp;<span class="pill">HOLD G</span> Aim Throw &nbsp;<span class="pill">E</span> Tank/Jeep/Chest &nbsp;<span class="pill">N</span> Weather &nbsp;<span class="pill">1-7</span> Guns &nbsp;<span class="pill">V</span> Deploy</div>
+    <div><span class="pill">DOUBLE-W</span> Sprint &nbsp;<span class="pill">Q</span> Inspect &nbsp;<span class="pill">HOLD G</span> Aim Throw &nbsp;<span class="pill">E</span> Tank/Jeep/Chest &nbsp;<span class="pill">N</span> Weather &nbsp;<span class="pill">1-7</span> Guns &nbsp;<span class="pill">V</span> Deploy</div>
     <div style="display:flex;gap:6px;align-items:center">
       <span class="pill" id="meta">WASM · 4K WEBGL2</span>
       <button id="gl-btn" type="button">GL2 4K: ON</button>
@@ -157,6 +157,13 @@
       uniform vec4 uLightCol[16];   /* rgb, intensity */
       uniform int  uLightCount;
       out vec4 fragColor;
+      /* AAA fwidth-clamped Crisp Pixel-Art Sampler: razor-sharp 64x64 square pixels up close, zero shimmer in distance! */
+      vec3 samplePixelArt(vec2 uv, float tid) {
+        vec2 p = uv * 64.0;
+        vec2 fw = max(fwidth(p), vec2(0.0005));
+        vec2 pUV = (floor(p) + clamp((fract(p) - 0.5) / fw + 0.5, 0.0, 1.0)) / 64.0;
+        return texture(uTex, vec3(pUV, tid)).rgb;
+      }
       void main(){
         vec2 uv = vUV;
         bool isWater = vMeta.w > 0.5;
@@ -165,35 +172,38 @@
           uv.y += uTime * 0.06;
         }
         float tid = floor(vMeta.x + 0.5);
-        vec3 base = texture(uTex, vec3(uv, tid)).rgb;
+        vec3 base = samplePixelArt(uv, tid);
 
-        /* Procedural Tangent-Space Normal-Map Relief from Nano Banana 3 luminance gradient! */
-        vec2 eps = vec2(1.0 / 128.0, 0.0);
-        float hL = dot(texture(uTex, vec3(uv - eps.xy, tid)).rgb, vec3(0.3, 0.6, 0.1));
-        float hR = dot(texture(uTex, vec3(uv + eps.xy, tid)).rgb, vec3(0.3, 0.6, 0.1));
-        float hD = dot(texture(uTex, vec3(uv - eps.yx, tid)).rgb, vec3(0.3, 0.6, 0.1));
-        float hU = dot(texture(uTex, vec3(uv + eps.yx, tid)).rgb, vec3(0.3, 0.6, 0.1));
-        float bump = clamp((hR - hL) * 1.15 + (hU - hD) * 0.95, -0.28, 0.28);
+        /* Crisp Per-Texel Bevel Normal Relief (every pixel catches directional sunlight!) */
+        vec2 eps = vec2(1.0 / 64.0, 0.0);
+        float hL = dot(samplePixelArt(uv - eps.xy, tid), vec3(0.3, 0.6, 0.1));
+        float hR = dot(samplePixelArt(uv + eps.xy, tid), vec3(0.3, 0.6, 0.1));
+        float hD = dot(samplePixelArt(uv - eps.yx, tid), vec3(0.3, 0.6, 0.1));
+        float hU = dot(samplePixelArt(uv + eps.yx, tid), vec3(0.3, 0.6, 0.1));
+        float bump = clamp((hR - hL) * 1.25 + (hU - hD) * 1.05, -0.32, 0.32);
 
-        /* Directional Golden-Hour Sunlight + Baked Raytraced Shadows + Radiosity! */
-        float ndl = max(dot(vNorm, uSunDir), 0.0);
-        float sunTerm = (0.48 + 0.62 * ndl + bump * (0.5 + 0.5 * ndl)) * vMeta.y;
-        float nightDim = mix(1.0, 0.24, uNight) + uLightning * 0.85;
-        vec3 sunTint = mix(vec3(1.06, 0.98, 0.88), vec3(0.42, 0.52, 0.72), uNight);
-        vec3 lit = base * sunTint * sunTerm * nightDim;
+        /* Fortnite-Anime / HD-2D Stylized Stepped Cel Sunlight + Vibrant Cool-Indigo Shadows! */
+        float ndlRaw = max(dot(vNorm, uSunDir), 0.0);
+        float ndl = mix(ndlRaw, floor(ndlRaw * 4.0 + 0.35) / 4.0, 0.55);
+        float sunVis = vMeta.y;
+        vec3 shadowCol = mix(vec3(0.56, 0.63, 0.82), vec3(0.18, 0.22, 0.36), uNight);
+        vec3 sunCol = mix(vec3(1.16, 1.05, 0.90), vec3(0.45, 0.55, 0.78), uNight);
+        float lightBand = clamp((0.35 + 0.72 * ndl + bump * (0.55 + 0.45 * ndl)) * sunVis, 0.0, 1.35);
+        vec3 lit = base * mix(shadowCol, sunCol, clamp(lightBand, 0.0, 1.0)) * (0.78 + 0.48 * lightBand);
+        lit *= mix(1.0, 0.34, uNight) + uLightning * 0.90;
 
-        /* Persistent tire tracks, tank treads & scorch craters */
+        /* Persistent tire tracks, tank treads & blast scorch craters */
         lit *= (1.0 - vMeta.z * 0.55);
 
-        /* Specular wetness shimmer during Storm Rain OR on Water & Copper Domes! */
+        /* Stylized Crisp Specular Shimmer on Water, Wet Storm Streets & Oxidized Copper Domes! */
         vec3 V = normalize(uCam - vPos);
         vec3 H = normalize(uSunDir + V);
-        float specPow = isWater ? 48.0 : 24.0;
-        float specAmt = isWater ? 0.65 : (uRain * 0.35 + (abs(tid - 76.0) < 0.5 ? 0.30 : 0.06));
-        float spec = pow(max(dot(vNorm, H), 0.0), specPow) * specAmt * (1.0 - uNight * 0.7 + uLightning);
-        lit += vec3(1.0, 0.96, 0.86) * spec;
+        float specPow = isWater ? 44.0 : 22.0;
+        float specAmt = isWater ? 0.78 : (uRain * 0.42 + (abs(tid - 76.0) < 0.5 ? 0.38 : 0.08));
+        float spec = smoothstep(0.32, 0.55, pow(max(dot(vNorm, H), 0.0), specPow)) * specAmt * (1.0 - uNight * 0.65 + uLightning);
+        lit += vec3(1.05, 0.98, 0.85) * spec;
 
-        /* 16 Real-Time Dynamic Point Lights (Explosions, Headlights, Bonfires, Night Street Lamps, Muzzle Flash!) */
+        /* 16 Real-Time Dynamic Point Lights (38-Voxel Explosions, Bonfires, Headlights, Street Lamps, Muzzle Flash!) */
         for (int i = 0; i < 16; i++) {
           if (i >= uLightCount) break;
           vec3 d = uLights[i].xyz - vPos;
@@ -202,20 +212,20 @@
           if (dist < rad && rad > 0.1) {
             float att = 1.0 - dist / rad;
             att = att * att * uLightCol[i].w;
-            float ldot = max(dot(vNorm, normalize(d)), 0.28);
-            lit += base * uLightCol[i].rgb * att * ldot * 1.45;
+            float ldot = max(dot(vNorm, normalize(d)), 0.32);
+            lit += base * uLightCol[i].rgb * att * ldot * 1.55;
           }
         }
 
-        /* Distance Atmospheric Fog */
+        /* Clean Atmospheric Horizon Mist softens far background polygons so foreground action pops! */
         float camDist = length(vPos - uCam);
-        float fog = clamp((camDist - 16.0) / 72.0, 0.0, 1.0);
-        fog = fog * fog;
-        vec3 col = mix(lit, uFogCol, fog);
+        float fog = clamp((camDist - 15.0) / 58.0, 0.0, 1.0);
+        fog = fog * fog * (3.0 - 2.0 * fog);
+        vec3 col = mix(lit, uFogCol, fog * 0.92);
         fragColor = vec4(col, 1.0);
       }`);
 
-    /* 2. Instanced Textured 3D Box Shader (4,096 Soldiers, Tanks, Jeeps, Micro-Box Bonfires, Trees, Fountain, Ragdolls in 1 DRAW CALL!) */
+    /* 2. Instanced Stylized Pixel-Art 3D Box Shader (8,192 Sculpted Soldiers, Tanks, Jeeps, 38-Voxel Explosions in 1 DRAW CALL!) */
     const boxProg = link(`#version 300 es
       precision highp float;
       layout(location=0) in vec3 aPos;
@@ -240,7 +250,11 @@
         vec3 n1 = vec3(aNorm.x * cp + aNorm.z * sp, aNorm.y, -aNorm.x * sp + aNorm.z * cp);
         vNorm = normalize(vec3(n1.x * cy - n1.y * sy, n1.x * sy + n1.y * cy, n1.z));
         vPos = p2 + iA.xyz;
-        vUV = aUV;
+        /* Unified Pixel-Art Texel Density: scale UVs smoothly on larger props/tanks so pixels stay consistent! */
+        vec2 faceDim = (abs(aNorm.x) > 0.5) ? vec2(scale.y, scale.z) :
+                       ((abs(aNorm.y) > 0.5) ? vec2(scale.x, scale.z) : vec2(scale.x, scale.y));
+        vec2 uvScale = clamp(faceDim * 0.95, vec2(0.50), vec2(2.40));
+        vUV = aUV * uvScale;
         vMat = iMat;
         gl_Position = uVP * vec4(vPos, 1.0);
       }`, `#version 300 es
@@ -253,28 +267,43 @@
       uniform vec3 uCam, uFogCol, uSunDir;
       uniform float uNight, uLightning;
       out vec4 fragColor;
+      vec3 samplePixelArt(vec2 uv, float tid) {
+        vec2 p = uv * 64.0;
+        vec2 fw = max(fwidth(p), vec2(0.0005));
+        vec2 pUV = (floor(p) + clamp((fract(p) - 0.5) / fw + 0.5, 0.0, 1.0)) / 64.0;
+        return texture(uTex, vec3(pUV, tid)).rgb;
+      }
       void main(){
         float tid = floor(vMat.x + 0.5);
-        vec3 base = texture(uTex, vec3(vUV, tid)).rgb;
+        vec3 base = samplePixelArt(vUV, tid);
         float tm = vMat.w;
-        if (tm > 0.5 && tm < 1.5) base = mix(base, vec3(0.90, 0.18, 0.14), 0.52);      /* Hurt / Fuel red */
-        else if (tm > 1.5 && tm < 2.5) base = vec3(1.0, 0.42, 0.08);                    /* Fire orange */
-        else if (tm > 2.5 && tm < 3.5) base = vec3(1.0, 0.90, 0.46);                    /* Core flame / gold glow */
-        else if (tm > 3.5 && tm < 4.5) base = vec3(0.72, 0.94, 1.0);                    /* Water spray / Scope glint */
+        if (tm > 0.5 && tm < 1.5) base = mix(base, vec3(1.0, 0.20, 0.14), 0.55);         /* Hurt / Fuel red */
+        else if (tm > 1.5 && tm < 2.5) base = vec3(1.0, 0.44, 0.06);                    /* Vibrant Fire orange */
+        else if (tm > 2.5 && tm < 3.5) base = vec3(1.0, 0.94, 0.52);                    /* Core flame / gold spark */
+        else if (tm > 3.5 && tm < 4.5) base = vec3(0.62, 0.96, 1.0);                    /* Water jet / Scope glint */
         else if (tm > 4.5) {
           float camD = length(vPos - uCam);
-          float fogS = clamp((camD - 18.0) / 70.0, 0.0, 1.0);
-          fragColor = vec4(mix(vec3(0.42, 0.41, 0.40) * mix(1.0, 0.35, uNight), uFogCol, fogS), 0.48);
+          float fogS = clamp((camD - 15.0) / 58.0, 0.0, 1.0);
+          vec3 sc = mix(vec3(0.32, 0.31, 0.34), vec3(0.14, 0.14, 0.18), uNight);
+          fragColor = vec4(mix(sc, uFogCol, fogS * fogS), 0.56);
           return;
         }
-        float ndl = 0.50 + 0.55 * max(dot(vNorm, uSunDir), 0.0);
-        float nightDim = mix(1.0, 0.26, uNight) + uLightning * 0.80;
-        vec3 col = base * vMat.y * ndl * nightDim;
+        /* Stylized Stepped Cel Shading + Fortnite-Anime Fresnel Sun Rim-Light so soldiers/tanks POP! */
+        float ndlRaw = max(dot(vNorm, uSunDir), 0.0);
+        float ndl = mix(ndlRaw, floor(ndlRaw * 3.0 + 0.40) / 3.0, 0.60);
+        vec3 V = normalize(uCam - vPos);
+        float rim = pow(1.0 - max(dot(vNorm, V), 0.0), 2.8) * (0.40 + 0.45 * ndlRaw) * (1.0 - uNight * 0.6);
+        vec3 shadowCol = mix(vec3(0.56, 0.64, 0.84), vec3(0.20, 0.24, 0.38), uNight);
+        vec3 sunCol = mix(vec3(1.18, 1.06, 0.92), vec3(0.48, 0.58, 0.80), uNight);
+        vec3 col = base * mix(shadowCol, sunCol, clamp(0.38 + 0.72 * ndl, 0.0, 1.0)) * vMat.y * (0.85 + 0.32 * ndl);
+        col *= mix(1.0, 0.36, uNight) + uLightning * 0.85;
+        col += vec3(1.05, 0.95, 0.76) * rim * 0.45;
         /* Emissive HDR Glow triggers real GPU Bloom! */
-        col += base * vMat.z * 1.15;
+        col += base * vMat.z * 1.25;
         float camDist = length(vPos - uCam);
-        float fog = clamp((camDist - 16.0) / 72.0, 0.0, 1.0);
-        col = mix(col, uFogCol, fog * fog);
+        float fog = clamp((camDist - 15.0) / 58.0, 0.0, 1.0);
+        fog = fog * fog * (3.0 - 2.0 * fog);
+        col = mix(col, uFogCol, fog * 0.90);
         fragColor = vec4(col, 1.0);
       }`);
 
@@ -328,16 +357,25 @@
       vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
       void main(){
         vec3 col = texture(uScene, vUV).rgb;
-        /* Fast 9-tap HDR Bloom around bright flames, sun, muzzle flashes, chests & headlights */
+        /* Fortnite-Anime Stylized Crisp Ink Edge Outlines (clean silhouette separation!) */
+        vec3 cL = texture(uScene, vUV - vec2(uTexel.x, 0.0)).rgb;
+        vec3 cR = texture(uScene, vUV + vec2(uTexel.x, 0.0)).rgb;
+        vec3 cD = texture(uScene, vUV - vec2(0.0, uTexel.y)).rgb;
+        vec3 cU = texture(uScene, vUV + vec2(0.0, uTexel.y)).rgb;
+        float edge = length(cR - cL) + length(cU - cD);
+        float ink = smoothstep(0.32, 0.78, edge) * 0.34;
+        col *= (1.0 - ink);
+
+        /* Fast 9-tap HDR Bloom around bright flames, explosions, sun, chests & headlights */
         vec3 bloom = vec3(0.0);
         for (int dy = -2; dy <= 2; dy += 2) {
           for (int dx = -2; dx <= 2; dx += 2) {
             vec3 s = texture(uScene, vUV + vec2(float(dx), float(dy)) * uTexel * 2.5).rgb;
             float lum = dot(s, vec3(0.299, 0.587, 0.114));
-            if (lum > 0.85) bloom += (s - 0.72) * 0.14;
+            if (lum > 0.82) bloom += (s - 0.68) * 0.15;
           }
         }
-        col += bloom * 0.52;
+        col += bloom * 0.56;
 
         /* Radial Sun God-Rays peeking around Kaunas buildings & linden trees! */
         if (uSunScreen.x > -0.3 && uSunScreen.x < 1.3 && uNight < 0.7 && uRain < 0.7) {
@@ -349,7 +387,7 @@
             vec3 s = texture(uScene, clamp(p, 0.0, 1.0)).rgb;
             rays += smoothstep(0.88, 1.4, dot(s, vec3(0.3, 0.5, 0.2)));
           }
-          col += vec3(1.0, 0.86, 0.58) * (rays / 6.0) * 0.24 * (1.0 - uNight) * (1.0 - uRain);
+          col += vec3(1.0, 0.88, 0.56) * (rays / 6.0) * 0.26 * (1.0 - uNight) * (1.0 - uRain);
         }
 
         /* Crisp 4K Razor-Thin Slanted Rain Streaks during Thunderstorm */
@@ -360,10 +398,12 @@
           col += vec3(0.68, 0.78, 0.90) * streak * uRain * 0.48;
         }
 
-        /* Subtle Filmic Vignette + ACES Tone-Mapping */
+        /* Vibrant Stylized Saturation Pop + Subtle Vignette + ACES Filmic Tone-Mapping */
+        float luma = dot(col, vec3(0.299, 0.587, 0.114));
+        col = mix(vec3(luma), col, 1.18);
         vec2 vd = vUV - 0.5;
-        col *= 1.0 - dot(vd, vd) * 0.34;
-        fragColor = vec4(aces(col * 1.08), 1.0);
+        col *= 1.0 - dot(vd, vd) * 0.28;
+        fragColor = vec4(aces(col * 1.10), 1.0);
       }`);
 
     /* Unit textured cube VBO for Instanced Boxes (36 vertices: pos3, norm3, uv2) */
@@ -391,7 +431,7 @@
 
     const instVbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
-    gl.bufferData(gl.ARRAY_BUFFER, 4096 * 12 * 4, gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, 8192 * 12 * 4, gl.DYNAMIC_DRAW);
     gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 0);  gl.vertexAttribDivisor(3, 1);
     gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 48, 16); gl.vertexAttribDivisor(4, 1);
     gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 48, 32); gl.vertexAttribDivisor(5, 1);
@@ -437,7 +477,7 @@
       }
       gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
       gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       if (anisoExt) gl.texParameterf(gl.TEXTURE_2D_ARRAY, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, 8.0);
     }
 
@@ -595,9 +635,9 @@
       const vp = makeVP(cx, cy, cz, yaw, pitch, roll, fovDeg, cw / ch);
 
       const sunDir = [0.68, -0.55, 0.48];
-      let skyTop = [0.19, 0.34, 0.56], skyHor = [0.89, 0.77, 0.60], fogCol = [0.69, 0.63, 0.55];
-      if (mapId === 2) { skyTop = [0.30, 0.40, 0.49]; skyHor = [0.66, 0.70, 0.66]; fogCol = [0.54, 0.58, 0.54]; }
-      if (mapId === 3) { skyTop = [0.17, 0.46, 0.78]; skyHor = [0.91, 0.83, 0.64]; fogCol = [0.81, 0.73, 0.56]; }
+      let skyTop = [0.15, 0.42, 0.78], skyHor = [0.96, 0.80, 0.56], fogCol = [0.76, 0.68, 0.58];
+      if (mapId === 2) { skyTop = [0.24, 0.46, 0.64]; skyHor = [0.74, 0.80, 0.72]; fogCol = [0.60, 0.66, 0.60]; }
+      if (mapId === 3) { skyTop = [0.12, 0.50, 0.88]; skyHor = [0.98, 0.86, 0.62]; fogCol = [0.86, 0.76, 0.56]; }
       const lerp3 = (a, b, t) => [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t];
       if (rain > 0.01) {
         skyTop = lerp3(skyTop, [0.15,0.17,0.21], rain*0.82);
@@ -918,7 +958,7 @@
 
   async function boot() {
     try {
-      const resp = await fetch('frontline_v2.wasm?v=7', { cache: 'no-cache' });
+      const resp = await fetch('frontline_v2.wasm?v=8', { cache: 'no-cache' });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const bytes = await resp.arrayBuffer();
 
@@ -943,7 +983,7 @@
         glBtn.textContent = 'SW MODE';
       }
 
-      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · 80 AI TEX · KAUNAS 1:1 · ${useGL2 ? '4K WEBGL2' : 'SW'}`;
+      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · 80 HD-PIXEL TEX · KAUNAS 1:1 · ${useGL2 ? '4K STYLIZED' : 'SW'}`;
       loading.style.display = 'none';
       lastT = performance.now();
       requestAnimationFrame(frame);
