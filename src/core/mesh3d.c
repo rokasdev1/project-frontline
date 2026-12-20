@@ -1063,6 +1063,26 @@ void mesh3d_draw_viewmodel(const View3D *v, const GameState *g, uint32_t ambient
         vm_tube(v, &rig, -0.085f, -0.16f, -0.18f, 0.036f, -0.018f, -0.064f, -0.06f, 0.028f, 8, 0.0f, sleeve, 0.1f, false);
 
         if (pl->flash_t > 0.0f) vm_muzzle_flash(v, &rig, 0.0f, 0.030f, 0.245f, 0.058f, g->battle_time * 43.0f);
+    } else if (pl->weapon == WEAP_ROCKET) {
+        /* 3D PANZERFAUST 60 / PIAT ANTI-TANK & WALL-BREACHER LAUNCHER! */
+        uint32_t pf_olive = (rar > 0) ? steel : fl_rgb(138, 128, 92);
+        uint32_t pf_head  = (rar > 0) ? steel_lt : fl_rgb(82, 92, 72);
+        uint32_t pf_band  = fl_rgb(232, 186, 56);
+        /* Main steel launch tube */
+        vm_tube(v, &rig, 0.02f, 0.01f, -0.22f, 0.024f, 0.02f, 0.01f, 0.34f, 0.024f, 10, 0.0f, pf_olive, 0.9f, false);
+        /* Flip-up rangefinder iron sight */
+        vm_taper(v, &rig, 0.02f, 0.034f, 0.16f, 0.004f, 0.024f, 0.02f, 0.072f, 0.16f, 0.012f, 0.005f, steel_dk, 1.0f);
+        /* Iconic flared Panzerfaust shaped-charge warhead (only shown when loaded!) */
+        if (pl->ammo_mag[WEAP_ROCKET] > 0) {
+            vm_tube(v, &rig, 0.02f, 0.01f, 0.33f, 0.026f, 0.02f, 0.01f, 0.44f, 0.062f, 10, 0.0f, pf_head, 1.0f, false);
+            vm_tube(v, &rig, 0.02f, 0.01f, 0.43f, 0.062f, 0.02f, 0.01f, 0.46f, 0.060f, 10, 0.0f, pf_band, 1.2f, false);
+            vm_tube(v, &rig, 0.02f, 0.01f, 0.46f, 0.058f, 0.02f, 0.01f, 0.56f, 0.014f, 10, 0.0f, pf_head, 1.1f, false);
+        }
+        /* Firing lever & hands gripping launch tube */
+        vm_taper(v, &rig, 0.02f, 0.036f, -0.02f, 0.008f, 0.012f, 0.02f, 0.036f, 0.06f, 0.007f, 0.008f, steel_dk, 1.1f);
+        vm_tube(v, &rig, -0.022f, -0.035f, 0.12f, 0.026f, 0.016f, -0.018f, 0.14f, 0.025f, 6, 0.0f, skin, 0.0f, false);
+        vm_tube(v, &rig, -0.16f, -0.16f, -0.04f, 0.042f, -0.025f, -0.038f, 0.11f, 0.032f, 8, 0.0f, sleeve, 0.1f, false);
+        if (pl->flash_t > 0.0f) vm_muzzle_flash(v, &rig, 0.02f, 0.01f, 0.42f, 0.13f, g->battle_time * 37.0f);
     } else {
         float spin = pl->minigun_spin_ang;
         vm_tube(v, &rig, 0.0f, 0.00f, -0.16f, 0.062f, 0.0f, 0.00f,  0.07f, 0.058f, 10, 0.0f, steel_dk, 1.15f, false);
@@ -1229,4 +1249,86 @@ void mesh3d_draw_vehicle_cockpit(const View3D *v, const GameState *g, const Vehi
     if (veh->mg_flash_t > 0.0f) {
         vm_muzzle_flash(v, &rig, 0.22f, 0.02f, 0.72f, 0.095f, g->battle_time * 47.0f);
     }
+}
+
+/* ============================================================================
+   6. BATTLEFIELD V4 3D ENTITIES: ROCKETS, MEDKIT/AMMO CRATES, PARACHUTE & PLANES
+   ============================================================================ */
+void mesh3d_draw_rocket(const View3D *v, const Rocket *rk) {
+    if (!rk->active) return;
+    float dx = rk->x - v->cam_x, dy = rk->y - v->cam_y;
+    float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
+    if (tz_c <= 0.20f || tz_c > M3D_MAX_DIST + 20.0f) return;
+
+    draw_entity_box(v, rk->x, rk->y, rk->z, rk->yaw, 0.14f, 0.0f, 0.0f, 0.14f, 0.055f, 0.055f, 0.0f,
+                    fl_rgb(92, 102, 78), 248, 0, tz_c);
+    draw_entity_box(v, rk->x, rk->y, rk->z, rk->yaw, -0.10f, 0.0f, 0.0f, 0.14f, 0.032f, 0.032f, 0.0f,
+                    fl_rgb(255, 224, 92), 256, 0, tz_c);
+    draw_entity_box(v, rk->x, rk->y, rk->z, rk->yaw, -0.26f, 0.0f, 0.0f, 0.10f, 0.055f, 0.055f, 0.0f,
+                    fl_rgb(255, 134, 38), 256, 0, tz_c);
+}
+
+void mesh3d_draw_gadget(const View3D *v, const GadgetCrate *gc, uint32_t ambient_shade) {
+    if (!gc->active) return;
+    float dx = gc->x - v->cam_x, dy = gc->y - v->cam_y;
+    float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
+    if (tz_c <= 0.25f || tz_c > M3D_MAX_DIST) return;
+
+    draw_ground_shadow(v, gc->x, gc->y, gc->z, 0.32f);
+    if (gc->kind == 0) {
+        /* Medic's White Field Medkit + Bold Red Cross on top & sides! */
+        draw_entity_box(v, gc->x, gc->y, gc->z, 0.25f, 0.0f, 0.0f, 0.14f, 0.24f, 0.18f, 0.14f, 0.0f,
+                        fl_rgb(228, 226, 218), ambient_shade, 0, tz_c);
+        draw_entity_box(v, gc->x, gc->y, gc->z, 0.25f, 0.0f, 0.0f, 0.29f, 0.12f, 0.04f, 0.015f, 0.0f,
+                        fl_rgb(224, 42, 38), 256, 0, tz_c);
+        draw_entity_box(v, gc->x, gc->y, gc->z, 0.25f, 0.0f, 0.0f, 0.29f, 0.04f, 0.12f, 0.015f, 0.0f,
+                        fl_rgb(224, 42, 38), 256, 0, tz_c);
+    } else {
+        /* Support's Olive Steel Ammo Crate + Gold Stencil Trim! */
+        draw_entity_box(v, gc->x, gc->y, gc->z, 0.4f, 0.0f, 0.0f, 0.16f, 0.28f, 0.18f, 0.16f, 0.0f,
+                        fl_rgb(76, 92, 62), ambient_shade, 0, tz_c);
+        draw_entity_box(v, gc->x, gc->y, gc->z, 0.4f, 0.0f, 0.0f, 0.32f, 0.22f, 0.05f, 0.02f, 0.0f,
+                        fl_rgb(242, 206, 78), 256, 0, tz_c);
+    }
+}
+
+void mesh3d_draw_supply_drop(const View3D *v, const SupplyDrop *sd, uint32_t ambient_shade) {
+    if (!sd->active) return;
+    float dx = sd->x - v->cam_x, dy = sd->y - v->cam_y;
+    float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
+    if (tz_c <= 0.35f || tz_c > M3D_MAX_DIST + 40.0f) return;
+
+    float sway = sinf(sd->sway_t) * 0.22f;
+    /* Heavy gold-banded supply crate */
+    draw_entity_box(v, sd->x, sd->y, sd->z, sway, 0.0f, 0.0f, 0.38f, 0.44f, 0.44f, 0.38f, 0.0f,
+                    fl_rgb(92, 102, 70), ambient_shade, 0, tz_c);
+    draw_entity_box(v, sd->x, sd->y, sd->z, sway, 0.0f, 0.0f, 0.38f, 0.46f, 0.10f, 0.40f, 0.0f,
+                    fl_rgb(255, 202, 56), 256, 0, tz_c);
+    /* Billowing 3D White Silk Parachute Canopy overhead! */
+    uint32_t silk = fl_rgb(236, 232, 222);
+    uint32_t silk_dk = fl_rgb(198, 192, 180);
+    draw_entity_box(v, sd->x, sd->y, sd->z, sway, 0.0f, 0.0f, 2.45f, 1.35f, 1.35f, 0.28f, 0.0f, silk, 250, 0, tz_c);
+    draw_entity_box(v, sd->x, sd->y, sd->z, sway, 0.0f, 0.0f, 2.15f, 1.55f, 1.55f, 0.16f, 0.0f, silk_dk, 238, 0, tz_c);
+    /* Rigging shrouds */
+    draw_entity_limb(v, sd->x, sd->y, sd->z, sway, -0.35f, -0.35f, 0.72f, 0.015f, -1.15f, -1.15f, 2.05f, 0.015f, silk_dk, 220, 0, tz_c, false);
+    draw_entity_limb(v, sd->x, sd->y, sd->z, sway,  0.35f,  0.35f, 0.72f, 0.015f,  1.15f,  1.15f, 2.05f, 0.015f, silk_dk, 220, 0, tz_c, false);
+    draw_entity_limb(v, sd->x, sd->y, sd->z, sway, -0.35f,  0.35f, 0.72f, 0.015f, -1.15f,  1.15f, 2.05f, 0.015f, silk_dk, 220, 0, tz_c, false);
+    draw_entity_limb(v, sd->x, sd->y, sd->z, sway,  0.35f, -0.35f, 0.72f, 0.015f,  1.15f, -1.15f, 2.05f, 0.015f, silk_dk, 220, 0, tz_c, false);
+}
+
+void mesh3d_draw_sky_plane(const View3D *v, const SkyPlane *sp) {
+    if (!sp->active) return;
+    float dx = sp->x - v->cam_x, dy = sp->y - v->cam_y;
+    float tz_c = v->inv_det * (-v->plane_y * dx + v->plane_x * dy);
+    if (tz_c <= 2.0f || tz_c > 110.0f) return;
+
+    uint32_t body = fl_rgb(76, 84, 78);
+    uint32_t wing = fl_rgb(92, 98, 90);
+    uint32_t nose = fl_rgb(214, 178, 56);
+    /* Fuselage + Swept Wings + Tailplane + Vertical Stabilizer + Yellow Cowling */
+    draw_entity_box(v, sp->x, sp->y, sp->z, sp->yaw, 0.0f,  0.0f, 0.0f,  1.95f, 0.28f, 0.26f, 0.0f, body, 232, 0, tz_c);
+    draw_entity_box(v, sp->x, sp->y, sp->z, sp->yaw, 0.35f, 0.0f, -0.05f, 0.55f, 2.45f, 0.08f, 0.0f, wing, 240, 0, tz_c);
+    draw_entity_box(v, sp->x, sp->y, sp->z, sp->yaw, -1.55f, 0.0f, 0.12f, 0.35f, 0.90f, 0.06f, 0.0f, wing, 235, 0, tz_c);
+    draw_entity_box(v, sp->x, sp->y, sp->z, sp->yaw, -1.65f, 0.0f, 0.42f, 0.32f, 0.06f, 0.42f, 0.0f, body, 228, 0, tz_c);
+    draw_entity_box(v, sp->x, sp->y, sp->z, sp->yaw,  1.98f, 0.0f, 0.0f,  0.22f, 0.24f, 0.24f, 0.0f, nose, 250, 0, tz_c);
 }

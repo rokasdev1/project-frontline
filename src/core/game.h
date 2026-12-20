@@ -16,8 +16,17 @@ typedef enum {
     SCREEN_PAUSED,
     SCREEN_SETTINGS,
     SCREEN_VICTORY,
-    SCREEN_DEFEAT
+    SCREEN_DEFEAT,
+    SCREEN_DEPLOY
 } ScreenMode;
+
+typedef enum {
+    CLASS_ASSAULT = 0,  /* SMG + Panzerfaust 60 Rocket Launcher (wall breacher!) */
+    CLASS_MEDIC   = 1,  /* Rifle + Deployable Field Medkit [F] + Fast Regen */
+    CLASS_SUPPORT = 2,  /* MG-134 Rotary Minigun + Deployable Ammo Crate [F] + Shield */
+    CLASS_RECON   = 3,  /* Scoped Sniper Rifle (3.5x Optics!) + Recon Spot Flare [F] */
+    CLASS_COUNT   = 4
+} PlayerClass;
 
 typedef enum {
     PARTICLE_SPARK = 0,
@@ -43,12 +52,58 @@ typedef struct {
     uint32_t color;
 } Tracer;
 
-#define MAX_GRENADES   24
-#define MAX_EXPLOSIONS 16
-#define MAX_SHELLS     4
-#define MAX_DECALS     48
-#define MAX_CRATES     48
-#define MAX_HELMETS    16
+#define MAX_GRENADES     24
+#define MAX_EXPLOSIONS   16
+#define MAX_SHELLS       12
+#define MAX_DECALS       48
+#define MAX_CRATES       48
+#define MAX_HELMETS      16
+#define MAX_ROCKETS      12
+#define MAX_GADGETS      12
+#define MAX_DROPS        4
+#define MAX_PLANES       4
+#define MAX_DYN_LIGHTS   12
+
+typedef struct {
+    bool    active;
+    bool    by_player;
+    uint8_t side;
+    float   x, y, z;
+    float   vx, vy, vz;
+    float   yaw, pitch;
+    float   life;
+} Rocket;
+
+typedef struct {
+    bool    active;
+    uint8_t kind;   /* 0 = Field Medkit (Medic), 1 = Ammo Box (Support) */
+    uint8_t side;
+    float   x, y, z;
+    float   life;
+    float   pulse_t;
+} GadgetCrate;
+
+typedef struct {
+    bool  active;
+    float x, y, z;
+    float target_z;
+    float sway_t;
+} SupplyDrop;
+
+typedef struct {
+    bool  active;
+    float x, y, z;
+    float vx, vy;
+    float yaw;
+    float flak_t;
+} SkyPlane;
+
+typedef struct {
+    float    x, y, z;
+    float    radius;
+    float    intensity; /* 0..1 */
+    uint32_t color;
+} DynamicLight;
 
 typedef struct {
     bool  active;
@@ -180,10 +235,21 @@ typedef struct {
     float flash_t;
     float switch_t;
 
-    int   selected_spawn; /* 0=HQ, 1..3=Sector/Forward Squad */
+    int   selected_spawn; /* 0=HQ, 1..5=Captured Flags / Forward Squad */
     bool  grenade_warn;
     int   vehicle_idx;    /* -1 = on foot, >=0 = driving motorized WWII Scout Jeep! */
     float veh_look_yaw;   /* smooth free head-turn inside open-top Jeep */
+
+    /* Battlefield V4 Class, Squad Requisition, Slide & Gadgets */
+    PlayerClass pclass;
+    int   squad_points;   /* Requisition points for [X] Artillery (500) & [C] Supply Drop (350)! */
+    float slide_t;        /* Tactical sprint-slide timer */
+    float slide_vx, slide_vy;
+    float slide_roll;
+    float gadget_cd;
+    float spot_cd;
+    float callin_cd;
+    int   walls_breached;
 
     int   score;
     char  score_popup[48];
@@ -234,6 +300,12 @@ typedef struct GameState {
     int            helmet_cursor;
     Vehicle        vehicles[MAX_VEHICLES];
     int            vehicle_count;
+    Rocket         rockets[MAX_ROCKETS];
+    GadgetCrate    gadgets[MAX_GADGETS];
+    SupplyDrop     drops[MAX_DROPS];
+    SkyPlane       planes[MAX_PLANES];
+    DynamicLight   dyn_lights[MAX_DYN_LIGHTS];
+    int            dyn_light_count;
     uint32_t       map_rev;
 
     /* Game Mode Specific Live State (Battle Royale Storm, TDM Score, Wave Survival) */
@@ -297,6 +369,14 @@ void game_award_score(GameState *g, int pts, const char *reason);
 void game_trigger_explosion(GameState *g, float x, float y, float z, float radius,
                             float max_dmg, bool by_player);
 bool game_spawn_point_available(const GameState *g, int slot, float *out_x, float *out_y, float *out_yaw);
+void game_fire_rocket(GameState *g, Side side, bool by_player,
+                      float x, float y, float z, float yaw, float pitch);
+void game_call_artillery(GameState *g);
+void game_call_supply_drop(GameState *g);
+void game_deploy_gadget(GameState *g);
+int  game_spot_enemies(GameState *g, float max_range, float cone_cos);
+const char *game_class_name(PlayerClass c);
+const char *game_class_desc(PlayerClass c);
 const char *game_mode_name(GameMode m);
 const char *game_rarity_name(uint8_t r);
 uint32_t    game_rarity_color(uint8_t r);

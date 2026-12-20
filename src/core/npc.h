@@ -52,6 +52,7 @@ typedef struct {
     float cover_y[MAX_NPCS];
     float dead_t[MAX_NPCS];
     float step_t[MAX_NPCS];
+    float spotted_t[MAX_NPCS]; /* Battlefield 3D [Q] Spot timer */
 
     int16_t grid_head[SPATIAL_CELLS];
     int16_t grid_next[MAX_NPCS];

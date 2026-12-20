@@ -51,4 +51,10 @@ void mesh3d_draw_vehicle(const View3D *v, const Vehicle *veh, uint32_t ambient_s
 /* Draw 3D First-Person Open-Top Scout Jeep Cockpit (hood, rotating steering wheel, pintle MG) */
 void mesh3d_draw_vehicle_cockpit(const View3D *v, const GameState *g, const Vehicle *veh, uint32_t ambient_shade);
 
+/* Battlefield V4 3D Entities: Panzerfaust Rockets, Medkit/Ammo Gadgets, Parachute Drops & WWII Aircraft */
+void mesh3d_draw_rocket(const View3D *v, const Rocket *rk);
+void mesh3d_draw_gadget(const View3D *v, const GadgetCrate *gc, uint32_t ambient_shade);
+void mesh3d_draw_supply_drop(const View3D *v, const SupplyDrop *sd, uint32_t ambient_shade);
+void mesh3d_draw_sky_plane(const View3D *v, const SkyPlane *sp);
+
 #endif /* FRONTLINE_MESH3D_H */

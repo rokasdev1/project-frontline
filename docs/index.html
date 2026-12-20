@@ -30,7 +30,7 @@
     </div>
   </div>
   <div id="bar">
-    <div><span class="pill">WASD</span> Move/Drive &nbsp;<span class="pill">E</span> Drive Jeep / Open Chest &nbsp;<span class="pill">Q</span> Horn &nbsp;<span class="pill">SHIFT</span> Crouch &nbsp;<span class="pill">SPACE</span> Jump/Brake &nbsp;<span class="pill">1-4</span> Weapons &nbsp;<span class="pill">TAB</span> Scores &nbsp;<span class="pill">ESC</span> Pause</div>
+    <div><span class="pill">1-5</span> Weapons (5:RPG) &nbsp;<span class="pill">F</span> Class Gadget &nbsp;<span class="pill">Q</span> Spot/Horn &nbsp;<span class="pill">X</span> Arty &nbsp;<span class="pill">C</span> Drop &nbsp;<span class="pill">E</span> Jeep/Chest &nbsp;<span class="pill">V</span> Deploy Map &nbsp;<span class="pill">SHIFT</span> Crouch/Slide</div>
     <div style="display:flex;gap:6px;align-items:center">
       <span class="pill" id="meta">WASM · 100% C11</span>
       <a class="btn" href="./legacy/">LEGACY BUILD</a>
@@ -245,10 +245,10 @@
 
   async function boot() {
     try {
-      const resp = await fetch('frontline_v2.wasm?v=4', { cache: 'no-cache' });
+      const resp = await fetch('frontline_v2.wasm?v=5', { cache: 'no-cache' });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const bytes = await resp.arrayBuffer();
-      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · 4 MASSIVE MAPS · 48 AI TEXTURES · JEEPS`;
+      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · DENSE CITIES · DESTRUCTION · 4 CLASSES`;
 
       let memRef = null;
       const imports = makeWasiImports(() => memRef);

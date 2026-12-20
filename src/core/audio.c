@@ -119,7 +119,12 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
         [SFX_LOOT_OPEN]      = 12127, /* 0.55s */
         [SFX_LOOT_LEGENDARY] = 19845, /* 0.90s */
         [SFX_VEHICLE_HORN]   = 11025, /* 0.50s vintage WWII dual-tone Jeep horn! */
-        [SFX_VEHICLE_IMPACT] = 8820   /* 0.40s heavy metallic crunch & thud */
+        [SFX_VEHICLE_IMPACT] = 8820,  /* 0.40s heavy metallic crunch & thud */
+        [SFX_ROCKET_FIRE]    = 15435, /* 0.70s Panzerfaust propellant WHOOSH + tube blast */
+        [SFX_WALL_CRUMBLE]   = 19845, /* 0.90s heavy falling brick & masonry collapse */
+        [SFX_SPOT_PING]      = 3528,  /* 0.16s crisp Battlefield tactical spot blip */
+        [SFX_RADIO_CALLIN]   = 13230, /* 0.60s WWII field radio static squelch + confirm */
+        [SFX_GADGET_DROP]    = 5512   /* 0.25s heavy medkit/ammo crate thump + latch */
     };
 
     size_t total_samples = 0;
@@ -454,6 +459,82 @@ void audio_init(AudioEngine *ae, uint32_t seed) {
             float s = sinf(ph) * expf(-t * 10.0f) * 0.95f + lp * expf(-t * 14.0f) * 0.85f +
                       sinf(FL_TAU * 680.0f * t) * expf(-t * 28.0f) * 0.35f;
             d[i] = f_to_s16(tanhf(s * 1.15f));
+        }
+    }
+
+    /* Panzerfaust Rocket Launch: tube ignition thump + roaring pressurized rocket whoosh! */
+    {
+        int16_t *d = ae->sfx[SFX_ROCKET_FIRE].samples;
+        int n = LENS[SFX_ROCKET_FIRE];
+        float lp = 0.0f, hp = 0.0f, prev = 0.0f, ph = 0.0f;
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float wn = synth_noise(&r);
+            lp += (wn - lp) * 0.22f;
+            hp = 0.78f * (hp + wn - prev); prev = wn;
+            float f = 185.0f * expf(-t * 16.0f) + 54.0f;
+            ph += FL_TAU * f / (float)AUDIO_SAMPLE_RATE;
+            float thump = sinf(ph) * expf(-t * 14.0f) * 0.95f;
+            float whoosh_env = (t < 0.04f ? t / 0.04f : 1.0f) * expf(-t * 4.2f);
+            float whoosh = (lp * 1.15f + hp * 0.55f) * whoosh_env;
+            d[i] = f_to_s16(tanhf((thump + whoosh) * 1.15f));
+        }
+    }
+
+    /* Destructible Building Wall Collapse: deep rubble rumble + cascading falling bricks! */
+    {
+        int16_t *d = ae->sfx[SFX_WALL_CRUMBLE].samples;
+        int n = LENS[SFX_WALL_CRUMBLE];
+        float lp1 = 0.0f, lp2 = 0.0f;
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float wn = synth_noise(&r);
+            lp1 += (wn - lp1) * 0.14f;
+            lp2 += (lp1 - lp2) * 0.07f;
+            float rumble = lp2 * 3.4f * expf(-t * 2.2f);
+            float clatter = ((rng_u32(&r) & 7u) == 0) ? wn * expf(-t * 2.0f) * 0.85f : 0.0f;
+            float env = (t < 0.03f ? t / 0.03f : 1.0f);
+            d[i] = f_to_s16(tanhf((rumble + clatter) * env * 0.95f));
+        }
+    }
+
+    /* Battlefield 3D Enemy Spot Ping */
+    {
+        int16_t *d = ae->sfx[SFX_SPOT_PING].samples;
+        int n = LENS[SFX_SPOT_PING];
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float f = (t < 0.06f) ? 880.0f : 1320.0f;
+            float s = sinf(FL_TAU * f * t) * expf(-t * 26.0f);
+            d[i] = f_to_s16(s * 0.72f);
+        }
+    }
+
+    /* WWII Field Radio Squelch + Call-In Confirmation */
+    {
+        int16_t *d = ae->sfx[SFX_RADIO_CALLIN].samples;
+        int n = LENS[SFX_RADIO_CALLIN];
+        float bp = 0.0f;
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float wn = synth_noise(&r);
+            bp += (wn - bp) * 0.35f;
+            float sq = (t < 0.12f || t > 0.48f) ? bp * 0.65f : bp * 0.18f;
+            float tone = (t > 0.12f && t < 0.45f)
+                         ? sinf(FL_TAU * ((t < 0.28f) ? 620.0f : 840.0f) * t) * 0.48f : 0.0f;
+            d[i] = f_to_s16(tanhf((sq + tone) * 0.9f));
+        }
+    }
+
+    /* Deployable Medkit / Ammo Crate Thump + Steel Latch */
+    {
+        int16_t *d = ae->sfx[SFX_GADGET_DROP].samples;
+        int n = LENS[SFX_GADGET_DROP];
+        for (int i = 0; i < n; i++) {
+            float t = (float)i / (float)AUDIO_SAMPLE_RATE;
+            float thud = sinf(FL_TAU * (120.0f - t * 240.0f) * t) * expf(-t * 24.0f) * 0.8f;
+            float latch = (t > 0.09f) ? sinf(FL_TAU * 1650.0f * t) * expf(-(t - 0.09f) * 55.0f) * 0.45f : 0.0f;
+            d[i] = f_to_s16((thud + latch) * 0.85f);
         }
     }
 }

@@ -6,11 +6,11 @@
 
 const char *config_map_name(MapId id) {
     switch (id) {
-        case MAP_CITADEL:    return "OPERATION CITADEL (450M)";
-        case MAP_METROPOLIS: return "IRON METROPOLIS (900M CITY)";
-        case MAP_ARDENNES:   return "ARDENNES WOODS (900M FOREST)";
-        case MAP_SUNSCORCH:  return "SUNSCORCH HARBOR (900M DESERT)";
-        default:             return "OPERATION CITADEL (450M)";
+        case MAP_CITADEL:    return "OPERATION CITADEL (CLASSIC)";
+        case MAP_METROPOLIS: return "IRON METROPOLIS (DENSE CITY)";
+        case MAP_ARDENNES:   return "ARDENNES WOODS (FOREST)";
+        case MAP_SUNSCORCH:  return "SUNSCORCH HARBOR (KASBAH)";
+        default:             return "OPERATION CITADEL (CLASSIC)";
     }
 }
 

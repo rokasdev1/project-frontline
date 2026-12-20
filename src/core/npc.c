@@ -63,6 +63,7 @@ int npc_spawn(NpcPool *pool, Side side, float x, float y, float yaw,
     pool->cover_y[slot]     = y;
     pool->dead_t[slot]      = 0.0f;
     pool->step_t[slot]      = 0.0f;
+    pool->spotted_t[slot]   = 0.0f;
 
     if (slot + 1 > pool->count) pool->count = slot + 1;
     return slot;
@@ -444,6 +445,7 @@ void npc_update_all(GameState *g, float dt) {
         if (p->fire_cd[i] > 0.0f) p->fire_cd[i] -= dt;
         if (p->flash_t[i] > 0.0f) p->flash_t[i] -= dt;
         if (p->hurt_t[i] > 0.0f)  p->hurt_t[i] -= dt;
+        if (p->spotted_t[i] > 0.0f) p->spotted_t[i] -= dt;
         if (p->suppression[i] > 0.0f) p->suppression[i] = fmaxf(0.0f, p->suppression[i] - dt * 0.22f);
         if (p->reload_t[i] > 0.0f) {
             p->reload_t[i] -= dt;

@@ -17,9 +17,10 @@ enum {
     CELL_FLAG_INDOOR     = 1 << 0,
     CELL_FLAG_COVER_SPOT = 1 << 1,
     CELL_FLAG_DAMAGED    = 1 << 2,
-    CELL_FLAG_RAIL_NS    = 1 << 3,
-    CELL_FLAG_RAIL_EW    = 1 << 4,
-    CELL_FLAG_WATER      = 1 << 5
+    CELL_FLAG_RAIL_NS       = 1 << 3,
+    CELL_FLAG_RAIL_EW       = 1 << 4,
+    CELL_FLAG_WATER         = 1 << 5,
+    CELL_FLAG_DESTRUCTIBLE  = 1 << 6
 };
 
 /* 48 Bespoke Nano Banana 3 Textures (3 x 4x4 sheets, 97.5 KB compressed!) */
@@ -167,11 +168,14 @@ typedef struct {
     Vec2      vehicle_spawns[MAX_VEHICLES];
     float     vehicle_yaws[MAX_VEHICLES];
     int       vehicle_spawn_count;
+
+    int       walls_destroyed;
 } GameMap;
 
 void map_build(GameMap *m, MapId map_id, uint32_t seed, int fortification);
 void map_build_warsaw(GameMap *m, uint32_t seed, int fortification);
 void map_build_flow_fields(GameMap *m);
+int  map_blast_radius(GameMap *m, float wx, float wy, float radius, Vec2 *out_tiles, int max_out);
 
 static inline bool map_in_bounds(int x, int y) {
     return (unsigned)x < MAP_W && (unsigned)y < MAP_H;

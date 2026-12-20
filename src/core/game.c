@@ -2,6 +2,26 @@
 #include <stdio.h>
 #include <string.h>
 
+const char *game_class_name(PlayerClass c) {
+    switch (c) {
+        case CLASS_ASSAULT: return "ASSAULT";
+        case CLASS_MEDIC:   return "MEDIC";
+        case CLASS_SUPPORT: return "SUPPORT";
+        case CLASS_RECON:   return "RECON";
+        default:            return "ASSAULT";
+    }
+}
+
+const char *game_class_desc(PlayerClass c) {
+    switch (c) {
+        case CLASS_ASSAULT: return "MP38 SMG + PANZERFAUST 60 WALL BREACHER";
+        case CLASS_MEDIC:   return "RIFLE + FIELD MEDKIT [F] + FAST REGEN";
+        case CLASS_SUPPORT: return "MG-134 MINIGUN + AMMO BOX [F] + SHIELD";
+        case CLASS_RECON:   return "3.5X OPTICAL SNIPER + SPOT FLARE [F]";
+        default:            return "MP38 SMG + PANZERFAUST 60 WALL BREACHER";
+    }
+}
+
 const char *game_mode_name(GameMode m) {
     switch (m) {
         case MODE_CONQUEST:      return "CONQUEST";
@@ -34,8 +54,10 @@ uint32_t game_rarity_color(uint8_t r) {
 
 void game_award_score(GameState *g, int pts, const char *reason) {
     g->player.score += pts;
+    g->player.squad_points += pts;
+    if (g->player.squad_points > 2500) g->player.squad_points = 2500;
     snprintf(g->player.score_popup, sizeof(g->player.score_popup), "%s", reason);
-    g->player.score_popup_t = 2.0f;
+    g->player.score_popup_t = 2.2f;
 }
 
 void game_push_feed(GameState *g, const char *text, uint32_t color) {
@@ -148,26 +170,19 @@ bool game_spawn_point_available(const GameState *g, int slot, float *out_x, floa
 
     if (slot == 0) {
         Vec2 sp = (s == SIDE_ATTACKER) ? g->map.attacker_spawns[0] : g->map.defender_spawns[0];
-        *out_x = sp.x; *out_y = sp.y + ((s == SIDE_ATTACKER) ? -4.0f : 4.0f);
+        *out_x = sp.x; *out_y = sp.y + ((s == SIDE_ATTACKER) ? -3.0f : 3.0f);
         *out_yaw = base_yaw;
         return true;
     }
-    if (slot == 1 && g->map.obj_count >= 1) {
-        if (g->map.objectives[0].owner != s) return false;
-        *out_x = g->map.objectives[0].x;
-        *out_y = g->map.objectives[0].y + (s == SIDE_ATTACKER ? 5.0f : -5.0f);
-        *out_yaw = base_yaw;
-        return true;
-    }
-    if (slot == 2 && g->map.obj_count >= 2) {
-        int oi = (g->map.obj_count >= 5) ? 3 : 1;
+    if (slot >= 1 && slot <= g->map.obj_count) {
+        int oi = slot - 1;
         if (g->map.objectives[oi].owner != s) return false;
         *out_x = g->map.objectives[oi].x;
-        *out_y = g->map.objectives[oi].y + (s == SIDE_ATTACKER ? 6.0f : -6.0f);
+        *out_y = g->map.objectives[oi].y + (s == SIDE_ATTACKER ? 4.0f : -4.0f);
         *out_yaw = base_yaw;
         return true;
     }
-    if (slot == 3) {
+    if (slot == g->map.obj_count + 1) {
         int best_i = -1;
         float best_score = (s == SIDE_ATTACKER) ? 1e9f : -1e9f;
         for (int i = 0; i < g->npcs.count; i++) {
@@ -191,6 +206,9 @@ static void reset_player_for_spawn(GameState *g, bool first_spawn) {
     Player *pl = &g->player;
     int prev_kills = pl->kills, prev_hs = pl->headshots, prev_deaths = pl->deaths;
     int prev_fired = pl->shots_fired, prev_hit = pl->shots_hit, prev_score = pl->score;
+    int prev_sq = first_spawn ? 400 : pl->squad_points; /* Start with 400 pts so 1-2 kills unlock Call-Ins! */
+    int prev_breach = first_spawn ? 0 : pl->walls_breached;
+    PlayerClass prev_class = pl->pclass;
     bool ever_died = pl->ever_died;
     int sel_spawn = first_spawn ? 0 : pl->selected_spawn;
     uint8_t prev_rar[WEAP_COUNT];
@@ -203,6 +221,9 @@ static void reset_player_for_spawn(GameState *g, bool first_spawn) {
 
     memset(pl, 0, sizeof(*pl));
     pl->vehicle_idx = -1;
+    pl->pclass = prev_class;
+    pl->squad_points = prev_sq;
+    pl->walls_breached = prev_breach;
     if (!first_spawn) {
         pl->kills = prev_kills; pl->headshots = prev_hs; pl->deaths = prev_deaths;
         pl->shots_fired = prev_fired; pl->shots_hit = prev_hit; pl->score = prev_score;
@@ -262,12 +283,192 @@ static void reset_player_for_spawn(GameState *g, bool first_spawn) {
     pl->max_hp = 100.0f; pl->hp = 100.0f;
     pl->shield = (g->cfg.mode == MODE_BATTLE_ROYALE || g->cfg.mode == MODE_LAST_STAND) ? 25.0f : 0.0f;
     pl->stamina = 100.0f; pl->alive = true; pl->fire_cd = 0.20f;
-    pl->weapon = WEAP_RIFLE; pl->grenades = 3;
+    pl->grenades = 3;
     for (int i = 0; i < WEAP_COUNT; i++) {
         const WeaponDef *wd = weapon_get_def((WeaponId)i);
         pl->ammo_mag[i] = wd->mag_size;
         pl->ammo_res[i] = wd->start_reserve;
     }
+    /* Apply Battlefield Class Loadout Bonuses! */
+    switch (pl->pclass) {
+        case CLASS_ASSAULT:
+            pl->weapon = WEAP_SMG;
+            pl->ammo_res[WEAP_ROCKET] = 4;
+            pl->grenades = 4;
+            break;
+        case CLASS_MEDIC:
+            pl->weapon = WEAP_RIFLE;
+            pl->shield = fmaxf(pl->shield, 25.0f);
+            break;
+        case CLASS_SUPPORT:
+            pl->weapon = WEAP_MINIGUN;
+            pl->shield = fmaxf(pl->shield, 50.0f);
+            break;
+        case CLASS_RECON:
+            pl->weapon = WEAP_RIFLE;
+            pl->ammo_res[WEAP_RIFLE] = 80;
+            break;
+        default:
+            pl->weapon = WEAP_SMG;
+            break;
+    }
+}
+
+void game_fire_rocket(GameState *g, Side side, bool by_player,
+                      float x, float y, float z, float yaw, float pitch) {
+    for (int i = 0; i < MAX_ROCKETS; i++) {
+        if (!g->rockets[i].active) {
+            Rocket *rk = &g->rockets[i];
+            float cp = cosf(pitch), sp = sinf(pitch);
+            rk->active = true; rk->by_player = by_player; rk->side = (uint8_t)side;
+            rk->x = x + cosf(yaw) * 0.55f;
+            rk->y = y + sinf(yaw) * 0.55f;
+            rk->z = z - 0.04f;
+            rk->vx = cosf(yaw) * cp * 26.0f;
+            rk->vy = sinf(yaw) * cp * 26.0f;
+            rk->vz = sp * 26.0f + 0.35f;
+            rk->yaw = yaw; rk->pitch = pitch;
+            rk->life = 3.2f;
+            return;
+        }
+    }
+}
+
+void game_call_artillery(GameState *g) {
+    Player *pl = &g->player;
+    if (pl->squad_points < 500 || pl->callin_cd > 0.0f) {
+        if (pl->squad_points < 500) game_push_feed(g, "NEED 500 SQUAD PTS FOR ARTILLERY BARRAGE [X]", fl_rgb(232, 168, 92));
+        return;
+    }
+    pl->squad_points -= 500;
+    pl->callin_cd = 6.0f;
+    float rdx = cosf(pl->yaw), rdy = sinf(pl->yaw);
+    float dist = 34.0f, tx = pl->x + rdx * 34.0f, ty = pl->y + rdy * 34.0f;
+    map_raycast(&g->map, pl->x, pl->y, tx, ty, false, &dist, &tx, &ty, NULL);
+    tx = fl_clampf(tx, 6.0f, (float)(g->map.width - 6));
+    ty = fl_clampf(ty, 6.0f, (float)(g->map.height - 6));
+
+    int spawned = 0;
+    for (int i = 0; i < MAX_SHELLS && spawned < 6; i++) {
+        if (!g->shells[i].active) {
+            g->shells[i].active = true;
+            g->shells[i].x = fl_clampf(tx + rng_range(&g->rng, -7.5f, 7.5f), 5.0f, (float)(g->map.width - 5));
+            g->shells[i].y = fl_clampf(ty + rng_range(&g->rng, -7.5f, 7.5f), 5.0f, (float)(g->map.height - 5));
+            g->shells[i].timer = 1.35f + (float)spawned * 0.42f;
+            spawned++;
+        }
+    }
+    audio_play_2d(&g->audio, SFX_RADIO_CALLIN, 0.92f, 1.0f, 10);
+    audio_play_3d(&g->audio, SFX_SHELL_WHISTLE, tx, ty, 1.1f, 9);
+    set_banner(g, "HEAVY ARTILLERY BARRAGE INBOUND!", 2.8f);
+    game_push_feed(g, "RADIO: 6-SHELL ARTILLERY STRIKE ON TARGET!", fl_rgb(255, 198, 72));
+}
+
+void game_call_supply_drop(GameState *g) {
+    Player *pl = &g->player;
+    if (pl->squad_points < 350 || pl->callin_cd > 0.0f) {
+        if (pl->squad_points < 350) game_push_feed(g, "NEED 350 SQUAD PTS FOR SUPPLY DROP [C]", fl_rgb(232, 168, 92));
+        return;
+    }
+    for (int i = 0; i < MAX_DROPS; i++) {
+        if (!g->drops[i].active) {
+            pl->squad_points -= 350;
+            pl->callin_cd = 4.5f;
+            float dx = fl_clampf(pl->x + cosf(pl->yaw) * 6.5f, 6.0f, (float)(g->map.width - 6));
+            float dy = fl_clampf(pl->y + sinf(pl->yaw) * 6.5f, 6.0f, (float)(g->map.height - 6));
+            if (!map_is_walkable(&g->map, (int)dx, (int)dy)) { dx = pl->x; dy = pl->y; }
+            SupplyDrop *sd = &g->drops[i];
+            sd->active = true;
+            sd->x = dx; sd->y = dy;
+            sd->target_z = map_floor_height(map_at(&g->map, (int)dx, (int)dy));
+            sd->z = sd->target_z + 16.0f;
+            sd->sway_t = 0.0f;
+            audio_play_2d(&g->audio, SFX_RADIO_CALLIN, 0.88f, 1.12f, 10);
+            set_banner(g, "LEGENDARY SUPPLY DROP INBOUND!", 2.8f);
+            game_push_feed(g, "RADIO: PARACHUTE SUPPLY CRATE DROPPING!", fl_rgb(108, 224, 255));
+            return;
+        }
+    }
+}
+
+void game_deploy_gadget(GameState *g) {
+    Player *pl = &g->player;
+    if (pl->gadget_cd > 0.0f) return;
+
+    if (pl->pclass == CLASS_ASSAULT) {
+        pl->weapon = WEAP_ROCKET;
+        pl->reload_t = 0.0f; pl->switch_t = 0.20f;
+        audio_play_2d(&g->audio, SFX_UI_CLICK, 0.55f, 0.92f, 8);
+        game_push_feed(g, "PANZERFAUST 60 READY - BLAST WALLS!", fl_rgb(255, 206, 86));
+        return;
+    }
+    if (pl->pclass == CLASS_RECON) {
+        pl->gadget_cd = 12.0f;
+        int spotted = game_spot_enemies(g, 42.0f, -1.0f);
+        audio_play_2d(&g->audio, SFX_SPOT_PING, 0.92f, 1.18f, 9);
+        for (int k = 0; k < 14; k++) {
+            float a = rng_range(&g->rng, 0.0f, FL_TAU);
+            game_spawn_particle(g, PARTICLE_SPARK, pl->x, pl->y, pl->eye_z + 0.5f,
+                                cosf(a) * 1.6f, sinf(a) * 1.6f, rng_range(&g->rng, 3.2f, 6.0f),
+                                1.2f, fl_rgb(255, 92, 64));
+        }
+        char msg[64];
+        snprintf(msg, sizeof(msg), "RECON FLARE: %d HOSTILES REVEALED!", spotted);
+        game_push_feed(g, msg, fl_rgb(255, 138, 92));
+        if (spotted > 0) game_award_score(g, spotted * 20, "RECON FLARE BONUS!");
+        return;
+    }
+
+    /* MEDIC drops Field Medkit (kind=0), SUPPORT drops Ammo Crate (kind=1) */
+    pl->gadget_cd = 10.0f;
+    int slot = 0;
+    for (int i = 0; i < MAX_GADGETS; i++) {
+        if (!g->gadgets[i].active) { slot = i; break; }
+    }
+    GadgetCrate *gc = &g->gadgets[slot];
+    float gx = pl->x + cosf(pl->yaw) * 1.2f;
+    float gy = pl->y + sinf(pl->yaw) * 1.2f;
+    if (!map_is_walkable(&g->map, (int)gx, (int)gy)) { gx = pl->x; gy = pl->y; }
+    gc->active = true;
+    gc->kind = (pl->pclass == CLASS_MEDIC) ? 0 : 1;
+    gc->side = (uint8_t)g->cfg.player_side;
+    gc->x = gx; gc->y = gy;
+    gc->z = map_floor_height(map_at(&g->map, (int)gx, (int)gy));
+    gc->life = 28.0f;
+    gc->pulse_t = 0.0f;
+    audio_play_2d(&g->audio, SFX_GADGET_DROP, 0.85f, 1.0f, 8);
+    if (gc->kind == 0) {
+        pl->hp = fminf(pl->max_hp, pl->hp + 45.0f);
+        game_push_feed(g, "FIELD MEDKIT DEPLOYED - HEALING SQUAD!", fl_rgb(104, 238, 134));
+    } else {
+        for (int w = 0; w < WEAP_COUNT; w++) pl->ammo_res[w] = weapon_get_def((WeaponId)w)->start_reserve;
+        pl->grenades = 4;
+        game_push_feed(g, "AMMO CRATE DEPLOYED - FULL RESUPPLY!", fl_rgb(246, 212, 92));
+    }
+}
+
+int game_spot_enemies(GameState *g, float max_range, float cone_cos) {
+    Player *pl = &g->player;
+    float fx = cosf(pl->yaw), fy = sinf(pl->yaw);
+    bool is_br = (g->cfg.mode == MODE_BATTLE_ROYALE);
+    int count = 0;
+    float max_r2 = max_range * max_range;
+    for (int i = 0; i < g->npcs.count; i++) {
+        if (!g->npcs.active[i] || g->npcs.state[i] == AI_DEAD) continue;
+        if (!is_br && g->npcs.side[i] == (uint8_t)g->cfg.player_side) continue;
+        float dx = g->npcs.x[i] - pl->x, dy = g->npcs.y[i] - pl->y;
+        float d2 = dx * dx + dy * dy;
+        if (d2 > max_r2 || d2 < 0.1f) continue;
+        float inv_d = 1.0f / sqrtf(d2);
+        if (cone_cos > -0.99f) {
+            float dot = (dx * fx + dy * fy) * inv_d;
+            if (dot < cone_cos) continue;
+            if (map_raycast(&g->map, pl->x, pl->y, g->npcs.x[i], g->npcs.y[i], false, NULL, NULL, NULL, NULL)) continue;
+        }
+        g->npcs.spotted_t[i] = 9.5f;
+        count++;
+    }
+    return count;
 }
 
 void game_throw_grenade(GameState *g, Side side, bool by_player,
@@ -341,23 +542,37 @@ void game_trigger_explosion(GameState *g, float x, float y, float z, float radiu
         game_damage_player_ex(g, max_dmg * mult * (1.0f - pdist / radius), x, y, z + 0.3f, "EXPLOSIVE BLAST");
     }
 
-    int bx0 = fl_clampi((int)floorf(x - radius * 0.65f), 4, g->map.width - 5);
-    int bx1 = fl_clampi((int)ceilf(x + radius * 0.65f),  4, g->map.width - 5);
-    int by0 = fl_clampi((int)floorf(y - radius * 0.65f), 4, g->map.height - 5);
-    int by1 = fl_clampi((int)ceilf(y + radius * 0.65f),  4, g->map.height - 5);
+    /* BATTLEFIELD DESTRUCTIBLE WALLS & COVER: Blast real walkable holes through masonry! */
+    Vec2 broken[24];
+    int n_broken = map_blast_radius(&g->map, x, y, radius * 0.56f, broken, 24);
+    if (n_broken > 0) {
+        g->map_rev++;
+        audio_play_3d(&g->audio, SFX_WALL_CRUMBLE, x, y, 1.15f, 9);
+        for (int b = 0; b < n_broken; b++) {
+            for (int k = 0; k < 5; k++) {
+                float a = rng_range(&g->rng, 0.0f, FL_TAU);
+                float sp = rng_range(&g->rng, 1.0f, 4.2f);
+                game_spawn_particle(g, PARTICLE_DUST, broken[b].x, broken[b].y, z + rng_range(&g->rng, 0.2f, 1.4f),
+                                    cosf(a) * sp, sinf(a) * sp, rng_range(&g->rng, 1.6f, 4.6f),
+                                    rng_range(&g->rng, 0.6f, 1.25f), fl_rgb(154, 92, 72));
+            }
+        }
+        if (by_player) {
+            g->player.walls_breached += n_broken;
+            game_award_score(g, 40 * n_broken, "WALL BREACHED! +40");
+        }
+    }
+
+    int bx0 = fl_clampi((int)floorf(x - radius * 0.55f), 4, g->map.width - 5);
+    int bx1 = fl_clampi((int)ceilf(x + radius * 0.55f),  4, g->map.width - 5);
+    int by0 = fl_clampi((int)floorf(y - radius * 0.55f), 4, g->map.height - 5);
+    int by1 = fl_clampi((int)ceilf(y + radius * 0.55f),  4, g->map.height - 5);
     for (int ty = by0; ty <= by1; ty++) {
         for (int tx = bx0; tx <= bx1; tx++) {
             MapCell *mc = &g->map.cells[ty * MAP_W + tx];
             if (mc->flags & CELL_FLAG_WATER) continue;
             float ddx = ((float)tx + 0.5f) - x, ddy = ((float)ty + 0.5f) - y;
-            float d2 = ddx * ddx + ddy * ddy;
-            if (mc->kind == CELL_LOW_COVER &&
-                (mc->wall_tex == TEX_SANDBAG || mc->wall_tex == TEX_TRENCH_WOOD || mc->wall_tex == TEX_SCORCH_RUBBLE)) {
-                if (d2 < radius * radius * 0.48f) {
-                    mc->kind = CELL_OPEN; mc->floor_tex = TEX_DIRT_CRATER; mc->height_q = 0;
-                    g->map_rev++;
-                }
-            } else if (mc->kind == CELL_OPEN && d2 < radius * radius * 0.25f) {
+            if (mc->kind == CELL_OPEN && ddx * ddx + ddy * ddy < radius * radius * 0.25f) {
                 mc->floor_tex = TEX_DIRT_CRATER;
             }
         }
@@ -520,15 +735,35 @@ void game_start_battle(GameState *g) {
     memset(g->shells, 0, sizeof(g->shells));
     memset(g->decals, 0, sizeof(g->decals));
     memset(g->helmets, 0, sizeof(g->helmets));
+    memset(g->rockets, 0, sizeof(g->rockets));
+    memset(g->gadgets, 0, sizeof(g->gadgets));
+    memset(g->drops, 0, sizeof(g->drops));
+    memset(g->planes, 0, sizeof(g->planes));
+    g->dyn_light_count = 0;
     g->decal_cursor = 0; g->helmet_cursor = 0;
     g->map_rev++;
     memset(g->feed, 0, sizeof(g->feed));
+
+    /* Launch 3 WWII overhead fighter/bomber aircraft patrolling the battle sky! */
+    for (int i = 0; i < 3; i++) {
+        SkyPlane *sp = &g->planes[i];
+        sp->active = true;
+        float ang = (i == 0) ? -0.35f : ((i == 1) ? 2.85f : 0.72f);
+        sp->yaw = ang;
+        sp->x = rng_range(&g->rng, 20.0f, (float)(g->map.width - 20));
+        sp->y = rng_range(&g->rng, 20.0f, (float)(g->map.height - 20));
+        sp->z = 11.5f + (float)i * 2.2f;
+        float spd = 14.0f + (float)i * 2.5f;
+        sp->vx = cosf(ang) * spd;
+        sp->vy = sinf(ang) * spd;
+        sp->flak_t = 1.2f + (float)i * 1.4f;
+    }
 
     g->tick_count = 0; g->battle_time = 0.0f;
     g->reinforce_timer = 10.0f; g->arty_timer = 5.0f;
     g->battle_over = false; g->result_exported = false;
 
-    bool large = (g->map.width >= 200);
+    bool large = (g->map.width >= 150);
     g->attacker_manpower_rem = g->cfg.attacker.manpower;
     g->defender_manpower_rem = g->cfg.defender.manpower;
     if (large && g->attacker_manpower_rem < 240 && g->cfg.config_path[0] == '\0') {
@@ -577,8 +812,8 @@ void game_start_battle(GameState *g) {
         spawn_wave_for_side(g, SIDE_ATTACKER, g->target_active_per_side, true);
         spawn_wave_for_side(g, SIDE_DEFENDER, g->target_active_per_side, true);
         set_banner(g, config_map_name(g->cfg.map_id), 3.6f);
-        game_push_feed(g, "CAPTURE ALL SECTORS - MULTI-FRONT WAR!", fl_rgb(232, 206, 134));
-        game_push_feed(g, "PRESS [E] TO DRIVE SCOUT JEEPS & LOOT", fl_rgb(122, 198, 255));
+        game_push_feed(g, "[5]RPG [F]GADGET [Q]SPOT [V]DEPLOY", fl_rgb(232, 206, 134));
+        game_push_feed(g, "[X]ARTY 500 | [C]DROP 350 | [E]JEEP", fl_rgb(122, 198, 255));
     }
 }
 
@@ -724,7 +959,21 @@ static void player_fire_weapon(GameState *g) {
     float sfx_gain = (mc->flags & CELL_FLAG_INDOOR) ? 1.08f : 0.94f;
     audio_play_2d(&g->audio, (SfxId)wd->sfx_id, sfx_gain, rng_range(&g->rng, 0.95f, 1.05f), 10);
 
+    /* WEAP_ROCKET: Fires physical 3D Panzerfaust 60 warhead that destroys building walls! */
+    if (pl->weapon == WEAP_ROCKET) {
+        game_fire_rocket(g, g->cfg.player_side, true, pl->x, pl->y, pl->eye_z, pl->yaw, pl->pitch);
+        pl->cam_shake = fmaxf(pl->cam_shake, 0.045f);
+        for (int k = 0; k < 10; k++) {
+            game_spawn_particle(g, PARTICLE_SMOKE,
+                                pl->x - cosf(pl->yaw) * 0.45f, pl->y - sinf(pl->yaw) * 0.45f, pl->eye_z - 0.05f,
+                                rng_range(&g->rng, -1.2f, 1.2f), rng_range(&g->rng, -1.2f, 1.2f),
+                                rng_range(&g->rng, 0.3f, 1.2f), 0.75f, fl_rgb(168, 162, 152));
+        }
+        return;
+    }
+
     float spread = (pl->aiming ? wd->spread_ads : wd->spread_hip) * spread_mult;
+    if (pl->pclass == CLASS_RECON && pl->weapon == WEAP_RIFLE && pl->aiming) spread *= 0.25f;
     if (pl->crouching) spread *= 0.65f;
     if (pl->sprinting) spread *= 1.55f;
 
@@ -758,7 +1007,8 @@ static void player_fire_weapon(GameState *g) {
     if (hit_npc >= 0) {
         end_x = pl->x + rdx * npc_dist; end_y = pl->y + rdy * npc_dist;
         pl->shots_hit++; pl->hit_marker_t = 0.16f;
-        float dmg = (headshot ? wd->damage * 1.95f : wd->damage) * dmg_mult;
+        float hs_mult = (pl->pclass == CLASS_RECON && pl->weapon == WEAP_RIFLE) ? 2.55f : 1.95f;
+        float dmg = (headshot ? wd->damage * hs_mult : wd->damage) * dmg_mult;
         npc_apply_damage(g, hit_npc, dmg, pl->x, pl->y, true, headshot);
         if (g->npcs.state[hit_npc] != AI_DEAD && !headshot) {
             audio_play_2d(&g->audio, SFX_HIT_CONFIRM, 0.45f, 1.0f, 7);
@@ -1008,6 +1258,8 @@ static void update_player(GameState *g, const PlatformInput *in, float dt) {
         if (in->keys_pressed[KEY_2]) pl->selected_spawn = 1;
         if (in->keys_pressed[KEY_3]) pl->selected_spawn = 2;
         if (in->keys_pressed[KEY_4]) pl->selected_spawn = 3;
+        if (in->keys_pressed[KEY_5]) pl->selected_spawn = 4;
+        if (in->keys_pressed[KEY_V]) { g->screen = SCREEN_DEPLOY; return; }
         if (pl->death_timer > 1.2f && (in->keys_pressed[KEY_R] || in->keys_pressed[KEY_SPACE] || in->keys_pressed[KEY_ENTER])) {
             if (g->cfg.mode == MODE_CONQUEST && *mp_rem > 0) (*mp_rem)--;
             reset_player_for_spawn(g, false);
@@ -1023,6 +1275,9 @@ static void update_player(GameState *g, const PlatformInput *in, float dt) {
     if (pl->grenade_cd > 0.0f)    pl->grenade_cd -= dt;
     if (pl->melee_t > 0.0f)       pl->melee_t = fmaxf(0.0f, pl->melee_t - dt);
     if (pl->melee_cd > 0.0f)      pl->melee_cd -= dt;
+    if (pl->gadget_cd > 0.0f)     pl->gadget_cd = fmaxf(0.0f, pl->gadget_cd - dt);
+    if (pl->spot_cd > 0.0f)       pl->spot_cd = fmaxf(0.0f, pl->spot_cd - dt);
+    if (pl->callin_cd > 0.0f)     pl->callin_cd = fmaxf(0.0f, pl->callin_cd - dt);
     if (pl->hurt_flash > 0.0f)    pl->hurt_flash = fmaxf(0.0f, pl->hurt_flash - dt * 1.4f);
     if (pl->hit_marker_t > 0.0f)  pl->hit_marker_t -= dt;
     if (pl->kill_marker_t > 0.0f) pl->kill_marker_t -= dt;
@@ -1048,8 +1303,13 @@ static void update_player(GameState *g, const PlatformInput *in, float dt) {
         }
     }
     if (!in_storm && pl->hurt_flash <= 0.0f && pl->hp < pl->max_hp && pl->hp > 0.0f) {
-        pl->hp = fminf(pl->max_hp, pl->hp + dt * 2.4f);
+        float regen = (pl->pclass == CLASS_MEDIC) ? 4.8f : 2.4f;
+        pl->hp = fminf(pl->max_hp, pl->hp + dt * regen);
     }
+
+    /* Battlefield Squad Call-Ins ([X] Artillery Barrage, [C] Supply Drop) work both on foot & in Jeep! */
+    if (in->keys_pressed[KEY_X]) game_call_artillery(g);
+    if (in->keys_pressed[KEY_C]) game_call_supply_drop(g);
 
     /* If currently driving a Motorized WWII Scout Jeep, run clean Vehicle Physics! */
     if (pl->vehicle_idx >= 0 && pl->vehicle_idx < g->vehicle_count) {
@@ -1080,8 +1340,23 @@ static void update_player(GameState *g, const PlatformInput *in, float dt) {
     if (in->keys[KEY_LEFT])  pl->yaw = fl_wrap_angle(pl->yaw - 2.1f * dt);
     if (in->keys[KEY_RIGHT]) pl->yaw = fl_wrap_angle(pl->yaw + 2.1f * dt);
 
-    pl->crouching = in->keys[KEY_SHIFT] || in->keys[KEY_C];
+    bool was_sprinting = pl->sprinting;
+    pl->crouching = in->keys[KEY_SHIFT];
     pl->aiming    = in->mouse_right && pl->reload_t <= 0.0f;
+
+    /* Battlefield Tactical Sprint-Slide! Press Shift while sprinting forward! */
+    if (in->keys_pressed[KEY_SHIFT] && was_sprinting && pl->grounded && pl->slide_t <= 0.0f && pl->stamina > 15.0f) {
+        pl->slide_t = 0.48f;
+        pl->slide_vx = cosf(pl->yaw) * 7.8f;
+        pl->slide_vy = sinf(pl->yaw) * 7.8f;
+        pl->stamina = fmaxf(0.0f, pl->stamina - 16.0f);
+        audio_play_2d(&g->audio, SFX_FOOTSTEP, 0.55f, 0.72f, 5);
+        for (int k = 0; k < 5; k++) {
+            game_spawn_particle(g, PARTICLE_DUST, pl->x, pl->y, pl->pos_z + 0.06f,
+                                rng_range(&g->rng, -1.0f, 1.0f), rng_range(&g->rng, -1.0f, 1.0f),
+                                rng_range(&g->rng, 0.4f, 1.1f), 0.45f, fl_rgb(164, 152, 134));
+        }
+    }
 
     float fwd = 0.0f, str = 0.0f;
     if (in->keys[KEY_W]) fwd += 1.0f;
@@ -1091,24 +1366,34 @@ static void update_player(GameState *g, const PlatformInput *in, float dt) {
     float mag = sqrtf(fwd * fwd + str * str);
     if (mag > 1.0f) { fwd /= mag; str /= mag; }
 
-    bool want_sprint = in->keys[KEY_CTRL] && fwd > 0.2f && !pl->crouching && !pl->aiming && pl->stamina > 8.0f;
+    bool want_sprint = in->keys[KEY_CTRL] && fwd > 0.2f && !pl->crouching && !pl->aiming && pl->stamina > 8.0f && pl->slide_t <= 0.0f;
     pl->sprinting = want_sprint;
     if (pl->sprinting) pl->stamina = fmaxf(0.0f, pl->stamina - dt * 24.0f);
     else               pl->stamina = fminf(100.0f, pl->stamina + dt * 16.0f);
 
-    float max_speed = 3.55f;
-    if (pl->sprinting) max_speed = 5.35f;
-    else if (pl->crouching) max_speed = 1.95f;
-    else if (pl->aiming) max_speed = 2.25f;
+    if (pl->slide_t > 0.0f) {
+        pl->slide_t = fmaxf(0.0f, pl->slide_t - dt);
+        pl->crouching = true;
+        float dec = 0.45f + 0.55f * (pl->slide_t / 0.48f);
+        pl->vx = pl->slide_vx * dec;
+        pl->vy = pl->slide_vy * dec;
+        pl->slide_roll = fl_lerpf(pl->slide_roll, 0.09f, fminf(1.0f, dt * 14.0f));
+    } else {
+        pl->slide_roll = fl_lerpf(pl->slide_roll, 0.0f, fminf(1.0f, dt * 12.0f));
+        float max_speed = 3.65f;
+        if (pl->sprinting) max_speed = 5.45f;
+        else if (pl->crouching) max_speed = 2.05f;
+        else if (pl->aiming) max_speed = 2.25f;
 
-    float cos_y = cosf(pl->yaw), sin_y = sinf(pl->yaw);
-    float rx = -sin_y, ry = cos_y;
-    float want_vx = (cos_y * fwd + rx * str) * max_speed;
-    float want_vy = (sin_y * fwd + ry * str) * max_speed;
+        float cos_y = cosf(pl->yaw), sin_y = sinf(pl->yaw);
+        float rx = -sin_y, ry = cos_y;
+        float want_vx = (cos_y * fwd + rx * str) * max_speed;
+        float want_vy = (sin_y * fwd + ry * str) * max_speed;
 
-    float accel = (mag > 0.01f) ? 14.0f : 12.0f;
-    pl->vx = fl_lerpf(pl->vx, want_vx, fminf(1.0f, accel * dt));
-    pl->vy = fl_lerpf(pl->vy, want_vy, fminf(1.0f, accel * dt));
+        float accel = (mag > 0.01f) ? 14.0f : 12.0f;
+        pl->vx = fl_lerpf(pl->vx, want_vx, fminf(1.0f, accel * dt));
+        pl->vy = fl_lerpf(pl->vy, want_vy, fminf(1.0f, accel * dt));
+    }
 
     if (in->keys_pressed[KEY_SPACE] && pl->grounded && !pl->crouching && pl->stamina > 12.0f) {
         pl->vel_z = 2.75f; pl->grounded = false;
@@ -1158,6 +1443,7 @@ static void update_player(GameState *g, const PlatformInput *in, float dt) {
     if (in->keys_pressed[KEY_2]) want_w = WEAP_SMG;
     if (in->keys_pressed[KEY_3]) want_w = WEAP_PISTOL;
     if (in->keys_pressed[KEY_4]) want_w = WEAP_MINIGUN;
+    if (in->keys_pressed[KEY_5]) want_w = WEAP_ROCKET;
     if (want_w != pl->weapon) {
         pl->weapon = want_w; pl->reload_t = 0.0f; pl->switch_t = 0.28f;
         audio_play_2d(&g->audio, SFX_UI_CLICK, 0.45f, 0.9f, 6);
@@ -1254,8 +1540,25 @@ static void update_player(GameState *g, const PlatformInput *in, float dt) {
         if (hit_n >= 0) { pl->hit_marker_t = 0.22f; npc_apply_damage(g, hit_n, 130.0f, pl->x, pl->y, true, false); }
     }
 
-    bool fire_held = in->mouse_left || in->keys[KEY_F];
-    bool fire_tap  = in->mouse_left_pressed || in->keys_pressed[KEY_F];
+    /* Battlefield [Q] 3D Enemy Spotting & [F] Class Gadget! */
+    if (in->keys_pressed[KEY_Q] && pl->spot_cd <= 0.0f) {
+        pl->spot_cd = 1.6f;
+        float range = (pl->pclass == CLASS_RECON) ? 58.0f : 38.0f;
+        int nsp = game_spot_enemies(g, range, 0.78f);
+        if (nsp > 0) {
+            audio_play_2d(&g->audio, SFX_SPOT_PING, 0.85f, 1.0f, 8);
+            char sm[56];
+            snprintf(sm, sizeof(sm), "ENEMY SPOTTED (%d) +%d", nsp, nsp * 25);
+            game_award_score(g, nsp * 25, sm);
+            game_push_feed(g, sm, fl_rgb(255, 118, 86));
+        }
+    }
+    if (in->keys_pressed[KEY_F]) {
+        game_deploy_gadget(g);
+    }
+
+    bool fire_held = in->mouse_left;
+    bool fire_tap  = in->mouse_left_pressed;
     if (wd->automatic ? fire_held : (fire_tap || fire_held)) player_fire_weapon(g);
 }
 
@@ -1562,9 +1865,165 @@ static void update_fx(GameState *g, float dt) {
         if (g->shells[i].timer <= 0.0f) {
             g->shells[i].active = false;
             float sz = map_floor_height(map_at(&g->map, (int)g->shells[i].x, (int)g->shells[i].y));
-            game_trigger_explosion(g, g->shells[i].x, g->shells[i].y, sz + 0.25f, 6.2f, 155.0f, false);
+            game_trigger_explosion(g, g->shells[i].x, g->shells[i].y, sz + 0.25f, 6.2f, 165.0f, true);
         }
     }
+
+    /* Update 3D Panzerfaust Rockets (smoke trail + impact detonation + wall destruction!) */
+    for (int i = 0; i < MAX_ROCKETS; i++) {
+        Rocket *rk = &g->rockets[i];
+        if (!rk->active) continue;
+        rk->life -= dt;
+        rk->vz -= 1.6f * dt;
+        float nx = rk->x + rk->vx * dt;
+        float ny = rk->y + rk->vy * dt;
+        float nz = rk->z + rk->vz * dt;
+        bool boom = (rk->life <= 0.0f);
+        if (!boom) {
+            const MapCell *mc = map_at(&g->map, (int)floorf(nx), (int)floorf(ny));
+            float fh = map_floor_height(mc);
+            if (!map_in_world(&g->map, (int)floorf(nx), (int)floorf(ny)) ||
+                mc->kind == CELL_SOLID || mc->kind == CELL_PILLAR ||
+                (mc->kind == CELL_LOW_COVER && nz <= fh + map_cell_height(mc)) ||
+                nz <= fh + 0.05f) {
+                boom = true;
+            }
+        }
+        if (!boom) {
+            bool is_br = (g->cfg.mode == MODE_BATTLE_ROYALE);
+            for (int j = 0; j < g->npcs.count; j++) {
+                if (!g->npcs.active[j] || g->npcs.state[j] == AI_DEAD) continue;
+                if (!is_br && g->npcs.side[j] == rk->side) continue;
+                float dx = g->npcs.x[j] - nx, dy = g->npcs.y[j] - ny;
+                if (dx * dx + dy * dy < 0.72f * 0.72f && fabsf(nz - (g->npcs.z[j] + 0.5f)) < 0.65f) {
+                    boom = true; break;
+                }
+            }
+        }
+        if (boom) {
+            rk->active = false;
+            game_trigger_explosion(g, rk->x, rk->y, fmaxf(0.20f, rk->z), 5.6f, 175.0f, rk->by_player);
+        } else {
+            rk->x = nx; rk->y = ny; rk->z = nz;
+            if ((g->tick_count & 1u) == 0u) {
+                game_spawn_particle(g, PARTICLE_SMOKE, rk->x, rk->y, rk->z,
+                                    rng_range(&g->rng, -0.3f, 0.3f), rng_range(&g->rng, -0.3f, 0.3f),
+                                    0.35f, 0.55f, fl_rgb(186, 178, 168));
+            }
+        }
+    }
+
+    /* Update Deployable Medkits & Ammo Boxes (healing & resupply auras!) */
+    for (int i = 0; i < MAX_GADGETS; i++) {
+        GadgetCrate *gc = &g->gadgets[i];
+        if (!gc->active) continue;
+        gc->life -= dt;
+        gc->pulse_t += dt;
+        if (gc->life <= 0.0f) { gc->active = false; continue; }
+        if (gc->pulse_t >= 1.2f) {
+            gc->pulse_t = 0.0f;
+            float pdx = g->player.x - gc->x, pdy = g->player.y - gc->y;
+            if (g->player.alive && pdx * pdx + pdy * pdy < 3.6f * 3.6f) {
+                if (gc->kind == 0 && g->player.hp < g->player.max_hp) {
+                    g->player.hp = fminf(g->player.max_hp, g->player.hp + 18.0f);
+                } else if (gc->kind == 1) {
+                    for (int w = 0; w < WEAP_COUNT; w++) {
+                        int cap = weapon_get_def((WeaponId)w)->start_reserve;
+                        if (g->player.ammo_res[w] < cap) g->player.ammo_res[w] = cap;
+                    }
+                }
+            }
+            if (gc->kind == 0) {
+                int healed = 0;
+                for (int j = 0; j < g->npcs.count; j++) {
+                    if (!g->npcs.active[j] || g->npcs.state[j] == AI_DEAD || g->npcs.side[j] != gc->side) continue;
+                    float dx = g->npcs.x[j] - gc->x, dy = g->npcs.y[j] - gc->y;
+                    if (dx * dx + dy * dy < 4.5f * 4.5f && g->npcs.hp[j] < 95.0f) {
+                        g->npcs.hp[j] = fminf(100.0f, g->npcs.hp[j] + 22.0f);
+                        healed++;
+                    }
+                }
+                if (healed > 0) game_award_score(g, 35 * healed, "SQUAD HEAL +35");
+            }
+        }
+    }
+
+    /* Update Parachute Supply Drops -> touches down as a Legendary Loot Chest! */
+    for (int i = 0; i < MAX_DROPS; i++) {
+        SupplyDrop *sd = &g->drops[i];
+        if (!sd->active) continue;
+        sd->sway_t += dt * 2.4f;
+        sd->z -= dt * 3.8f;
+        if (sd->z <= sd->target_z) {
+            sd->active = false;
+            audio_play_3d(&g->audio, SFX_GADGET_DROP, sd->x, sd->y, 1.0f, 8);
+            int slot = MAX_CRATES - 1;
+            for (int c = 0; c < MAX_CRATES; c++) {
+                if (!g->crates[c].active || g->crates[c].opened) { slot = c; break; }
+            }
+            LootCrate *cr = &g->crates[slot];
+            cr->active = true; cr->opened = false; cr->rarity = RARITY_LEGENDARY;
+            cr->x = sd->x; cr->y = sd->y; cr->z = sd->target_z;
+            cr->open_anim = 0.0f; cr->beam_t = 12.0f;
+            game_push_feed(g, "LEGENDARY SUPPLY CRATE LANDED - PRESS [E]!", fl_rgb(255, 206, 62));
+        }
+    }
+
+    /* Update Overhead WWII Fighter/Bomber Squadrons + Distant AA Flak Bursts! */
+    for (int i = 0; i < MAX_PLANES; i++) {
+        SkyPlane *sp = &g->planes[i];
+        if (!sp->active) continue;
+        sp->x += sp->vx * dt;
+        sp->y += sp->vy * dt;
+        if (sp->x < -30.0f) sp->x = (float)g->map.width + 28.0f;
+        if (sp->x > (float)g->map.width + 30.0f) sp->x = -28.0f;
+        if (sp->y < -30.0f) sp->y = (float)g->map.height + 28.0f;
+        if (sp->y > (float)g->map.height + 30.0f) sp->y = -28.0f;
+        sp->flak_t -= dt;
+        if (sp->flak_t <= 0.0f) {
+            sp->flak_t = rng_range(&g->rng, 2.2f, 4.8f);
+            float fx = sp->x + rng_range(&g->rng, -9.0f, 9.0f);
+            float fy = sp->y + rng_range(&g->rng, -9.0f, 9.0f);
+            float fz = sp->z + rng_range(&g->rng, -2.5f, 1.5f);
+            game_spawn_particle(g, PARTICLE_SMOKE, fx, fy, fz, 0.0f, 0.0f, 0.15f, 2.4f, fl_rgb(28, 28, 30));
+            game_spawn_particle(g, PARTICLE_SPARK, fx, fy, fz, 0.0f, 0.0f, 0.0f, 0.22f, fl_rgb(255, 198, 92));
+        }
+    }
+
+    /* Collect Real-Time Dynamic Point Lights (Explosions, Flying Rockets, Player Muzzle Flash, Fires!) */
+    g->dyn_light_count = 0;
+    if (g->player.flash_t > 0.0f && g->dyn_light_count < MAX_DYN_LIGHTS) {
+        DynamicLight *dl = &g->dyn_lights[g->dyn_light_count++];
+        dl->x = g->player.x + cosf(g->player.yaw) * 0.7f;
+        dl->y = g->player.y + sinf(g->player.yaw) * 0.7f;
+        dl->z = g->player.eye_z;
+        dl->radius = 7.5f; dl->intensity = 0.85f; dl->color = fl_rgb(255, 208, 118);
+    }
+    for (int i = 0; i < MAX_EXPLOSIONS && g->dyn_light_count < MAX_DYN_LIGHTS; i++) {
+        if (!g->explosions[i].active) continue;
+        float fade = 1.0f - (g->explosions[i].age / g->explosions[i].max_age);
+        if (fade <= 0.05f) continue;
+        DynamicLight *dl = &g->dyn_lights[g->dyn_light_count++];
+        dl->x = g->explosions[i].x; dl->y = g->explosions[i].y; dl->z = g->explosions[i].z + 0.5f;
+        dl->radius = g->explosions[i].radius * 2.2f; dl->intensity = fade * 1.15f; dl->color = fl_rgb(255, 162, 64);
+    }
+    for (int i = 0; i < MAX_ROCKETS && g->dyn_light_count < MAX_DYN_LIGHTS; i++) {
+        if (!g->rockets[i].active) continue;
+        DynamicLight *dl = &g->dyn_lights[g->dyn_light_count++];
+        dl->x = g->rockets[i].x; dl->y = g->rockets[i].y; dl->z = g->rockets[i].z;
+        dl->radius = 6.5f; dl->intensity = 0.90f; dl->color = fl_rgb(255, 186, 82);
+    }
+    for (int i = 0; i < g->map.prop_count && g->dyn_light_count < MAX_DYN_LIGHTS; i++) {
+        if (g->map.props[i].kind != PROP_SMOKE_FIRE) continue;
+        float dx = g->map.props[i].x - g->player.x, dy = g->map.props[i].y - g->player.y;
+        if (dx * dx + dy * dy > 30.0f * 30.0f) continue;
+        DynamicLight *dl = &g->dyn_lights[g->dyn_light_count++];
+        dl->x = g->map.props[i].x; dl->y = g->map.props[i].y; dl->z = 0.8f;
+        dl->radius = 6.0f;
+        dl->intensity = 0.45f + 0.14f * sinf(g->battle_time * 13.0f + (float)i);
+        dl->color = fl_rgb(255, 146, 56);
+    }
+
     for (int i = 0; i < MAX_FEED; i++) if (g->feed[i].timer > 0.0f) g->feed[i].timer -= dt;
     if (g->banner_timer > 0.0f) g->banner_timer -= dt;
 
@@ -1610,6 +2069,12 @@ void game_update(GameState *g, const PlatformInput *in, float dt) {
 
     if (g->screen == SCREEN_PLAYING) {
         g->show_scoreboard = in->keys[KEY_TAB];
+        if (in->keys_pressed[KEY_V] && g->cfg.mode != MODE_BATTLE_ROYALE) {
+            g->show_scoreboard = false;
+            g->screen = SCREEN_DEPLOY;
+            audio_set_engine(&g->audio, false, 0.0f);
+            return;
+        }
         if (in->keys_pressed[KEY_ESC] || in->focus_lost) {
             g->show_scoreboard = false;
             g->screen = SCREEN_PAUSED;
@@ -1622,36 +2087,79 @@ void game_update(GameState *g, const PlatformInput *in, float dt) {
     }
     g->show_scoreboard = false;
 
+    if (g->screen == SCREEN_DEPLOY) {
+        /* Live Tactical Deploy Screen: Choose Class (1..4 / Up/Down) & Captured Spawn Flag (Left/Right)! */
+        if (in->keys_pressed[KEY_ESC] || in->keys_pressed[KEY_V]) {
+            if (g->player.alive) { g->screen = SCREEN_PLAYING; return; }
+        }
+        if (in->keys_pressed[KEY_1]) g->player.pclass = CLASS_ASSAULT;
+        if (in->keys_pressed[KEY_2]) g->player.pclass = CLASS_MEDIC;
+        if (in->keys_pressed[KEY_3]) g->player.pclass = CLASS_SUPPORT;
+        if (in->keys_pressed[KEY_4]) g->player.pclass = CLASS_RECON;
+        if (in->keys_pressed[KEY_UP] || in->keys_pressed[KEY_W]) {
+            g->player.pclass = (PlayerClass)(((int)g->player.pclass + CLASS_COUNT - 1) % CLASS_COUNT);
+            audio_play_2d(&g->audio, SFX_UI_CLICK, 0.50f, 1.05f, 8);
+        }
+        if (in->keys_pressed[KEY_DOWN] || in->keys_pressed[KEY_S]) {
+            g->player.pclass = (PlayerClass)(((int)g->player.pclass + 1) % CLASS_COUNT);
+            audio_play_2d(&g->audio, SFX_UI_CLICK, 0.50f, 1.05f, 8);
+        }
+        int max_slots = g->map.obj_count + 2;
+        if (in->keys_pressed[KEY_LEFT] || in->keys_pressed[KEY_A]) {
+            g->player.selected_spawn = (g->player.selected_spawn + max_slots - 1) % max_slots;
+            audio_play_2d(&g->audio, SFX_UI_CLICK, 0.50f, 1.12f, 8);
+        }
+        if (in->keys_pressed[KEY_RIGHT] || in->keys_pressed[KEY_D]) {
+            g->player.selected_spawn = (g->player.selected_spawn + 1) % max_slots;
+            audio_play_2d(&g->audio, SFX_UI_CLICK, 0.50f, 1.12f, 8);
+        }
+        if (in->keys_pressed[KEY_ENTER] || in->keys_pressed[KEY_SPACE] || in->mouse_left_pressed) {
+            audio_play_2d(&g->audio, SFX_UI_CLICK, 0.60f, 1.15f, 8);
+            reset_player_for_spawn(g, false);
+            g->screen = SCREEN_PLAYING;
+            char dm[64];
+            snprintf(dm, sizeof(dm), "DEPLOYED AS %s!", game_class_name(g->player.pclass));
+            game_push_feed(g, dm, fl_rgb(138, 224, 152));
+        }
+        return;
+    }
+
     if (g->screen == SCREEN_MAIN_MENU) {
-        /* 5-Row Main Menu: BEGIN BATTLE / MAP SELECT (4 Maps!) / MODE SELECT (4 Modes!) / SETTINGS / QUIT */
-        handle_menu_nav(g, in, 5);
+        /* 6-Row Main Menu: BEGIN BATTLE / MAP / MODE / CLASS / SETTINGS / QUIT */
+        handle_menu_nav(g, in, 6);
         int delta = 0;
         if (in->keys_pressed[KEY_LEFT]  || in->keys_pressed[KEY_A]) delta = -1;
         if (in->keys_pressed[KEY_RIGHT] || in->keys_pressed[KEY_D]) delta = 1;
-        if (delta != 0 && (g->menu_sel == 1 || g->menu_sel == 2)) {
+        if (delta != 0 && (g->menu_sel == 1 || g->menu_sel == 2 || g->menu_sel == 3)) {
             audio_play_2d(&g->audio, SFX_UI_CLICK, 0.50f, 1.12f, 8);
             if (g->menu_sel == 1) {
                 g->cfg.map_id = (MapId)(((int)g->cfg.map_id + delta + MAP_COUNT) % MAP_COUNT);
-                game_start_battle(g); /* Live-preview the selected massive map right behind the menu! */
-            } else {
+                game_start_battle(g);
+            } else if (g->menu_sel == 2) {
                 g->cfg.mode = (GameMode)(((int)g->cfg.mode + delta + MODE_COUNT) % MODE_COUNT);
+            } else {
+                g->player.pclass = (PlayerClass)(((int)g->player.pclass + delta + CLASS_COUNT) % CLASS_COUNT);
             }
             return;
         }
         bool confirm = in->keys_pressed[KEY_ENTER] || in->keys_pressed[KEY_SPACE] || in->mouse_left_pressed;
         if (in->mouse_left_pressed && in->win_h > 0) {
             float ny = (float)in->mouse_y / (float)in->win_h;
-            if (ny > 0.39f && ny < 0.47f) g->menu_sel = 0;
-            else if (ny >= 0.47f && ny < 0.55f) g->menu_sel = 1;
-            else if (ny >= 0.55f && ny < 0.63f) g->menu_sel = 2;
-            else if (ny >= 0.63f && ny < 0.71f) g->menu_sel = 3;
-            else if (ny >= 0.71f && ny < 0.80f) g->menu_sel = 4;
+            if (ny > 0.37f && ny < 0.44f) g->menu_sel = 0;
+            else if (ny >= 0.44f && ny < 0.51f) g->menu_sel = 1;
+            else if (ny >= 0.51f && ny < 0.58f) g->menu_sel = 2;
+            else if (ny >= 0.58f && ny < 0.65f) g->menu_sel = 3;
+            else if (ny >= 0.65f && ny < 0.72f) g->menu_sel = 4;
+            else if (ny >= 0.72f && ny < 0.80f) g->menu_sel = 5;
             else confirm = false;
         }
         if (confirm) {
             audio_play_2d(&g->audio, SFX_UI_CLICK, 0.55f, 1.15f, 8);
             if (g->menu_sel == 0) {
+                PlayerClass keep = g->player.pclass;
                 game_start_battle(g);
+                g->player.pclass = keep;
+                reset_player_for_spawn(g, true);
                 g->screen = SCREEN_PLAYING;
             } else if (g->menu_sel == 1) {
                 g->cfg.map_id = (MapId)(((int)g->cfg.map_id + 1) % MAP_COUNT);
@@ -1659,6 +2167,8 @@ void game_update(GameState *g, const PlatformInput *in, float dt) {
             } else if (g->menu_sel == 2) {
                 g->cfg.mode = (GameMode)(((int)g->cfg.mode + 1) % MODE_COUNT);
             } else if (g->menu_sel == 3) {
+                g->player.pclass = (PlayerClass)(((int)g->player.pclass + 1) % CLASS_COUNT);
+            } else if (g->menu_sel == 4) {
                 g->settings_return = SCREEN_MAIN_MENU;
                 g->screen = SCREEN_SETTINGS;
                 g->menu_sel = 0;

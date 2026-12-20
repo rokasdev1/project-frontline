@@ -123,74 +123,68 @@ int run_screenshot_tour(const BattleConfig *cfg) {
     PlatformInput in;
     memset(&in, 0, sizeof(in));
 
-    /* 1. Main Menu (4-Map + 4-Mode Selector over Grand Canal & Cathedral Vista!) */
+    /* 1. Main Menu (6-Row Battlefield Menu over Dense Iron Metropolis Street Canyon!) */
     g->screen = SCREEN_MAIN_MENU;
     g->battle_time = 1.2f;
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/01_main_menu_4maps.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/01_main_menu_bf.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* 2. IRON METROPOLIS (256x256 City): Grand Canal Bridge, Gothic Cathedral & Parked Scout Jeep! */
+    /* 2. IRON METROPOLIS DENSE CITY STREET + PANZERFAUST 60 + SPOTTED ENEMIES + PARACHUTE DROP! */
     g->screen = SCREEN_PLAYING;
-    g->settings.show_fps = true; g->fps_smooth = 380.0f;
-    for (int f = 0; f < 180; f++) game_step_simulation(g, &in, FIXED_DT);
-    g->player.x = 128.5f; g->player.y = 128.5f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.05f;
-    g->player.pos_z = map_floor_height(map_at(&g->map, 128, 128)); g->player.eye_z = g->player.pos_z + 0.60f;
-    g->vehicles[0].x = 124.5f; g->vehicles[0].y = 122.5f; g->vehicles[0].yaw = -0.55f;
-    g->vehicles[0].z = map_floor_height(map_at(&g->map, 124, 122));
+    g->settings.show_fps = true; g->fps_smooth = 420.0f;
+    for (int f = 0; f < 160; f++) game_step_simulation(g, &in, FIXED_DT);
+    g->player.x = 80.5f; g->player.y = 114.5f; g->player.yaw = -FL_HALF_PI + 0.14f; g->player.pitch = 0.04f;
+    g->player.pos_z = map_floor_height(map_at(&g->map, 80, 114)); g->player.eye_z = g->player.pos_z + 0.60f;
+    g->player.weapon = WEAP_ROCKET;
+    g->player.squad_points = 650;
+    game_spot_enemies(g, 52.0f, -1.0f);
+    g->drops[0].active = true; g->drops[0].x = 80.5f; g->drops[0].y = 95.5f; g->drops[0].z = 4.2f; g->drops[0].target_z = 0.0f;
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/02_metropolis_canal_jeep.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/02_dense_city_panzerfaust.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* 3. DRIVING THE MOTORIZED WWII SCOUT JEEP at 95 KM/H firing Hood .30 Cal MG down Grand Avenue! */
-    g->player.vehicle_idx = 0;
-    g->vehicles[0].occupied = true;
-    g->vehicles[0].x = 128.5f; g->vehicles[0].y = 148.0f; g->vehicles[0].yaw = -FL_HALF_PI;
-    g->vehicles[0].speed = 12.6f; g->vehicles[0].steer_vis = 0.22f; g->vehicles[0].mg_flash_t = 0.04f;
-    g->vehicles[0].z = map_floor_height(map_at(&g->map, 128, 148));
-    g->player.x = 128.5f; g->player.y = 148.0f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.02f;
-    g->player.pos_z = g->vehicles[0].z; g->player.eye_z = g->vehicles[0].z + 0.80f;
+    /* 3. BATTLEFIELD TACTICAL OVERHEAD DEPLOY MAP & 4-CLASS LOADOUT SELECTOR! */
+    g->screen = SCREEN_DEPLOY;
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/03_driving_scout_jeep.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/03_tactical_deploy_map.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* 4. ARDENNES WOODS (256x256 Deep Forest): Muddy Pine Road into Crossroads Village & Chapel! */
+    /* 4. RECON 3.5X OPTICAL SNIPER SCOPE down Iron Metropolis Street! */
+    g->screen = SCREEN_PLAYING;
+    g->player.pclass = CLASS_RECON; g->player.weapon = WEAP_RIFLE; g->player.aiming = true;
+    g->player.x = 80.5f; g->player.y = 104.5f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.02f;
+    renderer_draw_frame(r, g);
+    snprintf(out, sizeof(out), "%s/04_recon_sniper_scope.ppm", cfg->screenshot_path);
+    renderer_save_ppm(r, out);
+
+    /* 5. ARDENNES WOODS (160x160 Dense Forest & Crossroads Village + Medkit!) */
     g->cfg.map_id = MAP_ARDENNES;
     game_start_battle(g);
     g->screen = SCREEN_PLAYING;
-    for (int f = 0; f < 180; f++) game_step_simulation(g, &in, FIXED_DT);
-    g->player.x = 128.5f; g->player.y = 175.5f; g->player.yaw = -FL_HALF_PI - 0.14f; g->player.pitch = 0.04f;
-    g->player.pos_z = map_floor_height(map_at(&g->map, 128, 175)); g->player.eye_z = g->player.pos_z + 0.60f;
+    g->player.pclass = CLASS_MEDIC;
+    for (int f = 0; f < 160; f++) game_step_simulation(g, &in, FIXED_DT);
+    g->player.x = 80.5f; g->player.y = 114.5f; g->player.yaw = -FL_HALF_PI - 0.12f; g->player.pitch = 0.04f;
+    g->player.pos_z = map_floor_height(map_at(&g->map, 80, 114)); g->player.eye_z = g->player.pos_z + 0.60f;
     g->player.weapon = WEAP_SMG; g->player.weapon_rarity[WEAP_SMG] = RARITY_RARE; g->player.shield = 75.0f;
+    game_deploy_gadget(g);
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/04_ardennes_deep_forest.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/05_ardennes_village_medkit.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* 5. SUNSCORCH HARBOR (256x256 Desert): Turquoise Palm Oasis, Terracotta Kasbah & Bazaar! */
+    /* 6. SUNSCORCH HARBOR (160x160 Dense Kasbah Bazaar, Turquoise Oasis & Palms!) */
     g->cfg.map_id = MAP_SUNSCORCH;
     game_start_battle(g);
     g->screen = SCREEN_PLAYING;
-    for (int f = 0; f < 180; f++) game_step_simulation(g, &in, FIXED_DT);
-    g->player.x = 128.5f; g->player.y = 154.5f; g->player.yaw = -FL_HALF_PI + 0.10f; g->player.pitch = 0.04f;
-    g->player.pos_z = map_floor_height(map_at(&g->map, 128, 154)); g->player.eye_z = g->player.pos_z + 0.60f;
+    for (int f = 0; f < 160; f++) game_step_simulation(g, &in, FIXED_DT);
+    g->player.x = 80.5f; g->player.y = 101.5f; g->player.yaw = -FL_HALF_PI + 0.08f; g->player.pitch = 0.04f;
+    g->player.pos_z = map_floor_height(map_at(&g->map, 80, 101)); g->player.eye_z = g->player.pos_z + 0.60f;
     g->player.weapon = WEAP_RIFLE; g->player.weapon_rarity[WEAP_RIFLE] = RARITY_LEGENDARY; g->player.shield = 100.0f;
     renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/05_sunscorch_desert_oasis.ppm", cfg->screenshot_path);
+    snprintf(out, sizeof(out), "%s/06_sunscorch_kasbah_oasis.ppm", cfg->screenshot_path);
     renderer_save_ppm(r, out);
 
-    /* 6. OPERATION CITADEL (128x128 Original Map Preserved + Parked Jeep on Boulevard!) */
-    g->cfg.map_id = MAP_CITADEL;
-    game_start_battle(g);
-    g->screen = SCREEN_PLAYING;
-    for (int f = 0; f < 180; f++) game_step_simulation(g, &in, FIXED_DT);
-    g->player.x = 63.5f; g->player.y = 77.5f; g->player.yaw = -FL_HALF_PI; g->player.pitch = 0.04f;
-    g->player.pos_z = map_floor_height(map_at(&g->map, 63, 77)); g->player.eye_z = g->player.pos_z + 0.60f;
-    g->player.weapon = WEAP_MINIGUN; g->player.weapon_rarity[WEAP_MINIGUN] = RARITY_EPIC;
-    renderer_draw_frame(r, g);
-    snprintf(out, sizeof(out), "%s/06_citadel_preserved.ppm", cfg->screenshot_path);
-    renderer_save_ppm(r, out);
-
-    printf("Saved 6 multi-map & Scout Jeep showcase screenshots to %s\n", cfg->screenshot_path);
+    printf("Saved 6 Battlefield V4 showcase screenshots to %s\n", cfg->screenshot_path);
     game_shutdown(g);
     free(g); free(r);
     return 0;

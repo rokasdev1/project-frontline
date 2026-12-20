@@ -8,7 +8,8 @@ typedef enum {
     WEAP_SMG = 1,
     WEAP_PISTOL = 2,
     WEAP_MINIGUN = 3,
-    WEAP_COUNT = 4
+    WEAP_ROCKET = 4,
+    WEAP_COUNT = 5
 } WeaponId;
 
 typedef struct {

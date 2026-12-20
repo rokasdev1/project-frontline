@@ -120,6 +120,63 @@ static void place_cover(GameMap *m, int x, int y, uint8_t wtex, uint8_t hq) {
     c->wall_tex = wtex;
     c->upper_tex = wtex;
     c->height_q = hq; /* relative height above floor_h_q */
+    c->flags |= CELL_FLAG_DESTRUCTIBLE;
+}
+
+/* Build a real street-facing multi-story city building with sidewalk apron,
+   destructible masonry walls, walk-through ground-floor doorways & shooting windows! */
+static void build_city_building(GameMap *m, int x0, int y0, int x1, int y1,
+                                uint8_t wtex, uint8_t utex, uint8_t ftex, uint8_t hq,
+                                bool enterable, uint8_t door_mask, uint8_t sidewalk_tex) {
+    for (int y = y0 - 1; y <= y1 + 1; y++) {
+        for (int x = x0 - 1; x <= x1 + 1; x++) {
+            if (x >= x0 && x <= x1 && y >= y0 && y <= y1) continue;
+            if (!map_in_world(m, x, y)) continue;
+            MapCell *sc = cell_mut(m, x, y);
+            if (sc->kind == CELL_OPEN && !(sc->flags & CELL_FLAG_WATER) && sc->floor_h_q == 0) {
+                sc->floor_tex = sidewalk_tex;
+            }
+        }
+    }
+
+    uint8_t dest = CELL_FLAG_DESTRUCTIBLE;
+    if (!enterable) {
+        fill_solid(m, x0, y0, x1, y1, wtex, utex, hq, dest);
+        return;
+    }
+
+    fill_floor(m, x0 + 1, y0 + 1, x1 - 1, y1 - 1, ftex, CELL_FLAG_INDOOR);
+    for (int x = x0; x <= x1; x++) {
+        set_cell(m, x, y0, CELL_SOLID, wtex, utex, ftex, hq, CELL_FLAG_INDOOR | dest);
+        set_cell(m, x, y1, CELL_SOLID, wtex, utex, ftex, hq, CELL_FLAG_INDOOR | dest);
+    }
+    for (int y = y0; y <= y1; y++) {
+        set_cell(m, x0, y, CELL_SOLID, wtex, utex, ftex, hq, CELL_FLAG_INDOOR | dest);
+        set_cell(m, x1, y, CELL_SOLID, wtex, utex, ftex, hq, CELL_FLAG_INDOOR | dest);
+    }
+
+    int mx = (x0 + x1) / 2;
+    int my = (y0 + y1) / 2;
+    if (door_mask & 1) {
+        punch_door(m, mx, y0, wtex, utex, ftex, hq);
+        if (x1 - x0 >= 8) punch_door(m, mx + 1, y0, wtex, utex, ftex, hq);
+        if (x1 - x0 >= 9) { punch_window(m, x0 + 2, y0, wtex, utex, ftex, hq); punch_window(m, x1 - 2, y0, wtex, utex, ftex, hq); }
+    }
+    if (door_mask & 2) {
+        punch_door(m, mx, y1, wtex, utex, ftex, hq);
+        if (x1 - x0 >= 8) punch_door(m, mx + 1, y1, wtex, utex, ftex, hq);
+        if (x1 - x0 >= 9) { punch_window(m, x0 + 2, y1, wtex, utex, ftex, hq); punch_window(m, x1 - 2, y1, wtex, utex, ftex, hq); }
+    }
+    if (door_mask & 4) {
+        punch_door(m, x0, my, wtex, utex, ftex, hq);
+        if (y1 - y0 >= 8) punch_door(m, x0, my + 1, wtex, utex, ftex, hq);
+        if (y1 - y0 >= 9) { punch_window(m, x0, y0 + 2, wtex, utex, ftex, hq); punch_window(m, x0, y1 - 2, wtex, utex, ftex, hq); }
+    }
+    if (door_mask & 8) {
+        punch_door(m, x1, my, wtex, utex, ftex, hq);
+        if (y1 - y0 >= 8) punch_door(m, x1, my + 1, wtex, utex, ftex, hq);
+        if (y1 - y0 >= 9) { punch_window(m, x1, y0 + 2, wtex, utex, ftex, hq); punch_window(m, x1, y1 - 2, wtex, utex, ftex, hq); }
+    }
 }
 
 static void add_prop(GameMap *m, float x, float y, uint8_t kind, float scale) {
@@ -388,30 +445,30 @@ static void build_map_citadel(GameMap *m, uint32_t seed, int fortification) {
 }
 
 /* ============================================================================
-   MAP 1: IRON METROPOLIS (256x256 = ~900m x 900m FULL SPRAWLING EUROPEAN CITY!)
-   6 Non-Repetitive Neighborhoods + Grand River Canal + 4 Bridges + 10 Jeeps!
+   MAP 1: IRON METROPOLIS (160x160 = ~560m x 560m REAL DENSE EUROPEAN CITY!)
+   True Street Grid, 32+ Multi-Story Buildings, Back Alleys, Courtyards,
+   Enterable Shops, Grand Central Station, Gothic Cathedral, Canal & Bridges!
    ============================================================================ */
 static void build_map_metropolis(GameMap *m, uint32_t seed, int fortification) {
     m->id = MAP_METROPOLIS;
-    m->width = 256;
-    m->height = 256;
+    m->width = 160;
+    m->height = 160;
     m->obj_count = 5;
 
     Rng rng;
     rng_seed(&rng, seed ^ 0xAE780901u);
-    int W = 256, H = 256;
+    int W = 160, H = 160;
 
-    /* Base city districts & varied pavements */
     for (int y = 0; y < H; y++) {
         for (int x = 0; x < W; x++) {
             MapCell *c = cell_mut(m, x, y);
             c->kind = CELL_OPEN; c->floor_h_q = 0; c->light = 236;
-            if (y < 102) {
-                c->district = (x < 128) ? 4 : 5;
-                c->floor_tex = (x < 128) ? TEX_TRAVERTINE : TEX_SIDEWALK;
-            } else if (y < 194) {
-                c->district = (x < 128) ? 1 : 2;
-                c->floor_tex = (x < 128) ? TEX_COBBLE : TEX_ASPHALT;
+            if (y < 75) {
+                c->district = (x < 80) ? 4 : 5;
+                c->floor_tex = (x < 80) ? TEX_COBBLE : TEX_SIDEWALK;
+            } else if (y < 130) {
+                c->district = (x < 80) ? 1 : 2;
+                c->floor_tex = (x < 80) ? TEX_COBBLE : TEX_ASPHALT;
             } else {
                 c->district = 0;
                 c->floor_tex = TEX_SIDEWALK;
@@ -419,234 +476,210 @@ static void build_map_metropolis(GameMap *m, uint32_t seed, int fortification) {
         }
     }
 
-    /* Perimeter monumental metropolis skyline blocks (3-tile thick border) */
     for (int x = 0; x < W; x++) {
         for (int b = 0; b < 3; b++) {
-            uint8_t h = (uint8_t)(92 + ((x * 7) & 47));
-            uint8_t wt = (x < 85) ? TEX_BRICK_RED : ((x < 170) ? TEX_MARBLE_FACADE : TEX_PLASTER_OCHRE);
+            uint8_t h = (uint8_t)(98 + ((x * 7) & 47));
+            uint8_t wt = (x < 54) ? TEX_BRICK_RED : ((x < 108) ? TEX_MARBLE_FACADE : TEX_PLASTER_OCHRE);
             set_cell(m, x, b, CELL_SOLID, TEX_MARBLE_FACADE, TEX_CATHEDRAL_WIN, TEX_TRAVERTINE, h, 0);
             set_cell(m, x, H - 1 - b, CELL_SOLID, wt, TEX_TENEMENT_WIN, TEX_ASPHALT, h, 0);
         }
     }
     for (int y = 0; y < H; y++) {
         for (int b = 0; b < 3; b++) {
-            uint8_t h = (uint8_t)(88 + ((y * 5) & 47));
-            uint8_t wt = (y < 102) ? TEX_LIMESTONE : ((y < 194) ? TEX_BRICK_RED : TEX_ARTDECO_STATION);
+            uint8_t h = (uint8_t)(92 + ((y * 5) & 47));
+            uint8_t wt = (y < 76) ? TEX_LIMESTONE : ((y < 126) ? TEX_BRICK_RED : TEX_ARTDECO_STATION);
             set_cell(m, b, y, CELL_SOLID, wt, TEX_TENEMENT_WIN, TEX_ASPHALT, h, 0);
             set_cell(m, W - 1 - b, y, CELL_SOLID, wt, TEX_TENEMENT_WIN, TEX_ASPHALT, h, 0);
         }
     }
 
-    /* Wide Drivable Asphalt Avenue Grid (14-tile wide boulevards for smooth Jeep driving!) */
-    fill_floor(m, 121, 14, 135, 248, TEX_ASPHALT, 0); /* Central Grand Avenue N-S */
-    fill_floor(m, 42,  18, 54,  244, TEX_ASPHALT, 0); /* West Ring Avenue N-S */
-    fill_floor(m, 202, 18, 214, 244, TEX_ASPHALT, 0); /* East Dock Avenue N-S */
-    fill_floor(m, 10, 192, 246, 204, TEX_ASPHALT, 0); /* South Station Boulevard E-W */
-    fill_floor(m, 10, 148, 246, 158, TEX_ASPHALT, 0); /* Mid-City Cross Avenue E-W */
-    fill_floor(m, 10,  72, 246,  82, TEX_ASPHALT, 0); /* North Cathedral Avenue E-W */
-    for (int y = 26; y <= 240; y++) {
-        cell_mut(m, 128, y)->flags |= CELL_FLAG_RAIL_NS;
+    /* REAL EUROPEAN STREET GRID (Asphalt Boulevards & Cross-Streets!) */
+    fill_floor(m, 24,  7, 29, 152, TEX_ASPHALT, 0);
+    fill_floor(m, 51,  7, 56, 152, TEX_ASPHALT, 0);
+    fill_floor(m, 76,  7, 84, 152, TEX_ASPHALT, 0);
+    fill_floor(m, 104, 7, 109, 152, TEX_ASPHALT, 0);
+    fill_floor(m, 131, 7, 136, 152, TEX_ASPHALT, 0);
+
+    fill_floor(m, 7,  23, 152,  28, TEX_ASPHALT, 0);
+    fill_floor(m, 7,  49, 152,  54, TEX_ASPHALT, 0);
+    fill_floor(m, 7, 103, 152, 108, TEX_ASPHALT, 0);
+    fill_floor(m, 7, 130, 152, 136, TEX_ASPHALT, 0);
+    for (int y = 14; y <= 150; y++) cell_mut(m, 80, y)->flags |= CELL_FLAG_RAIL_NS;
+
+    /* ROW 1: SOUTH STATION QUARTER (y=138..154) */
+    fill_floor(m, 6, 139, 49, 153, TEX_RAIL_GRAVEL, 0);
+    for (int x = 8; x <= 48; x++) {
+        cell_mut(m, x, 143)->flags |= CELL_FLAG_RAIL_EW;
+        cell_mut(m, x, 149)->flags |= CELL_FLAG_RAIL_EW;
     }
+    for (int x = 12; x <= 20; x++) place_cover(m, x, 143, TEX_VEHICLE_STEEL, 26);
+    for (int x = 34; x <= 44; x++) place_cover(m, x, 149, TEX_TRAM_SIDE, 26);
+    build_city_building(m, 59, 139, 73, 151, TEX_BRICK_RED, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96, true, 1 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 87, 139, 128, 152, TEX_ARTDECO_STATION, TEX_ARTDECO_STATION, TEX_TRAVERTINE, 118, true, 1 | 4 | 8, TEX_SIDEWALK);
+    for (int x = 102; x <= 112; x++) punch_door(m, x, 139, TEX_ARTDECO_STATION, TEX_ARTDECO_STATION, TEX_TRAVERTINE, 118);
+    build_city_building(m, 139, 139, 153, 151, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 88, true, 1 | 4, TEX_SIDEWALK);
 
-    /* 1. SOUTH: GRAND CENTRAL ART-DECO RAILWAY TERMINUS & RAIL YARDS (y=206..244) */
-    fill_floor(m, 12, 216, 114, 238, TEX_RAIL_GRAVEL, 0);
-    for (int x = 14; x <= 112; x++) {
-        cell_mut(m, x, 222)->flags |= CELL_FLAG_RAIL_EW;
-        cell_mut(m, x, 232)->flags |= CELL_FLAG_RAIL_EW;
+    /* ROW 2: LOWER CITY TENEMENTS, SHOPS, ALLEYS & FOUNDRY (y=110..128) */
+    build_city_building(m, 6, 110, 21, 118, TEX_BRICK_RED, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 108, true, 2 | 8, TEX_SIDEWALK);
+    build_city_building(m, 6, 121, 21, 128, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 94, true, 1 | 2 | 8, TEX_SIDEWALK);
+    build_city_building(m, 32, 110, 39, 128, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96, true, 1 | 2 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 42, 110, 49, 128, TEX_HALF_TIMBER, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 86, true, 1 | 2 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 59, 110, 73, 118, TEX_PLASTER_CREAM, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 114, true, 1 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 59, 121, 73, 128, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 102, true, 2 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 87, 110, 101, 118, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_TRAVERTINE, 120, true, 1 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 87, 121, 101, 128, TEX_BRICK_RED, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 98, true, 2 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 112, 110, 128, 128, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 106, true, 1 | 2 | 4 | 8, TEX_SIDEWALK);
+    fill_elevated(m, 115, 114, 120, 123, TEX_VEHICLE_STEEL, TEX_VEHICLE_STEEL, 14);
+    build_city_building(m, 139, 110, 153, 118, TEX_BRICK_RED, TEX_RAIL_DEPOT, TEX_SIDEWALK, 92, true, 1 | 4, TEX_SIDEWALK);
+    build_city_building(m, 139, 121, 153, 128, TEX_CARGO_HULL, TEX_CARGO_HULL, TEX_SIDEWALK, 64, false, 0, TEX_SIDEWALK);
+
+    /* ROW 3: MID-CITY MARKET SQUARE, SHOPS & INDUSTRIAL DOCKS (y=85..101) */
+    build_city_building(m, 6, 86, 21, 101, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 104, true, 2 | 8, TEX_SIDEWALK);
+    fill_floor(m, 30, 84, 50, 102, TEX_COBBLE, 0);
+    fill_elevated(m, 36, 90, 44, 96, TEX_LIMESTONE, TEX_COBBLE, 16);
+    build_ramp_x(m, 92, 94, 34, 1, TEX_LIMESTONE, TEX_COBBLE);
+    build_ramp_x(m, 92, 94, 46, -1, TEX_LIMESTONE, TEX_COBBLE);
+    place_cover(m, 33, 87, TEX_SANDBAG, 13);
+    place_cover(m, 47, 99, TEX_SANDBAG, 13);
+    build_city_building(m, 59, 86, 65, 101, TEX_SHOPFRONT, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 98, true, 1 | 2 | 4, TEX_SIDEWALK);
+    build_city_building(m, 68, 86, 73, 101, TEX_BRICK_RED, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 112, true, 1 | 2 | 8, TEX_SIDEWALK);
+    build_city_building(m, 87, 86, 93, 101, TEX_PLASTER_CREAM, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 110, true, 1 | 2 | 4, TEX_SIDEWALK);
+    build_city_building(m, 96, 86, 101, 101, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96, true, 1 | 2 | 8, TEX_SIDEWALK);
+    fill_floor(m, 110, 84, 130, 102, TEX_HARBOR_PIER, 0);
+    fill_solid(m, 113, 87, 118, 89, TEX_CARGO_HULL, TEX_CARGO_HULL, 46, CELL_FLAG_DESTRUCTIBLE);
+    fill_solid(m, 122, 96, 128, 98, TEX_CARGO_HULL, TEX_CARGO_HULL, 46, CELL_FLAG_DESTRUCTIBLE);
+    place_cover(m, 114, 96, TEX_SANDBAG, 13);
+    place_cover(m, 124, 88, TEX_BARRICADE, 14);
+    build_city_building(m, 139, 86, 153, 101, TEX_SHOPFRONT, TEX_RAIL_DEPOT, TEX_SIDEWALK, 90, true, 2 | 4, TEX_SIDEWALK);
+
+    /* GRAND CITY CANAL (y=74..82) + 5 STONE BRIDGES */
+    fill_water(m, 4, 74, 155, 82, TEX_RIVER_WATER);
+    build_bridge_ns(m,  24,  29, 74, 82, TEX_BRIDGE_STONE, TEX_ASPHALT);
+    build_bridge_ns(m,  51,  56, 74, 82, TEX_BRIDGE_STONE, TEX_COBBLE);
+    build_bridge_ns(m,  76,  84, 74, 82, TEX_BRIDGE_STONE, TEX_COBBLE);
+    build_bridge_ns(m, 104, 109, 74, 82, TEX_BRIDGE_STONE, TEX_COBBLE);
+    build_bridge_ns(m, 131, 136, 74, 82, TEX_BRIDGE_STONE, TEX_ASPHALT);
+
+    /* ROW 4: NORTH CANAL QUARTER — OLD TOWN & FINANCIAL DISTRICT (y=56..70) */
+    build_city_building(m,  6, 56, 21, 69, TEX_BRICK_RED, TEX_SLATE_ROOF, TEX_WOOD_FLOOR, 106, true, 1 | 8, TEX_SIDEWALK);
+    build_city_building(m, 32, 56, 49, 69, TEX_MARBLE_FACADE, TEX_LIMESTONE_WIN, TEX_TRAVERTINE, 118, true, 1 | 2 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 59, 56, 73, 69, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 110, true, 1 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 87, 56, 101, 69, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 114, true, 1 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 112, 56, 128, 69, TEX_BRICK_RED, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 102, true, 1 | 2 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 139, 56, 153, 69, TEX_HALF_TIMBER, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 92, true, 1 | 4, TEX_SIDEWALK);
+
+    /* ROW 5: GOTHIC CATHEDRAL & GOVERNMENT PALACE QUARTER (y=30..47) */
+    build_city_building(m, 6, 30, 21, 47, TEX_MARBLE_FACADE, TEX_MARBLE_FACADE, TEX_TRAVERTINE, 122, true, 2 | 8, TEX_SIDEWALK);
+    build_city_building(m, 32, 30, 73, 47, TEX_CATHEDRAL_WIN, TEX_CATHEDRAL_WIN, TEX_TRAVERTINE, 140, true, 1 | 2 | 4 | 8, TEX_SIDEWALK);
+    for (int x = 44; x <= 62; x += 6) {
+        set_cell(m, x, 35, CELL_PILLAR, TEX_LIMESTONE, TEX_LIMESTONE, TEX_TRAVERTINE, 132, CELL_FLAG_INDOOR);
+        set_cell(m, x, 42, CELL_PILLAR, TEX_LIMESTONE, TEX_LIMESTONE, TEX_TRAVERTINE, 132, CELL_FLAG_INDOOR);
     }
-    for (int x = 22; x <= 32; x++) place_cover(m, x, 222, TEX_VEHICLE_STEEL, 26);
-    for (int x = 66; x <= 78; x++) place_cover(m, x, 232, TEX_TRAM_SIDE, 26);
-    /* Monumental Enterable Art-Deco Station Concourse (x=144..200, y=210..236) */
-    build_enterable_hall(m, 144, 210, 200, 236, TEX_ARTDECO_STATION, TEX_ARTDECO_STATION, TEX_TRAVERTINE, 112);
-    for (int x = 164; x <= 180; x++) {
-        punch_door(m, x, 210, TEX_ARTDECO_STATION, TEX_ARTDECO_STATION, TEX_TRAVERTINE, 112);
-        punch_door(m, x, 236, TEX_ARTDECO_STATION, TEX_ARTDECO_STATION, TEX_TRAVERTINE, 112);
-    }
-    for (int y = 219; y <= 227; y++) {
-        punch_door(m, 144, y, TEX_ARTDECO_STATION, TEX_ARTDECO_STATION, TEX_TRAVERTINE, 112);
-        punch_door(m, 200, y, TEX_ARTDECO_STATION, TEX_ARTDECO_STATION, TEX_TRAVERTINE, 112);
-    }
-    add_prop(m, 128.5f, 206.5f, PROP_FLAG_POL, 1.0f);
-    add_chest_spawn(m, 172.5f, 223.5f);
-    add_chest_spawn(m, 88.5f,  226.5f);
-    add_chest_spawn(m, 224.5f, 220.5f);
-    add_chest_spawn(m, 28.5f,  212.5f);
+    build_city_building(m, 87, 30, 128, 47, TEX_MARBLE_FACADE, TEX_LIMESTONE_WIN, TEX_TRAVERTINE, 126, true, 1 | 2 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 139, 30, 153, 47, TEX_PLASTER_CREAM, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 108, true, 1 | 2 | 4, TEX_SIDEWALK);
 
-    /* 2. CENTRAL-WEST: OLD MARKET QUARTER, TENEMENT BLOCKS & COURTYARDS (x=12..116, y=122..188) */
-    /* Varied architectural city blocks with distinct heights, textures, enterable shops & alley cuts! */
-    build_enterable_hall(m, 14, 162, 36, 186, TEX_BRICK_RED, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96);
-    for (int x = 22; x <= 28; x++) { punch_door(m, x, 162, TEX_BRICK_RED, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96); punch_door(m, x, 186, TEX_BRICK_RED, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96); }
-    punch_door(m, 36, 174, TEX_BRICK_RED, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 96);
+    /* ROW 6: NORTHERN CITADEL BOULEVARD BLOCKS (y=7..21) */
+    build_city_building(m,  6, 7, 21, 21, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 112, true, 2 | 8, TEX_SIDEWALK);
+    build_city_building(m, 32, 7, 49, 21, TEX_BRICK_RED, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 104, true, 2 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 59, 7, 73, 21, TEX_MARBLE_FACADE, TEX_LIMESTONE_WIN, TEX_TRAVERTINE, 118, true, 2 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 87, 7, 101, 21, TEX_MARBLE_FACADE, TEX_LIMESTONE_WIN, TEX_TRAVERTINE, 118, true, 2 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 112, 7, 128, 21, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, TEX_WOOD_FLOOR, 106, true, 2 | 4 | 8, TEX_SIDEWALK);
+    build_city_building(m, 139, 7, 153, 21, TEX_LIMESTONE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 112, true, 2 | 4, TEX_SIDEWALK);
 
-    fill_solid(m, 60, 164, 84, 184, TEX_PLASTER_OCHRE, TEX_TENEMENT_WIN, 108, 0);
-    build_enterable_hall(m, 92, 162, 114, 186, TEX_HALF_TIMBER, TEX_TENEMENT_WIN, TEX_CABIN_FLOOR, 84);
-    punch_door(m, 103, 162, TEX_HALF_TIMBER, TEX_TENEMENT_WIN, TEX_CABIN_FLOOR, 84);
-    punch_door(m, 103, 186, TEX_HALF_TIMBER, TEX_TENEMENT_WIN, TEX_CABIN_FLOOR, 84);
-    punch_door(m, 92, 174, TEX_HALF_TIMBER, TEX_TENEMENT_WIN, TEX_CABIN_FLOOR, 84);
-
-    /* Market Square Elevated Terrace & Derailed Tram Barricade (x=58..92, y=126..144) */
-    fill_elevated(m, 64, 130, 82, 140, TEX_PLASTER_OCHRE, TEX_COBBLE, 24);
-    build_ramp_x(m, 133, 137, 61, 1, TEX_PLASTER_OCHRE, TEX_COBBLE);
-    build_ramp_x(m, 133, 137, 85, -1, TEX_PLASTER_OCHRE, TEX_COBBLE);
-    for (int x = 96; x <= 106; x++) place_cover(m, x, 136, TEX_TRAM_SIDE, 26);
-    fill_solid(m, 16, 124, 36, 142, TEX_PLASTER_OCHRE, TEX_SLATE_ROOF, 96, 0);
-    add_prop(m, 64.5f, 156.5f, PROP_FLAG_POL, 1.0f);
-    add_prop(m, 72.5f, 146.5f, PROP_SMOKE_FIRE, 1.0f);
-    add_prop(m, 88.5f, 152.5f, PROP_BARREL, 1.0f);
-    add_chest_spawn(m, 73.5f, 135.5f);
-    add_chest_spawn(m, 25.5f, 174.5f);
-    add_chest_spawn(m, 103.5f, 174.5f);
-    add_chest_spawn(m, 48.5f, 134.5f);
-
-    /* 3. CENTRAL-EAST: INDUSTRIAL DOCKLANDS, HUGE FOUNDRY & SHIPPING YARD (x=140..244, y=122..188) */
-    build_enterable_hall(m, 144, 162, 194, 186, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 102);
-    for (int x = 162; x <= 176; x++) { punch_door(m, x, 162, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 102); punch_door(m, x, 186, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 102); }
-    for (int y = 170; y <= 178; y++) { punch_door(m, 144, y, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 102); punch_door(m, 194, y, TEX_RAIL_DEPOT, TEX_BRICK_RED, TEX_SIDEWALK, 102); }
-    fill_elevated(m, 148, 166, 158, 180, TEX_VEHICLE_STEEL, TEX_VEHICLE_STEEL, 16);
-    fill_elevated(m, 148, 181, 158, 182, TEX_VEHICLE_STEEL, TEX_VEHICLE_STEEL, 8);
-
-    /* Shipping Cargo Container Yard + Corrugated Warehouses */
-    build_enterable_hall(m, 220, 126, 244, 144, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 84);
-    for (int y = 132; y <= 138; y++) punch_door(m, 220, y, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 84);
-    for (int x = 152; x <= 164; x++) fill_solid(m, x, 128, x, 132, TEX_CARGO_HULL, TEX_CARGO_HULL, 46, 0);
-    for (int x = 176; x <= 188; x++) fill_solid(m, x, 134, x, 138, TEX_CARGO_HULL, TEX_CARGO_HULL, 46, 0);
-    add_prop(m, 194.5f, 156.5f, PROP_FLAG_POL, 1.0f);
-    add_prop(m, 166.5f, 140.5f, PROP_BARREL, 1.05f);
-    add_prop(m, 184.5f, 144.5f, PROP_BARREL, 1.05f);
-    add_prop(m, 206.5f, 166.5f, PROP_SMOKE_FIRE, 1.0f);
-    add_chest_spawn(m, 153.5f, 172.5f);
-    add_chest_spawn(m, 232.5f, 135.5f);
-    add_chest_spawn(m, 170.5f, 132.5f);
-    add_chest_spawn(m, 228.5f, 176.5f);
-
-    /* 4. GRAND CITY CANAL (y=102..116) + 4 WIDE DRIVABLE ELEVATED STONE BRIDGES! */
-    fill_water(m, 4, 102, 251, 116, TEX_RIVER_WATER);
-    build_bridge_ns(m, 42,  54,  102, 116, TEX_BRIDGE_STONE, TEX_ASPHALT);  /* West Ring Bridge */
-    build_bridge_ns(m, 120, 136, 102, 116, TEX_BRIDGE_STONE, TEX_COBBLE);   /* Central Grand Bridge */
-    build_bridge_ns(m, 202, 214, 102, 116, TEX_BRIDGE_STONE, TEX_ASPHALT);  /* East Dock Bridge */
-    build_bridge_ns(m, 84,  90,  102, 116, TEX_BRIDGE_STONE, TEX_COBBLE);   /* Market Foot/Jeep Bridge */
-    add_prop(m, 128.5f, 109.5f, PROP_FLAG_POL, 1.0f);
-    add_chest_spawn(m, 128.5f, 106.5f);
-    add_chest_spawn(m, 48.5f,  109.5f);
-    add_chest_spawn(m, 208.5f, 109.5f);
-    add_chest_spawn(m, 87.5f,  109.5f);
-
-    /* 5. NORTH-WEST: GOTHIC CATHEDRAL & FINANCIAL PLAZA (x=14..116, y=14..94) */
-    build_enterable_hall(m, 64, 24, 110, 62, TEX_CATHEDRAL_WIN, TEX_CATHEDRAL_WIN, TEX_TRAVERTINE, 136);
-    for (int x = 80; x <= 94; x++) {
-        punch_door(m, x, 62, TEX_CATHEDRAL_WIN, TEX_CATHEDRAL_WIN, TEX_TRAVERTINE, 136);
-        punch_door(m, x, 24, TEX_CATHEDRAL_WIN, TEX_CATHEDRAL_WIN, TEX_TRAVERTINE, 136);
-    }
-    for (int y = 39; y <= 47; y++) {
-        punch_door(m, 64, y, TEX_CATHEDRAL_WIN, TEX_CATHEDRAL_WIN, TEX_TRAVERTINE, 136);
-        punch_door(m, 110, y, TEX_CATHEDRAL_WIN, TEX_CATHEDRAL_WIN, TEX_TRAVERTINE, 136);
-    }
-    /* Interior Gothic Nave Pillars */
-    for (int y = 32; y <= 54; y += 7) {
-        set_cell(m, 76, y, CELL_PILLAR, TEX_LIMESTONE, TEX_LIMESTONE, TEX_TRAVERTINE, 128, CELL_FLAG_INDOOR);
-        set_cell(m, 98, y, CELL_PILLAR, TEX_LIMESTONE, TEX_LIMESTONE, TEX_TRAVERTINE, 128, CELL_FLAG_INDOOR);
-    }
-    /* Neoclassical Marble Bank Building */
-    fill_solid(m, 14, 24, 36, 58, TEX_MARBLE_FACADE, TEX_MARBLE_FACADE, 112, 0);
-    add_chest_spawn(m, 87.5f, 43.5f);
-    add_chest_spawn(m, 24.5f, 66.5f);
-
-    /* 6. NORTH-EAST: GOVERNMENT QUARTER & GRAND PALACE FORTRESS (x=144..244, y=14..94) */
-    build_enterable_hall(m, 150, 22, 196, 54, TEX_MARBLE_FACADE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 116);
-    for (int x = 166; x <= 180; x++) punch_door(m, x, 54, TEX_MARBLE_FACADE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 116);
-    punch_door(m, 150, 38, TEX_MARBLE_FACADE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 116);
-    punch_door(m, 196, 38, TEX_MARBLE_FACADE, TEX_LIMESTONE_WIN, TEX_WOOD_FLOOR, 116);
-    fill_elevated(m, 220, 30, 240, 60, TEX_LIMESTONE, TEX_TRAVERTINE, 24);
-    build_ramp_x(m, 40, 50, 217, 1, TEX_LIMESTONE, TEX_TRAVERTINE);
-    add_prop(m, 128.5f, 44.5f, PROP_FLAG_POL, 1.0f);
-    add_chest_spawn(m, 173.5f, 38.5f);
-    add_chest_spawn(m, 230.5f, 45.5f);
-    add_chest_spawn(m, 128.5f, 30.5f);
-    add_chest_spawn(m, 128.5f, 88.5f);
-
-    /* Streetlamps, urban trees, rubble piles & fortifications along avenues */
-    for (int y = 30; y <= 230; y += 22) {
-        if (y >= 98 && y <= 122) continue;
-        add_prop(m, 119.5f, (float)y, PROP_LAMP, 1.0f);
-        add_prop(m, 137.5f, (float)y, PROP_LAMP, 1.0f);
-    }
-    for (int x = 24; x <= 232; x += 28) {
-        add_prop(m, (float)x, 86.5f, PROP_TREE, 1.15f);
-        add_prop(m, (float)x, 190.5f, PROP_LAMP, 1.0f);
+    for (int y = 16; y <= 144; y += 16) {
+        if (y >= 70 && y <= 86) continue;
+        add_prop(m, 75.5f, (float)y, PROP_LAMP, 1.0f);
+        add_prop(m, 85.5f, (float)y, PROP_LAMP, 1.0f);
     }
     if (fortification >= 2) {
-        for (int x = 123; x <= 133; x += 2) {
-            place_cover(m, x, 122, TEX_SANDBAG, 13);
-            place_cover(m, x, 96,  TEX_SANDBAG, 13);
-            place_cover(m, x, 186, TEX_BARRICADE, 14);
+        for (int x = 77; x <= 83; x += 2) {
+            place_cover(m, x, 92,  TEX_SANDBAG, 13);
+            place_cover(m, x, 66,  TEX_SANDBAG, 13);
+            place_cover(m, x, 122, TEX_BARRICADE, 14);
         }
+        place_cover(m, 53, 94,  TEX_SANDBAG, 13);
+        place_cover(m, 106, 94, TEX_SANDBAG, 13);
     }
+    add_prop(m, 80.5f, 133.5f, PROP_FLAG_POL, 1.0f);
+    add_prop(m, 40.5f,  93.5f, PROP_FLAG_POL, 1.0f);
+    add_prop(m, 120.5f, 93.5f, PROP_FLAG_POL, 1.0f);
+    add_prop(m, 80.5f,  78.5f, PROP_FLAG_POL, 1.0f);
+    add_prop(m, 80.5f,  25.5f, PROP_FLAG_POL, 1.0f);
+    add_prop(m, 74.5f, 104.5f, PROP_BARREL, 1.05f);
+    add_prop(m, 86.5f,  55.5f, PROP_BARREL, 1.05f);
+    add_prop(m, 44.5f,  98.5f, PROP_SMOKE_FIRE, 1.0f);
+    add_prop(m, 116.5f, 92.5f, PROP_BARREL, 1.05f);
+    add_prop(m, 84.5f,  38.5f, PROP_SMOKE_FIRE, 1.0f);
 
-    /* 10 Drivable WWII Scout Jeeps distributed across avenues & motor pools! */
-    add_vehicle_spawn(m, 125.5f, 236.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m, 131.5f, 236.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m,  48.5f, 232.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m, 208.5f, 232.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m,  84.5f, 198.5f,  0.0f);
-    add_vehicle_spawn(m, 174.5f, 153.5f,  FL_PI);
-    add_vehicle_spawn(m,  48.5f, 153.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m, 128.5f,  77.5f,  FL_HALF_PI);
-    add_vehicle_spawn(m,  48.5f,  36.5f,  FL_HALF_PI);
-    add_vehicle_spawn(m, 208.5f,  36.5f,  FL_HALF_PI);
+    add_chest_spawn(m, 106.5f, 145.5f); add_chest_spawn(m, 66.5f, 145.5f);
+    add_chest_spawn(m, 35.5f, 119.5f);  add_chest_spawn(m, 45.5f, 119.5f);
+    add_chest_spawn(m, 66.5f, 114.5f);  add_chest_spawn(m, 94.5f, 114.5f);
+    add_chest_spawn(m, 122.5f, 119.5f); add_chest_spawn(m, 40.5f, 93.5f);
+    add_chest_spawn(m, 120.5f, 93.5f);  add_chest_spawn(m, 80.5f, 78.5f);
+    add_chest_spawn(m, 52.5f, 38.5f);   add_chest_spawn(m, 108.5f, 38.5f);
+    add_chest_spawn(m, 40.5f, 62.5f);   add_chest_spawn(m, 120.5f, 62.5f);
+    add_chest_spawn(m, 13.5f, 114.5f);  add_chest_spawn(m, 146.5f, 93.5f);
+    add_chest_spawn(m, 80.5f, 14.5f);   add_chest_spawn(m, 13.5f, 38.5f);
 
-    /* 5 Multi-Front Objectives for Epic Long Battles! */
+    add_vehicle_spawn(m,  78.5f, 147.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m,  82.5f, 147.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m,  26.5f, 133.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m, 133.5f, 133.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m,  53.5f, 105.5f,  0.0f);
+    add_vehicle_spawn(m, 106.5f, 105.5f,  FL_PI);
+    add_vehicle_spawn(m,  26.5f,  51.5f,  0.0f);
+    add_vehicle_spawn(m, 133.5f,  25.5f,  FL_PI);
+
     snprintf(m->objectives[0].name, sizeof(m->objectives[0].name), "GRAND CENTRAL");
-    m->objectives[0].x = 128.5f; m->objectives[0].y = 206.5f; m->objectives[0].radius = 16.0f;
+    m->objectives[0].x = 80.5f;  m->objectives[0].y = 133.5f; m->objectives[0].radius = 12.0f;
     m->objectives[0].capture = -0.35f; m->objectives[0].owner = SIDE_DEFENDER;
-    snprintf(m->objectives[1].name, sizeof(m->objectives[1].name), "MARKET QUARTER");
-    m->objectives[1].x = 64.5f;  m->objectives[1].y = 156.5f; m->objectives[1].radius = 16.0f;
-    m->objectives[1].capture = -0.8f; m->objectives[1].owner = SIDE_DEFENDER;
-    snprintf(m->objectives[2].name, sizeof(m->objectives[2].name), "STEEL DOCKLANDS");
-    m->objectives[2].x = 194.5f; m->objectives[2].y = 156.5f; m->objectives[2].radius = 16.0f;
-    m->objectives[2].capture = -0.8f; m->objectives[2].owner = SIDE_DEFENDER;
-    snprintf(m->objectives[3].name, sizeof(m->objectives[3].name), "CANAL BRIDGEHEAD");
-    m->objectives[3].x = 128.5f; m->objectives[3].y = 109.5f; m->objectives[3].radius = 15.0f;
-    m->objectives[3].capture = -1.0f; m->objectives[3].owner = SIDE_DEFENDER;
-    snprintf(m->objectives[4].name, sizeof(m->objectives[4].name), "CATHEDRAL PLAZA");
-    m->objectives[4].x = 128.5f; m->objectives[4].y = 44.5f;  m->objectives[4].radius = 17.0f;
-    m->objectives[4].capture = -1.0f; m->objectives[4].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[1].name, sizeof(m->objectives[1].name), "MARKET SQUARE");
+    m->objectives[1].x = 40.5f;  m->objectives[1].y = 93.5f;  m->objectives[1].radius = 12.0f;
+    m->objectives[1].capture = -0.75f; m->objectives[1].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[2].name, sizeof(m->objectives[2].name), "STEEL DOCKS");
+    m->objectives[2].x = 120.5f; m->objectives[2].y = 93.5f;  m->objectives[2].radius = 12.0f;
+    m->objectives[2].capture = -0.75f; m->objectives[2].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[3].name, sizeof(m->objectives[3].name), "CANAL BRIDGE");
+    m->objectives[3].x = 80.5f;  m->objectives[3].y = 78.5f;  m->objectives[3].radius = 11.0f;
+    m->objectives[3].capture = -0.95f; m->objectives[3].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[4].name, sizeof(m->objectives[4].name), "CATHEDRAL SQ");
+    m->objectives[4].x = 80.5f;  m->objectives[4].y = 25.5f;  m->objectives[4].radius = 13.0f;
+    m->objectives[4].capture = -1.0f;  m->objectives[4].owner = SIDE_DEFENDER;
 
-    const Vec2 atk_s[6] = {{128.5f,244.5f},{48.5f,240.5f},{208.5f,240.5f},{96.5f,242.5f},{164.5f,242.5f},{128.5f,234.5f}};
-    const Vec2 def_s[6] = {{128.5f,18.5f},{48.5f,22.5f},{208.5f,22.5f},{88.5f,18.5f},{172.5f,18.5f},{128.5f,28.5f}};
+    const Vec2 atk_s[6] = {{80.5f,150.5f},{26.5f,150.5f},{53.5f,150.5f},{133.5f,150.5f},{77.5f,144.5f},{83.5f,144.5f}};
+    const Vec2 def_s[6] = {{80.5f,10.5f},{26.5f,12.5f},{53.5f,12.5f},{106.5f,12.5f},{133.5f,12.5f},{80.5f,18.5f}};
     m->attacker_spawn_count = 6; m->defender_spawn_count = 6;
     for (int i = 0; i < 6; i++) { m->attacker_spawns[i] = atk_s[i]; m->defender_spawns[i] = def_s[i]; }
 }
 
 /* ============================================================================
-   MAP 2: ARDENNES WOODS (256x256 = ~900m x 900m MASSIVE DEEP PINE FOREST!)
-   Rolling Ridges + Sawmill + Forest Village + Siegfried Bunkers + River + 500 Trees!
+   MAP 2: ARDENNES WOODS (160x160 = ~560m DENSE FOREST, VILLAGE & BUNKERS!)
+   Tight Pine Corridors, 8-Building Crossroads Village, Sawmill, Bunkers & River!
    ============================================================================ */
 static void build_map_ardennes(GameMap *m, uint32_t seed, int fortification) {
     m->id = MAP_ARDENNES;
-    m->width = 256;
-    m->height = 256;
+    m->width = 160;
+    m->height = 160;
     m->obj_count = 5;
 
     Rng rng;
     rng_seed(&rng, seed ^ 0xA8DE44E5u);
-    int W = 256, H = 256;
+    int W = 160, H = 160;
 
     for (int y = 0; y < H; y++) {
         for (int x = 0; x < W; x++) {
             MapCell *c = cell_mut(m, x, y);
             c->kind = CELL_OPEN; c->floor_h_q = 0; c->light = 224;
             c->floor_tex = TEX_FOREST_FLOOR;
-            c->district = (y < 90) ? 4 : ((x < 96) ? 1 : ((x > 160) ? 2 : 0));
+            c->district = (y < 60) ? 4 : ((x < 56) ? 1 : ((x > 104) ? 2 : 0));
         }
     }
 
-    /* Natural jagged pine-ridge cliff perimeter (3-tile thick border) */
     for (int x = 0; x < W; x++) {
         for (int b = 0; b < 3; b++) {
             uint8_t h = (uint8_t)(72 + ((x * 13) & 55));
-            uint8_t wt = (x & 3) ? TEX_HEDGEROW : TEX_CLIFF_ROCK;
             set_cell(m, x, b, CELL_SOLID, TEX_CLIFF_ROCK, TEX_HEDGEROW, TEX_FOREST_FLOOR, h, 0);
-            set_cell(m, x, H - 1 - b, CELL_SOLID, wt, TEX_HEDGEROW, TEX_FOREST_FLOOR, h, 0);
+            set_cell(m, x, H - 1 - b, CELL_SOLID, (x & 3) ? TEX_HEDGEROW : TEX_CLIFF_ROCK, TEX_HEDGEROW, TEX_FOREST_FLOOR, h, 0);
         }
     }
     for (int y = 0; y < H; y++) {
@@ -657,367 +690,278 @@ static void build_map_ardennes(GameMap *m, uint32_t seed, int fortification) {
         }
     }
 
-    /* Winding Muddy Forest Convoy Road Network (wide & smooth for Scout Jeep off-road driving!) */
-    build_road_segment(m, 128, 246, 128, 140, 6, TEX_MUD_ROAD);
-    build_road_segment(m, 128, 140, 128,  20, 6, TEX_MUD_ROAD);
-    build_road_segment(m, 128, 224,  56, 152, 5, TEX_MUD_ROAD);
-    build_road_segment(m,  56, 152,  52,  46, 5, TEX_MUD_ROAD);
-    build_road_segment(m, 128, 224, 200, 152, 5, TEX_MUD_ROAD);
-    build_road_segment(m, 200, 152, 204,  46, 5, TEX_MUD_ROAD);
-    build_road_segment(m,  56, 152, 200, 152, 5, TEX_MUD_ROAD);
-    build_road_segment(m,  52,  46, 204,  46, 5, TEX_MUD_ROAD);
+    build_road_segment(m, 80, 152, 80, 14, 4, TEX_MUD_ROAD);
+    build_road_segment(m, 80, 142, 34, 96, 3, TEX_MUD_ROAD);
+    build_road_segment(m, 34,  96, 34, 28, 3, TEX_MUD_ROAD);
+    build_road_segment(m, 80, 142, 126, 96, 3, TEX_MUD_ROAD);
+    build_road_segment(m, 126, 96, 126, 28, 3, TEX_MUD_ROAD);
+    build_road_segment(m, 34,  96, 126, 96, 3, TEX_MUD_ROAD);
+    build_road_segment(m, 34,  28, 126, 28, 3, TEX_MUD_ROAD);
 
-    /* 1. CENTER: CROSSROADS FOREST VILLAGE & MOSSY STONE CHAPEL (x=100..156, y=114..166) */
-    fill_floor(m, 112, 126, 144, 154, TEX_COBBLE, 0);
-    /* Enterable Mossy Stone Woodland Chapel (x=100..118, y=126..148) */
-    build_enterable_hall(m, 100, 126, 118, 148, TEX_CHAPEL_STONE, TEX_CHAPEL_WIN, TEX_CABIN_FLOOR, 96);
-    for (int y = 134; y <= 140; y++) punch_door(m, 118, y, TEX_CHAPEL_STONE, TEX_CHAPEL_WIN, TEX_CABIN_FLOOR, 96);
-    punch_door(m, 109, 126, TEX_CHAPEL_STONE, TEX_CHAPEL_WIN, TEX_CABIN_FLOOR, 96);
-    punch_door(m, 109, 148, TEX_CHAPEL_STONE, TEX_CHAPEL_WIN, TEX_CABIN_FLOOR, 96);
-    /* Half-Timbered Woodland Tavern & Cottages */
-    build_enterable_hall(m, 140, 122, 156, 138, TEX_HALF_TIMBER, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 76);
-    punch_door(m, 140, 130, TEX_HALF_TIMBER, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 76);
-    punch_door(m, 148, 138, TEX_HALF_TIMBER, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 76);
-    build_enterable_hall(m, 140, 146, 156, 162, TEX_HALF_TIMBER, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 72);
-    punch_door(m, 140, 154, TEX_HALF_TIMBER, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 72);
-    add_prop(m, 128.5f, 140.5f, PROP_FLAG_POL, 1.0f);
-    add_prop(m, 134.5f, 144.5f, PROP_SMOKE_FIRE, 1.0f);
-    add_chest_spawn(m, 109.5f, 137.5f);
-    add_chest_spawn(m, 148.5f, 130.5f);
-    add_chest_spawn(m, 148.5f, 154.5f);
+    /* 1. CENTER: DENSE 7-BUILDING CROSSROADS FOREST VILLAGE & MOSSY CHAPEL! */
+    fill_floor(m, 64, 78, 96, 114, TEX_COBBLE, 0);
+    build_city_building(m, 56, 80, 72, 95, TEX_CHAPEL_STONE, TEX_CHAPEL_WIN, TEX_CABIN_FLOOR, 102, true, 1 | 2 | 8, TEX_COBBLE);
+    build_city_building(m, 58, 101, 72, 112, TEX_HALF_TIMBER, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 76, true, 1 | 8, TEX_COBBLE);
+    build_city_building(m, 88, 79, 102, 91, TEX_HALF_TIMBER, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 80, true, 2 | 4, TEX_COBBLE);
+    build_city_building(m, 88, 101, 102, 113, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 74, true, 1 | 4, TEX_COBBLE);
+    build_city_building(m, 62, 120, 73, 132, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 70, true, 1 | 8, TEX_MUD_ROAD);
+    build_city_building(m, 87, 120, 98, 132, TEX_HALF_TIMBER, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 72, true, 1 | 4, TEX_MUD_ROAD);
+    add_prop(m, 80.5f, 96.5f, PROP_FLAG_POL, 1.0f);
+    add_prop(m, 84.5f, 98.5f, PROP_SMOKE_FIRE, 1.0f);
 
-    /* 2. WEST RIDGE: TIMBER LOGGING CAMP & SAWMILL HILL (x=22..84, y=126..182) */
-    fill_elevated(m, 26, 130, 78, 174, TEX_CLIFF_ROCK, TEX_FOREST_FLOOR, 8);
-    fill_elevated(m, 34, 136, 70, 168, TEX_CLIFF_ROCK, TEX_FOREST_FLOOR, 16);
-    fill_elevated(m, 42, 142, 66, 162, TEX_LOG_WALL, TEX_CABIN_FLOOR, 24);
-    build_enterable_hall(m, 44, 144, 62, 158, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 78);
-    for (int x = 50; x <= 56; x++) {
-        punch_door(m, x, 144, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 78);
-        punch_door(m, x, 158, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 78);
+    /* 2. WEST RIDGE: ELEVATED SAWMILL LUMBERYARD & CABINS */
+    fill_elevated(m, 14, 78, 50, 112, TEX_CLIFF_ROCK, TEX_FOREST_FLOOR, 8);
+    fill_elevated(m, 20, 84, 44, 106, TEX_LOG_WALL, TEX_CABIN_FLOOR, 16);
+    build_city_building(m, 22, 86, 34, 96, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 80, true, 2 | 8, TEX_CABIN_FLOOR);
+    for (int y = 86; y <= 96; y++) for (int x = 22; x <= 34; x++) cell_mut(m, x, y)->floor_h_q = 16;
+    add_prop(m, 36.5f, 96.5f, PROP_FLAG_POL, 1.0f);
+    add_prop(m, 40.5f, 92.5f, PROP_BARREL, 1.0f);
+
+    /* 3. EAST RIDGE: SIEGFRIED CONCRETE BUNKER COMPLEX & TRENCHES */
+    fill_elevated(m, 110, 78, 146, 112, TEX_CLIFF_ROCK, TEX_FOREST_FLOOR, 8);
+    fill_elevated(m, 116, 84, 140, 106, TEX_BUNKER_CONC, TEX_SIDEWALK, 16);
+    for (int x = 118; x <= 138; x++) {
+        if (x >= 125 && x <= 131) continue;
+        set_cell(m, x, 84, (x & 1) ? CELL_WINDOW : CELL_SOLID, TEX_BUNKER_CONC, TEX_BUNKER_CONC, TEX_SIDEWALK, 72, 0);
+        cell_mut(m, x, 84)->floor_h_q = 16;
+        set_cell(m, x, 106, (x & 1) ? CELL_WINDOW : CELL_SOLID, TEX_BUNKER_CONC, TEX_BUNKER_CONC, TEX_SIDEWALK, 72, 0);
+        cell_mut(m, x, 106)->floor_h_q = 16;
     }
-    for (int y = 144; y <= 158; y++) { cell_mut(m, 44, y)->floor_h_q = 24; cell_mut(m, 62, y)->floor_h_q = 24; }
-    for (int x = 44; x <= 62; x++) { cell_mut(m, x, 144)->floor_h_q = 24; cell_mut(m, x, 158)->floor_h_q = 24; }
-    for (int y = 145; y <= 157; y++) for (int x = 45; x <= 61; x++) cell_mut(m, x, y)->floor_h_q = 24;
-    add_prop(m, 58.5f, 152.5f, PROP_FLAG_POL, 1.0f);
-    add_prop(m, 64.5f, 148.5f, PROP_BARREL, 1.0f);
-    add_chest_spawn(m, 53.5f, 151.5f);
-    add_chest_spawn(m, 28.5f, 168.5f);
-    add_chest_spawn(m, 74.5f, 134.5f);
+    for (int x = 112; x <= 116; x += 2) place_cover(m, x, 96, TEX_TRENCH_WOOD, 13);
+    add_prop(m, 126.5f, 96.5f, PROP_FLAG_POL, 1.0f);
 
-    /* 3. EAST RIDGE: SIEGFRIED CONCRETE BUNKER COMPLEX & TRENCHES (x=172..234, y=126..182) */
-    fill_elevated(m, 176, 130, 228, 174, TEX_CLIFF_ROCK, TEX_FOREST_FLOOR, 8);
-    fill_elevated(m, 184, 136, 220, 168, TEX_TRENCH_WOOD, TEX_MUD_ROAD, 16);
-    fill_elevated(m, 190, 142, 214, 162, TEX_BUNKER_CONC, TEX_SIDEWALK, 24);
-    for (int x = 192; x <= 212; x++) {
-        if (x >= 199 && x <= 205) continue;
-        set_cell(m, x, 142, (x & 1) ? CELL_WINDOW : CELL_SOLID, TEX_BUNKER_CONC, TEX_BUNKER_CONC, TEX_SIDEWALK, 72, 0);
-        cell_mut(m, x, 142)->floor_h_q = 24;
-        set_cell(m, x, 162, (x & 1) ? CELL_WINDOW : CELL_SOLID, TEX_BUNKER_CONC, TEX_BUNKER_CONC, TEX_SIDEWALK, 72, 0);
-        cell_mut(m, x, 162)->floor_h_q = 24;
-    }
-    for (int x = 178; x <= 186; x += 2) place_cover(m, x, 152, TEX_TRENCH_WOOD, 13);
-    add_prop(m, 198.5f, 152.5f, PROP_FLAG_POL, 1.0f);
-    add_prop(m, 206.5f, 154.5f, PROP_BARREL, 1.0f);
-    add_chest_spawn(m, 202.5f, 152.5f);
-    add_chest_spawn(m, 224.5f, 168.5f);
-    add_chest_spawn(m, 180.5f, 136.5f);
-
-    /* 4. MEANDERING WOODLAND RIVER (y=80..94) + 4 TIMBER/STONE BRIDGES! */
+    /* 4. MEANDERING WOODLAND RIVER (y=56..64) + 4 BRIDGES */
     for (int x = 4; x < W - 4; x++) {
-        int yc = 87 + (int)(sinf((float)x * 0.045f) * 5.0f);
-        fill_water(m, x, yc - 5, x, yc + 5, TEX_RIVER_WATER);
+        int yc = 60 + (int)(sinf((float)x * 0.065f) * 3.0f);
+        fill_water(m, x, yc - 3, x, yc + 3, TEX_RIVER_WATER);
     }
-    build_bridge_ns(m,  46,  58, 79, 97, TEX_LOG_WALL, TEX_CABIN_FLOOR);
-    build_bridge_ns(m, 122, 134, 79, 97, TEX_BRIDGE_STONE, TEX_COBBLE);
-    build_bridge_ns(m, 198, 210, 79, 97, TEX_LOG_WALL, TEX_CABIN_FLOOR);
-    build_bridge_ns(m, 162, 168, 79, 97, TEX_BRIDGE_STONE, TEX_CABIN_FLOOR);
-    add_prop(m, 128.5f, 88.5f, PROP_FLAG_POL, 1.0f);
-    add_chest_spawn(m, 128.5f, 85.5f);
-    add_chest_spawn(m, 52.5f,  88.5f);
-    add_chest_spawn(m, 204.5f, 88.5f);
+    build_bridge_ns(m,  30,  38, 54, 66, TEX_LOG_WALL, TEX_CABIN_FLOOR);
+    build_bridge_ns(m,  76,  84, 54, 66, TEX_BRIDGE_STONE, TEX_COBBLE);
+    build_bridge_ns(m, 122, 130, 54, 66, TEX_LOG_WALL, TEX_CABIN_FLOOR);
+    build_bridge_ns(m, 100, 104, 54, 66, TEX_BRIDGE_STONE, TEX_CABIN_FLOOR);
+    add_prop(m, 80.5f, 60.5f, PROP_FLAG_POL, 1.0f);
 
-    /* 5. NORTH: CRASHED BOMBER CLEARING, GRANITE CLIFF OUTPOST & COMMAND BUNKER (y=18..72) */
-    fill_floor(m, 96, 26, 160, 60, TEX_MUD_ROAD, 0);
-    /* Burning Bomber Fuselage Wreckage & Supply Drops */
-    for (int x = 120; x <= 136; x++) place_cover(m, x, 42, TEX_VEHICLE_STEEL, 24);
-    add_prop(m, 124.5f, 40.5f, PROP_SMOKE_FIRE, 1.2f);
-    add_prop(m, 132.5f, 44.5f, PROP_SMOKE_FIRE, 1.1f);
-    add_prop(m, 128.5f, 36.5f, PROP_FLAG_POL, 1.0f);
-    build_enterable_hall(m, 114, 14, 142, 26, TEX_BUNKER_CONC, TEX_BUNKER_CONC, TEX_SIDEWALK, 80);
-    for (int x = 124; x <= 132; x++) punch_door(m, x, 26, TEX_BUNKER_CONC, TEX_BUNKER_CONC, TEX_SIDEWALK, 80);
-    add_chest_spawn(m, 128.5f, 20.5f);
-    add_chest_spawn(m, 128.5f, 48.5f);
-    add_chest_spawn(m, 52.5f,  36.5f);
-    add_chest_spawn(m, 204.5f, 36.5f);
-    add_chest_spawn(m, 128.5f, 212.5f);
-    add_chest_spawn(m, 78.5f,  214.5f);
-    add_chest_spawn(m, 178.5f, 214.5f);
+    /* 5. NORTH: CRASHED BOMBER CLEARING & COMMAND BUNKER (y=12..46) */
+    fill_floor(m, 60, 20, 100, 44, TEX_MUD_ROAD, 0);
+    for (int x = 74; x <= 86; x++) place_cover(m, x, 31, TEX_VEHICLE_STEEL, 22);
+    add_prop(m, 77.5f, 29.5f, PROP_SMOKE_FIRE, 1.2f);
+    add_prop(m, 83.5f, 33.5f, PROP_SMOKE_FIRE, 1.1f);
+    add_prop(m, 80.5f, 26.5f, PROP_FLAG_POL, 1.0f);
+    build_city_building(m, 68, 10, 92, 20, TEX_BUNKER_CONC, TEX_BUNKER_CONC, TEX_SIDEWALK, 82, true, 2 | 4 | 8, TEX_MUD_ROAD);
+    build_city_building(m, 22, 18, 42, 32, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 72, true, 2 | 8, TEX_MUD_ROAD);
+    build_city_building(m, 118, 18, 138, 32, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 72, true, 2 | 4, TEX_MUD_ROAD);
 
-    /* South Convoy Camp Wooden Cabins & Trenches */
-    build_enterable_hall(m, 96, 214, 114, 228, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 68);
-    punch_door(m, 114, 221, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 68);
-    build_enterable_hall(m, 142, 214, 160, 228, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 68);
-    punch_door(m, 142, 221, TEX_LOG_WALL, TEX_SLATE_ROOF, TEX_CABIN_FLOOR, 68);
-    if (fortification >= 2) {
-        for (int x = 118; x <= 138; x += 2) {
-            place_cover(m, x, 114, TEX_TRENCH_WOOD, 13);
-            place_cover(m, x, 64,  TEX_SANDBAG, 13);
-        }
-    }
-
-    /* Dense Non-Repetitive Pine Forest Canopy (~620 3D Pine Trees across all woodland tiles & road verges!) */
-    for (int k = 0; k < 660; k++) {
-        float tx = rng_range(&rng, 8.0f, 248.0f);
-        float ty = rng_range(&rng, 8.0f, 248.0f);
+    for (int k = 0; k < 580; k++) {
+        float tx = rng_range(&rng, 6.0f, 154.0f);
+        float ty = rng_range(&rng, 6.0f, 154.0f);
         const MapCell *mc = map_at(m, (int)tx, (int)ty);
         if (mc->kind != CELL_OPEN || (mc->flags & (CELL_FLAG_INDOOR | CELL_FLAG_WATER))) continue;
-        if (mc->floor_tex != TEX_FOREST_FLOOR) continue; /* Keep roads, clearings & village crisp & drivable! */
-        add_prop(m, tx, ty, PROP_TREE, rng_range(&rng, 1.0f, 1.65f));
+        if (mc->floor_tex != TEX_FOREST_FLOOR) continue;
+        add_prop(m, tx, ty, PROP_TREE, rng_range(&rng, 1.05f, 1.70f));
     }
-    /* Framing pine grove right outside Crossroads Village walls for lush woodland sightlines */
-    const float v_pines[][2] = {
-        {105.5f,124.5f},{107.5f,134.5f},{106.5f,146.5f},{108.5f,156.5f},
-        {150.5f,124.5f},{149.5f,134.5f},{150.5f,146.5f},{148.5f,156.5f},
-        {116.5f,160.5f},{122.5f,161.5f},{134.5f,161.5f},{140.5f,160.5f},
-        {114.5f,118.5f},{120.5f,116.5f},{136.5f,116.5f},{142.5f,118.5f},
-        {118.5f,172.5f},{138.5f,172.5f},{116.5f,182.5f},{140.5f,182.5f}
-    };
-    for (int i = 0; i < (int)(sizeof(v_pines)/sizeof(v_pines[0])); i++) {
-        add_prop(m, v_pines[i][0], v_pines[i][1], PROP_TREE, rng_range(&rng, 1.25f, 1.75f));
-    }
-    /* Scattered granite rock cover outcrops in the woods */
-    for (int k = 0; k < 36; k++) {
-        int rx = rng_int(&rng, 12, 244);
-        int ry = rng_int(&rng, 12, 244);
+    for (int k = 0; k < 34; k++) {
+        int rx = rng_int(&rng, 10, 150);
+        int ry = rng_int(&rng, 10, 150);
         const MapCell *mc = map_at(m, rx, ry);
         if (mc->kind == CELL_OPEN && mc->floor_tex == TEX_FOREST_FLOOR && !(mc->flags & CELL_FLAG_WATER)) {
             place_cover(m, rx, ry, TEX_CLIFF_ROCK, 18);
             place_cover(m, rx + 1, ry, TEX_CLIFF_ROCK, 15);
         }
     }
+    if (fortification >= 2) {
+        for (int x = 76; x <= 84; x += 2) {
+            place_cover(m, x, 74, TEX_TRENCH_WOOD, 13);
+            place_cover(m, x, 46, TEX_SANDBAG, 13);
+        }
+    }
 
-    /* 10 Off-Road WWII Scout Jeeps along convoy trails & camps! */
-    add_vehicle_spawn(m, 125.5f, 236.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m, 131.5f, 236.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m,  92.5f, 190.5f, -2.35f);
-    add_vehicle_spawn(m, 164.5f, 190.5f, -0.78f);
-    add_vehicle_spawn(m,  56.5f, 152.5f,  0.0f);
-    add_vehicle_spawn(m, 196.5f, 152.5f,  FL_PI);
-    add_vehicle_spawn(m, 128.5f, 118.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m,  52.5f,  52.5f,  0.0f);
-    add_vehicle_spawn(m, 204.5f,  52.5f,  FL_PI);
-    add_vehicle_spawn(m, 128.5f,  32.5f,  FL_HALF_PI);
+    add_chest_spawn(m, 64.5f, 88.5f);  add_chest_spawn(m, 95.5f, 85.5f);
+    add_chest_spawn(m, 95.5f, 107.5f); add_chest_spawn(m, 28.5f, 91.5f);
+    add_chest_spawn(m, 128.5f, 95.5f); add_chest_spawn(m, 80.5f, 60.5f);
+    add_chest_spawn(m, 80.5f, 15.5f);  add_chest_spawn(m, 80.5f, 36.5f);
+    add_chest_spawn(m, 32.5f, 25.5f);  add_chest_spawn(m, 128.5f, 25.5f);
+    add_chest_spawn(m, 67.5f, 126.5f); add_chest_spawn(m, 92.5f, 126.5f);
 
-    snprintf(m->objectives[0].name, sizeof(m->objectives[0].name), "CROSSROADS VILLAGE");
-    m->objectives[0].x = 128.5f; m->objectives[0].y = 140.5f; m->objectives[0].radius = 16.0f;
-    m->objectives[0].capture = -0.4f; m->objectives[0].owner = SIDE_DEFENDER;
-    snprintf(m->objectives[1].name, sizeof(m->objectives[1].name), "SAWMILL RIDGE");
-    m->objectives[1].x = 58.5f;  m->objectives[1].y = 152.5f; m->objectives[1].radius = 16.0f;
-    m->objectives[1].capture = -0.8f; m->objectives[1].owner = SIDE_DEFENDER;
-    snprintf(m->objectives[2].name, sizeof(m->objectives[2].name), "SIEGFRIED BUNKERS");
-    m->objectives[2].x = 198.5f; m->objectives[2].y = 152.5f; m->objectives[2].radius = 16.0f;
-    m->objectives[2].capture = -0.8f; m->objectives[2].owner = SIDE_DEFENDER;
-    snprintf(m->objectives[3].name, sizeof(m->objectives[3].name), "RIVER BRIDGES");
-    m->objectives[3].x = 128.5f; m->objectives[3].y = 88.5f;  m->objectives[3].radius = 15.0f;
-    m->objectives[3].capture = -1.0f; m->objectives[3].owner = SIDE_DEFENDER;
-    snprintf(m->objectives[4].name, sizeof(m->objectives[4].name), "BOMBER CLEARING");
-    m->objectives[4].x = 128.5f; m->objectives[4].y = 40.5f;  m->objectives[4].radius = 17.0f;
-    m->objectives[4].capture = -1.0f; m->objectives[4].owner = SIDE_DEFENDER;
+    add_vehicle_spawn(m,  78.5f, 146.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m,  82.5f, 146.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m,  56.5f, 120.5f, -2.35f);
+    add_vehicle_spawn(m, 104.5f, 120.5f, -0.78f);
+    add_vehicle_spawn(m,  34.5f,  74.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m, 126.5f,  74.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m,  34.5f,  42.5f,  0.0f);
+    add_vehicle_spawn(m, 126.5f,  42.5f,  FL_PI);
 
-    const Vec2 atk_s[6] = {{128.5f,244.5f},{72.5f,240.5f},{184.5f,240.5f},{108.5f,236.5f},{148.5f,236.5f},{128.5f,232.5f}};
-    const Vec2 def_s[6] = {{128.5f,20.5f},{52.5f,26.5f},{204.5f,26.5f},{96.5f,22.5f},{160.5f,22.5f},{128.5f,32.5f}};
+    snprintf(m->objectives[0].name, sizeof(m->objectives[0].name), "VILLAGE SQ");
+    m->objectives[0].x = 80.5f;  m->objectives[0].y = 96.5f; m->objectives[0].radius = 12.0f;
+    m->objectives[0].capture = -0.35f; m->objectives[0].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[1].name, sizeof(m->objectives[1].name), "SAWMILL HILL");
+    m->objectives[1].x = 36.5f;  m->objectives[1].y = 96.5f; m->objectives[1].radius = 12.0f;
+    m->objectives[1].capture = -0.75f; m->objectives[1].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[2].name, sizeof(m->objectives[2].name), "BUNKER LINE");
+    m->objectives[2].x = 126.5f; m->objectives[2].y = 96.5f; m->objectives[2].radius = 12.0f;
+    m->objectives[2].capture = -0.75f; m->objectives[2].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[3].name, sizeof(m->objectives[3].name), "RIVER BRIDGE");
+    m->objectives[3].x = 80.5f;  m->objectives[3].y = 60.5f; m->objectives[3].radius = 11.0f;
+    m->objectives[3].capture = -0.95f; m->objectives[3].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[4].name, sizeof(m->objectives[4].name), "BOMBER CRASH");
+    m->objectives[4].x = 80.5f;  m->objectives[4].y = 26.5f; m->objectives[4].radius = 13.0f;
+    m->objectives[4].capture = -1.0f;  m->objectives[4].owner = SIDE_DEFENDER;
+
+    const Vec2 atk_s[6] = {{80.5f,150.5f},{50.5f,148.5f},{110.5f,148.5f},{76.5f,142.5f},{84.5f,142.5f},{80.5f,138.5f}};
+    const Vec2 def_s[6] = {{80.5f,12.5f},{34.5f,14.5f},{126.5f,14.5f},{62.5f,14.5f},{98.5f,14.5f},{80.5f,22.5f}};
     m->attacker_spawn_count = 6; m->defender_spawn_count = 6;
     for (int i = 0; i < 6; i++) { m->attacker_spawns[i] = atk_s[i]; m->defender_spawns[i] = def_s[i]; }
 }
 
 /* ============================================================================
-   MAP 3: SUNSCORCH HARBOR (256x256 = ~900m x 900m DESERT CANYON, OASIS & PORT!)
-   Sahara Dunes + Red Canyon Mesa + Palm Oasis Kasbah + Mediterranean Harbor + Citadel!
+   MAP 3: SUNSCORCH HARBOR (160x160 = ~560m DENSE KASBAH, OASIS & SEA PORT!)
+   20+ Tight Desert Kasbah Houses, Winding Bazaar Alleys, Canyon Mesa & Harbor!
    ============================================================================ */
 static void build_map_sunscorch(GameMap *m, uint32_t seed, int fortification) {
     m->id = MAP_SUNSCORCH;
-    m->width = 256;
-    m->height = 256;
+    m->width = 160;
+    m->height = 160;
     m->obj_count = 5;
 
     Rng rng;
     rng_seed(&rng, seed ^ 0xDE5E8739u);
-    int W = 256, H = 256;
+    int W = 160, H = 160;
 
     for (int y = 0; y < H; y++) {
         for (int x = 0; x < W; x++) {
             MapCell *c = cell_mut(m, x, y);
             c->kind = CELL_OPEN; c->floor_h_q = 0; c->light = 248;
-            c->floor_tex = ((x + y) & 16) ? TEX_DESERT_SAND : TEX_DESERT_CRACKED;
-            c->district = (y < 90) ? 4 : ((x < 96) ? 1 : ((x > 168) ? 3 : 2));
+            c->floor_tex = ((x + y) & 8) ? TEX_DESERT_SAND : TEX_DESERT_CRACKED;
+            c->district = (y < 52) ? 4 : ((x < 54) ? 1 : ((x > 110) ? 3 : 2));
         }
     }
 
-    /* Dramatic Stratified Red-Ochre Canyon Cliffs around Perimeter */
     for (int x = 0; x < W; x++) {
         for (int b = 0; b < 3; b++) {
-            uint8_t h = (uint8_t)(84 + ((x * 9) & 55));
+            uint8_t h = (uint8_t)(88 + ((x * 9) & 55));
             set_cell(m, x, b, CELL_SOLID, TEX_CANYON_ROCK, TEX_CANYON_ROCK, TEX_DESERT_SAND, h, 0);
             set_cell(m, x, H - 1 - b, CELL_SOLID, TEX_CANYON_ROCK, TEX_CANYON_ROCK, TEX_DESERT_SAND, h, 0);
         }
     }
     for (int y = 0; y < H; y++) {
         for (int b = 0; b < 3; b++) {
-            uint8_t h = (uint8_t)(84 + ((y * 7) & 55));
+            uint8_t h = (uint8_t)(88 + ((y * 7) & 55));
             set_cell(m, b, y, CELL_SOLID, TEX_CANYON_ROCK, TEX_CANYON_ROCK, TEX_DESERT_SAND, h, 0);
             set_cell(m, W - 1 - b, y, CELL_SOLID, TEX_CANYON_ROCK, TEX_CANYON_ROCK, TEX_DESERT_SAND, h, 0);
         }
     }
 
-    /* Desert Supply Highway Network (wide sun-cracked hardpan tracks for high-speed desert Jeep runs!) */
-    build_road_segment(m, 128, 246, 128, 30, 6, TEX_DESERT_CRACKED);
-    build_road_segment(m, 128, 206,  54, 148, 5, TEX_DESERT_CRACKED);
-    build_road_segment(m,  54, 148,  64,  50, 5, TEX_DESERT_CRACKED);
-    build_road_segment(m, 128, 206, 196, 144, 5, TEX_DESERT_CRACKED);
-    build_road_segment(m, 196, 144, 196,  50, 5, TEX_DESERT_CRACKED);
-    build_road_segment(m,  54, 148, 196, 144, 5, TEX_DESERT_CRACKED);
-    build_road_segment(m,  64,  50, 196,  50, 5, TEX_DESERT_CRACKED);
+    fill_floor(m, 76, 12, 84, 152, TEX_DESERT_CRACKED, 0);
+    fill_floor(m, 34, 16, 40, 148, TEX_DESERT_CRACKED, 0);
+    fill_floor(m, 118, 16, 124, 148, TEX_DESERT_CRACKED, 0);
+    fill_floor(m, 12, 128, 148, 134, TEX_DESERT_CRACKED, 0);
+    fill_floor(m, 12,  54, 148,  60, TEX_DESERT_CRACKED, 0);
 
-    /* 1. SOUTH: DESERT AIRFIELD & FUEL REFINERY (y=198..244) */
-    fill_floor(m, 76, 198, 180, 224, TEX_SIDEWALK, 0);
-    build_enterable_hall(m, 80, 200, 108, 218, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 80);
-    for (int x = 88; x <= 100; x++) {
-        punch_door(m, x, 200, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 80);
-        punch_door(m, x, 218, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 80);
+    /* 1. SOUTH: DESERT AIRFIELD HANGARS & KASBAH SOUTH GATE */
+    fill_floor(m, 44, 126, 116, 144, TEX_SIDEWALK, 0);
+    build_city_building(m, 48, 128, 70, 142, TEX_SHOPFRONT, TEX_DESERT_PARAPET, TEX_SIDEWALK, 82, true, 1 | 2 | 8, TEX_SIDEWALK);
+    build_city_building(m, 90, 128, 112, 142, TEX_SHOPFRONT, TEX_DESERT_PARAPET, TEX_SIDEWALK, 82, true, 1 | 2 | 4, TEX_SIDEWALK);
+    build_city_building(m, 10, 136, 30, 150, TEX_KASBAH_PLASTER, TEX_DESERT_PARAPET, TEX_SANDSTONE, 78, true, 1 | 8, TEX_DESERT_CRACKED);
+    add_prop(m, 80.5f, 131.5f, PROP_FLAG_POL, 1.0f);
+    add_prop(m, 74.5f, 132.5f, PROP_BARREL, 1.1f);
+    add_prop(m, 86.5f, 132.5f, PROP_BARREL, 1.1f);
+
+    /* 2. WEST: RED-ROCK CANYON PASS & SANDSTONE MESA */
+    fill_elevated(m, 14, 72, 46, 108, TEX_CANYON_ROCK, TEX_DESERT_CRACKED, 8);
+    fill_elevated(m, 20, 78, 40, 102, TEX_SANDSTONE, TEX_SANDSTONE, 16);
+    fill_solid(m, 6, 68, 11, 114, TEX_CANYON_ROCK, TEX_CANYON_ROCK, 128, 0);
+    for (int x = 22; x <= 38; x += 2) place_cover(m, x, 78, TEX_DESERT_PARAPET, 12);
+    add_prop(m, 32.5f, 90.5f, PROP_FLAG_POL, 1.0f);
+
+    /* 3. CENTER: DENSE SUN-BAKED KASBAH BAZAAR TOWN AROUND TURQUOISE PALM OASIS */
+    fill_water(m, 75, 86, 85, 95, TEX_OASIS_WATER);
+    for (int a = 0; a < 12; a++) {
+        float ang = (float)a * (FL_TAU / 12.0f);
+        add_prop(m, 80.5f + cosf(ang) * 7.8f, 90.5f + sinf(ang) * 6.8f, PROP_PALM, 1.2f);
     }
-    build_enterable_hall(m, 148, 200, 176, 218, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 80);
-    for (int x = 156; x <= 168; x++) {
-        punch_door(m, x, 200, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 80);
-        punch_door(m, x, 218, TEX_SHOPFRONT, TEX_SHOPFRONT, TEX_SIDEWALK, 80);
+    build_city_building(m, 52, 64, 68, 76, TEX_KASBAH_PLASTER, TEX_DESERT_PARAPET, TEX_SANDSTONE, 84, true, 1 | 2 | 4 | 8, TEX_SANDSTONE);
+    build_city_building(m, 92, 64, 108, 76, TEX_BAZAAR_SHOP, TEX_KASBAH_PLASTER, TEX_SANDSTONE, 82, true, 1 | 2 | 4 | 8, TEX_SANDSTONE);
+    build_city_building(m, 52, 80, 68, 96, TEX_BAZAAR_SHOP, TEX_KASBAH_PLASTER, TEX_SANDSTONE, 78, true, 1 | 2 | 4 | 8, TEX_SANDSTONE);
+    build_city_building(m, 92, 80, 108, 96, TEX_KASBAH_PLASTER, TEX_DESERT_PARAPET, TEX_SANDSTONE, 80, true, 1 | 2 | 4 | 8, TEX_SANDSTONE);
+    build_city_building(m, 52, 100, 68, 114, TEX_KASBAH_PLASTER, TEX_DESERT_PARAPET, TEX_SANDSTONE, 86, true, 1 | 2 | 4 | 8, TEX_SANDSTONE);
+    build_city_building(m, 92, 100, 108, 114, TEX_BAZAAR_SHOP, TEX_DESERT_PARAPET, TEX_SANDSTONE, 84, true, 1 | 2 | 4 | 8, TEX_SANDSTONE);
+    build_city_building(m, 71, 104, 77, 116, TEX_SANDSTONE, TEX_DESERT_PARAPET, TEX_SANDSTONE, 74, true, 1 | 2 | 4, TEX_SANDSTONE);
+    build_city_building(m, 83, 104, 89, 116, TEX_KASBAH_PLASTER, TEX_DESERT_PARAPET, TEX_SANDSTONE, 74, true, 1 | 2 | 8, TEX_SANDSTONE);
+    add_prop(m, 80.5f, 80.5f, PROP_FLAG_POL, 1.0f);
+
+    /* 4. EAST: MEDITERRANEAN COASTAL HARBOR, PIERS & CARGO SHIPYARD */
+    fill_water(m, 138, 16, 156, 146, TEX_OASIS_WATER);
+    fill_floor(m, 116, 60, 137, 124, TEX_HARBOR_PIER, 0);
+    fill_elevated(m, 134, 74, 152, 82, TEX_HARBOR_PIER, TEX_HARBOR_PIER, 12);
+    fill_elevated(m, 134, 102, 152, 110, TEX_HARBOR_PIER, TEX_HARBOR_PIER, 12);
+    fill_solid(m, 120, 74, 128, 77, TEX_CARGO_HULL, TEX_CARGO_HULL, 46, CELL_FLAG_DESTRUCTIBLE);
+    fill_solid(m, 126, 86, 133, 89, TEX_CARGO_HULL, TEX_CARGO_HULL, 46, CELL_FLAG_DESTRUCTIBLE);
+    fill_solid(m, 120, 102, 128, 105, TEX_CARGO_HULL, TEX_CARGO_HULL, 46, CELL_FLAG_DESTRUCTIBLE);
+    add_prop(m, 124.5f, 92.5f, PROP_FLAG_POL, 1.0f);
+    add_prop(m, 130.5f, 96.5f, PROP_BARREL, 1.1f);
+
+    /* 5. NORTH: ELEVATED SANDSTONE CLIFF CITADEL & KASBAH PALACE */
+    fill_elevated(m, 44, 16, 116, 46, TEX_SANDSTONE, TEX_SANDSTONE, 24);
+    build_ramp_y(m, 72, 88, 49, -1, TEX_SANDSTONE, TEX_DESERT_CRACKED);
+    build_ramp_x(m, 26, 38, 41,  1, TEX_SANDSTONE, TEX_DESERT_CRACKED);
+    build_ramp_x(m, 26, 38, 119, -1, TEX_SANDSTONE, TEX_DESERT_CRACKED);
+    build_city_building(m, 52, 20, 68, 36, TEX_SANDSTONE, TEX_DESERT_PARAPET, TEX_SANDSTONE, 96, true, 2 | 8, TEX_SANDSTONE);
+    build_city_building(m, 92, 20, 108, 36, TEX_SANDSTONE, TEX_DESERT_PARAPET, TEX_SANDSTONE, 96, true, 2 | 4, TEX_SANDSTONE);
+    for (int y = 20; y <= 36; y++) {
+        for (int x = 52; x <= 68; x++) cell_mut(m, x, y)->floor_h_q = 24;
+        for (int x = 92; x <= 108; x++) cell_mut(m, x, y)->floor_h_q = 24;
     }
-    add_prop(m, 128.5f, 206.5f, PROP_FLAG_POL, 1.0f);
-    add_prop(m, 114.5f, 204.5f, PROP_BARREL, 1.1f);
-    add_prop(m, 142.5f, 204.5f, PROP_BARREL, 1.1f);
-    add_chest_spawn(m, 94.5f,  209.5f);
-    add_chest_spawn(m, 162.5f, 209.5f);
-    add_chest_spawn(m, 128.5f, 232.5f);
+    add_prop(m, 80.5f, 30.5f, PROP_FLAG_POL, 1.0f);
 
-    /* 2. WEST: RED-ROCK CANYON PASS & ELEVATED SANDSTONE MESA (x=18..88, y=114..180) */
-    fill_elevated(m, 26, 124, 78, 170, TEX_CANYON_ROCK, TEX_DESERT_CRACKED, 8);
-    fill_elevated(m, 34, 130, 70, 164, TEX_CANYON_ROCK, TEX_DESERT_CRACKED, 16);
-    fill_elevated(m, 42, 136, 66, 158, TEX_SANDSTONE, TEX_SANDSTONE, 24);
-    for (int x = 44; x <= 64; x += 2) place_cover(m, x, 136, TEX_DESERT_PARAPET, 12);
-    for (int y = 138; y <= 156; y += 2) place_cover(m, 66, y, TEX_DESERT_PARAPET, 12);
-    /* Dramatic canyon walls flanking west pass */
-    fill_solid(m, 14, 114, 22, 178, TEX_CANYON_ROCK, TEX_CANYON_ROCK, 124, 0);
-    add_prop(m, 58.5f, 148.5f, PROP_FLAG_POL, 1.0f);
-    add_prop(m, 50.5f, 146.5f, PROP_CRATE, 1.15f);
-    add_chest_spawn(m, 54.5f, 147.5f);
-    add_chest_spawn(m, 30.5f, 166.5f);
-    add_chest_spawn(m, 76.5f, 128.5f);
-
-    /* 3. CENTER: PALM OASIS & SUN-BAKED KASBAH BAZAAR TOWN (x=94..164, y=108..172) */
-    /* Shimmering Turquoise Oasis Lagoon right in the center! */
-    fill_water(m, 121, 134, 135, 146, TEX_OASIS_WATER);
-    /* Ring of Palm Trees around the turquoise oasis! */
-    for (int a = 0; a < 14; a++) {
-        float ang = (float)a * (FL_TAU / 14.0f);
-        add_prop(m, 128.5f + cosf(ang) * 10.5f, 140.5f + sinf(ang) * 9.0f, PROP_PALM, 1.25f);
-    }
-    /* Enterable Terracotta Kasbah Houses & Striped Bazaar Storefronts surrounding Oasis */
-    build_enterable_hall(m, 96, 114, 114, 134, TEX_KASBAH_PLASTER, TEX_DESERT_PARAPET, TEX_SANDSTONE, 78);
-    punch_door(m, 114, 124, TEX_ARAB_DOOR, TEX_DESERT_PARAPET, TEX_SANDSTONE, 78);
-    punch_door(m, 105, 134, TEX_ARAB_DOOR, TEX_DESERT_PARAPET, TEX_SANDSTONE, 78);
-    build_enterable_hall(m, 142, 114, 160, 134, TEX_BAZAAR_SHOP, TEX_KASBAH_PLASTER, TEX_SANDSTONE, 78);
-    punch_door(m, 142, 124, TEX_ARAB_DOOR, TEX_KASBAH_PLASTER, TEX_SANDSTONE, 78);
-    punch_door(m, 151, 134, TEX_ARAB_DOOR, TEX_KASBAH_PLASTER, TEX_SANDSTONE, 78);
-    build_enterable_hall(m, 96, 148, 114, 166, TEX_BAZAAR_SHOP, TEX_KASBAH_PLASTER, TEX_SANDSTONE, 74);
-    punch_door(m, 114, 157, TEX_ARAB_DOOR, TEX_KASBAH_PLASTER, TEX_SANDSTONE, 74);
-    build_enterable_hall(m, 142, 148, 160, 166, TEX_KASBAH_PLASTER, TEX_DESERT_PARAPET, TEX_SANDSTONE, 74);
-    punch_door(m, 142, 157, TEX_ARAB_DOOR, TEX_DESERT_PARAPET, TEX_SANDSTONE, 74);
-    add_prop(m, 128.5f, 128.5f, PROP_FLAG_POL, 1.0f);
-    add_chest_spawn(m, 105.5f, 124.5f);
-    add_chest_spawn(m, 151.5f, 124.5f);
-    add_chest_spawn(m, 105.5f, 157.5f);
-    add_chest_spawn(m, 151.5f, 157.5f);
-
-    /* 4. EAST: MEDITERRANEAN COASTAL HARBOR, PIERS & CARGO SHIPYARD (x=172..252, y=88..190) */
-    fill_water(m, 224, 24, 252, 232, TEX_OASIS_WATER); /* Sparkling East Mediterranean Sea! */
-    fill_floor(m, 178, 92, 223, 190, TEX_HARBOR_PIER, 0);
-    /* Two Concrete Shipping Piers jutting out into the turquoise sea! */
-    fill_elevated(m, 218, 116, 246, 126, TEX_HARBOR_PIER, TEX_HARBOR_PIER, 12);
-    fill_elevated(m, 218, 158, 246, 168, TEX_HARBOR_PIER, TEX_HARBOR_PIER, 12);
-    /* Stacked Blue-Grey Riveted Steel Cargo Containers & Harbor Warehouse */
-    for (int x = 186; x <= 198; x++) fill_solid(m, x, 124, x, 128, TEX_CARGO_HULL, TEX_CARGO_HULL, 46, 0);
-    for (int x = 202; x <= 214; x++) fill_solid(m, x, 134, x, 138, TEX_CARGO_HULL, TEX_CARGO_HULL, 46, 0);
-    for (int x = 186; x <= 198; x++) fill_solid(m, x, 162, x, 166, TEX_CARGO_HULL, TEX_CARGO_HULL, 46, 0);
-    add_prop(m, 196.5f, 144.5f, PROP_FLAG_POL, 1.0f);
-    add_prop(m, 206.5f, 148.5f, PROP_BARREL, 1.1f);
-    add_prop(m, 236.5f, 121.5f, PROP_CRATE, 1.2f);
-    add_chest_spawn(m, 240.5f, 121.5f);
-    add_chest_spawn(m, 240.5f, 163.5f);
-    add_chest_spawn(m, 192.5f, 144.5f);
-
-    /* 5. NORTH: ELEVATED SANDSTONE CLIFF CITADEL & DESERT FORTRESS (x=66..190, y=14..78) */
-    fill_elevated(m, 76, 24, 180, 68, TEX_SANDSTONE, TEX_SANDSTONE, 24);
-    build_ramp_y(m, 118, 138, 71, -1, TEX_SANDSTONE, TEX_DESERT_CRACKED); /* Wide central siege ramp */
-    build_ramp_x(m, 40,  56,  73,  1, TEX_SANDSTONE, TEX_DESERT_CRACKED); /* West flank ramp */
-    build_ramp_x(m, 40,  56, 183, -1, TEX_SANDSTONE, TEX_DESERT_CRACKED); /* East flank ramp */
-    for (int x = 78; x <= 178; x++) {
-        if (x >= 116 && x <= 140) continue;
-        set_cell(m, x, 68, (x % 4 == 0) ? CELL_WINDOW : CELL_SOLID, TEX_DESERT_PARAPET, TEX_DESERT_PARAPET, TEX_SANDSTONE, 86, 0);
-        cell_mut(m, x, 68)->floor_h_q = 24;
-    }
-    build_enterable_hall(m, 108, 16, 148, 34, TEX_SANDSTONE, TEX_DESERT_PARAPET, TEX_TRAVERTINE, 104);
-    for (int x = 122; x <= 134; x++) punch_door(m, x, 34, TEX_ARAB_DOOR, TEX_DESERT_PARAPET, TEX_TRAVERTINE, 104);
-    for (int y = 16; y <= 34; y++) for (int x = 108; x <= 148; x++) cell_mut(m, x, y)->floor_h_q = 24;
-    add_prop(m, 128.5f, 44.5f, PROP_FLAG_POL, 1.0f);
-    add_chest_spawn(m, 128.5f, 24.5f);
-    add_chest_spawn(m, 88.5f,  46.5f);
-    add_chest_spawn(m, 168.5f, 46.5f);
-    add_chest_spawn(m, 128.5f, 92.5f);
-
-    /* Scattered desert palms, rocky outcrops & burning vehicle wrecks */
-    for (int k = 0; k < 65; k++) {
-        float px = rng_range(&rng, 14.0f, 214.0f);
-        float py = rng_range(&rng, 18.0f, 240.0f);
+    for (int k = 0; k < 48; k++) {
+        float px = rng_range(&rng, 10.0f, 134.0f);
+        float py = rng_range(&rng, 12.0f, 150.0f);
         const MapCell *mc = map_at(m, (int)px, (int)py);
         if (mc->kind == CELL_OPEN && mc->floor_tex == TEX_DESERT_SAND && !(mc->flags & CELL_FLAG_WATER)) {
-            add_prop(m, px, py, (k % 3 == 0) ? PROP_RUBBLE_PILE : PROP_PALM, rng_range(&rng, 0.9f, 1.35f));
+            add_prop(m, px, py, (k % 3 == 0) ? PROP_RUBBLE_PILE : PROP_PALM, rng_range(&rng, 0.95f, 1.35f));
         }
     }
     if (fortification >= 2) {
-        for (int x = 118; x <= 138; x += 2) {
-            place_cover(m, x, 178, TEX_SANDBAG, 13);
-            place_cover(m, x, 86,  TEX_SANDBAG, 13);
+        for (int x = 76; x <= 84; x += 2) {
+            place_cover(m, x, 118, TEX_SANDBAG, 13);
+            place_cover(m, x, 58,  TEX_SANDBAG, 13);
         }
     }
 
-    /* 10 Desert Patrol Scout Jeeps! */
-    add_vehicle_spawn(m, 125.5f, 236.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m, 131.5f, 236.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m,  70.5f, 214.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m, 184.5f, 214.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m,  86.5f, 148.5f,  0.0f);
-    add_vehicle_spawn(m, 172.5f, 148.5f,  FL_PI);
-    add_vehicle_spawn(m, 128.5f,  96.5f, -FL_HALF_PI);
-    add_vehicle_spawn(m,  64.5f,  52.5f,  0.0f);
-    add_vehicle_spawn(m, 196.5f,  52.5f,  FL_PI);
-    add_vehicle_spawn(m, 128.5f,  52.5f,  FL_HALF_PI);
+    add_chest_spawn(m, 59.5f, 135.5f); add_chest_spawn(m, 101.5f, 135.5f);
+    add_chest_spawn(m, 60.5f, 70.5f);  add_chest_spawn(m, 100.5f, 70.5f);
+    add_chest_spawn(m, 60.5f, 88.5f);  add_chest_spawn(m, 100.5f, 88.5f);
+    add_chest_spawn(m, 60.5f, 107.5f); add_chest_spawn(m, 100.5f, 107.5f);
+    add_chest_spawn(m, 146.5f, 78.5f); add_chest_spawn(m, 146.5f, 106.5f);
+    add_chest_spawn(m, 60.5f, 28.5f);  add_chest_spawn(m, 100.5f, 28.5f);
 
-    snprintf(m->objectives[0].name, sizeof(m->objectives[0].name), "DESERT AIRFIELD");
-    m->objectives[0].x = 128.5f; m->objectives[0].y = 206.5f; m->objectives[0].radius = 16.0f;
+    add_vehicle_spawn(m,  78.5f, 146.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m,  82.5f, 146.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m,  37.5f, 131.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m, 121.5f, 131.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m,  37.5f,  57.5f,  0.0f);
+    add_vehicle_spawn(m, 121.5f,  57.5f,  FL_PI);
+    add_vehicle_spawn(m,  80.5f,  57.5f, -FL_HALF_PI);
+    add_vehicle_spawn(m,  80.5f,  38.5f,  FL_HALF_PI);
+
+    snprintf(m->objectives[0].name, sizeof(m->objectives[0].name), "AIRFIELD");
+    m->objectives[0].x = 80.5f;  m->objectives[0].y = 131.5f; m->objectives[0].radius = 12.0f;
     m->objectives[0].capture = -0.35f; m->objectives[0].owner = SIDE_DEFENDER;
     snprintf(m->objectives[1].name, sizeof(m->objectives[1].name), "CANYON MESA");
-    m->objectives[1].x = 58.5f;  m->objectives[1].y = 148.5f; m->objectives[1].radius = 16.0f;
-    m->objectives[1].capture = -0.8f; m->objectives[1].owner = SIDE_DEFENDER;
+    m->objectives[1].x = 32.5f;  m->objectives[1].y = 90.5f;  m->objectives[1].radius = 12.0f;
+    m->objectives[1].capture = -0.75f; m->objectives[1].owner = SIDE_DEFENDER;
     snprintf(m->objectives[2].name, sizeof(m->objectives[2].name), "OASIS KASBAH");
-    m->objectives[2].x = 128.5f; m->objectives[2].y = 128.5f; m->objectives[2].radius = 16.0f;
-    m->objectives[2].capture = -0.8f; m->objectives[2].owner = SIDE_DEFENDER;
-    snprintf(m->objectives[3].name, sizeof(m->objectives[3].name), "SHIPPING HARBOR");
-    m->objectives[3].x = 196.5f; m->objectives[3].y = 144.5f; m->objectives[3].radius = 16.0f;
-    m->objectives[3].capture = -1.0f; m->objectives[3].owner = SIDE_DEFENDER;
-    snprintf(m->objectives[4].name, sizeof(m->objectives[4].name), "CLIFF FORTRESS");
-    m->objectives[4].x = 128.5f; m->objectives[4].y = 44.5f;  m->objectives[4].radius = 17.0f;
-    m->objectives[4].capture = -1.0f; m->objectives[4].owner = SIDE_DEFENDER;
+    m->objectives[2].x = 80.5f;  m->objectives[2].y = 80.5f;  m->objectives[2].radius = 12.0f;
+    m->objectives[2].capture = -0.75f; m->objectives[2].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[3].name, sizeof(m->objectives[3].name), "SEA HARBOR");
+    m->objectives[3].x = 124.5f; m->objectives[3].y = 92.5f;  m->objectives[3].radius = 12.0f;
+    m->objectives[3].capture = -0.95f; m->objectives[3].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[4].name, sizeof(m->objectives[4].name), "CLIFF FORT");
+    m->objectives[4].x = 80.5f;  m->objectives[4].y = 30.5f;  m->objectives[4].radius = 13.0f;
+    m->objectives[4].capture = -1.0f;  m->objectives[4].owner = SIDE_DEFENDER;
 
-    const Vec2 atk_s[6] = {{128.5f,244.5f},{72.5f,240.5f},{184.5f,240.5f},{108.5f,236.5f},{148.5f,236.5f},{128.5f,232.5f}};
-    const Vec2 def_s[6] = {{128.5f,40.5f},{64.5f,32.5f},{192.5f,32.5f},{96.5f,46.5f},{160.5f,46.5f},{128.5f,54.5f}};
+    const Vec2 atk_s[6] = {{80.5f,150.5f},{37.5f,148.5f},{121.5f,148.5f},{76.5f,145.5f},{84.5f,145.5f},{80.5f,141.5f}};
+    const Vec2 def_s[6] = {{80.5f,24.5f},{34.5f,22.5f},{124.5f,22.5f},{64.5f,42.5f},{96.5f,42.5f},{80.5f,36.5f}};
     m->attacker_spawn_count = 6; m->defender_spawn_count = 6;
     for (int i = 0; i < 6; i++) { m->attacker_spawns[i] = atk_s[i]; m->defender_spawns[i] = def_s[i]; }
 }
@@ -1154,6 +1098,43 @@ void map_build_flow_fields(GameMap *m) {
     }
     compute_single_flow(m, 5, (int)m->attacker_spawns[0].x, (int)m->attacker_spawns[0].y);
     compute_single_flow(m, 6, (int)m->defender_spawns[0].x, (int)m->defender_spawns[0].y);
+}
+
+/* Battlefield-style real-time destructible walls & barricades!
+   Blasts passable holes through CELL_FLAG_DESTRUCTIBLE brick/timber/cover cells
+   and automatically updates AI BFS flow fields so squads flank through the breach! */
+int map_blast_radius(GameMap *m, float wx, float wy, float radius, Vec2 *out_tiles, int max_out) {
+    int cx = (int)floorf(wx), cy = (int)floorf(wy);
+    int ir = (int)ceilf(radius);
+    int destroyed = 0;
+    float r2 = radius * radius;
+    for (int dy = -ir; dy <= ir; dy++) {
+        for (int dx = -ir; dx <= ir; dx++) {
+            int tx = cx + dx, ty = cy + dy;
+            if (tx < 4 || ty < 4 || tx >= m->width - 4 || ty >= m->height - 4) continue;
+            float dist2 = ((float)tx + 0.5f - wx) * ((float)tx + 0.5f - wx) +
+                          ((float)ty + 0.5f - wy) * ((float)ty + 0.5f - wy);
+            if (dist2 > r2) continue;
+            MapCell *c = cell_mut(m, tx, ty);
+            if ((c->flags & CELL_FLAG_DESTRUCTIBLE) &&
+                (c->kind == CELL_SOLID || c->kind == CELL_WINDOW || c->kind == CELL_LOW_COVER)) {
+                c->kind = CELL_OPEN;
+                c->height_q = 0;
+                c->floor_tex = TEX_SCORCH_RUBBLE;
+                c->flags = (uint8_t)((c->flags & ~CELL_FLAG_DESTRUCTIBLE) | CELL_FLAG_DAMAGED);
+                c->light = 215;
+                if (out_tiles && destroyed < max_out) {
+                    out_tiles[destroyed] = (Vec2){(float)tx + 0.5f, (float)ty + 0.5f};
+                }
+                destroyed++;
+                m->walls_destroyed++;
+            }
+        }
+    }
+    if (destroyed > 0) {
+        map_build_flow_fields(m);
+    }
+    return destroyed;
 }
 
 bool map_resolve_circle_z(const GameMap *m, float *x, float *y, float r, float jump_z) {

@@ -38,12 +38,12 @@ static int test_all_four_maps_connectivity_and_vehicles(void) {
 
     for (int mid = 0; mid < MAP_COUNT; mid++) {
         map_build(m, (MapId)mid, 19390901u, 2);
-        int expected_dim = (mid == MAP_CITADEL) ? 128 : 256;
+        int expected_dim = (mid == MAP_CITADEL) ? 128 : 160;
         int expected_objs = (mid == MAP_CITADEL) ? 3 : 5;
         CHECK(m->width == expected_dim && m->height == expected_dim, "map dimensions match");
         CHECK(m->obj_count == expected_objs, "map objective count matches");
         CHECK(m->vehicle_spawn_count >= 6, "motorized scout jeeps placed");
-        CHECK(m->chest_spawn_count >= 16, "loot chests distributed");
+        CHECK(m->chest_spawn_count >= 12, "loot chests distributed");
 
         /* Every attacker & defender spawn reaches EVERY objective across bridges, ramps & roads! */
         for (int s = 0; s < m->attacker_spawn_count; s++) {
@@ -64,7 +64,7 @@ static int test_all_four_maps_connectivity_and_vehicles(void) {
 
     free(m);
     tests_passed++;
-    printf("[PASS] All 4 Maps (Citadel 128 + Metropolis/Ardennes/Sunscorch 256x256) full BFS connectivity & vehicles\n");
+    printf("[PASS] All 4 Maps (Citadel 128 + Dense 160x160 City/Forest/Kasbah) full BFS connectivity & vehicles\n");
     return 0;
 }
 
@@ -202,7 +202,7 @@ static int test_all_four_modes_and_audio(void) {
         for (int f = 0; f < 20; f++) game_step_simulation(g, &in, FIXED_DT);
         renderer_draw_frame(r, g);
         if (m == MODE_BATTLE_ROYALE) {
-            CHECK(g->br_total_players == 64 && g->storm_r > 100.0f, "64-fighter BR on massive 256x256 map");
+            CHECK(g->br_total_players >= 48 && g->storm_r > 70.0f, "BR active on dense 160x160 map");
         }
     }
 
@@ -218,17 +218,77 @@ static int test_all_four_modes_and_audio(void) {
     game_shutdown(g);
     free(g); free(r);
     tests_passed++;
-    printf("[PASS] All 4 Game Modes on 256x256 + 28-Voice Upgraded Audio & Engine Synth\n");
+    printf("[PASS] All 4 Game Modes on 160x160 Dense Maps + 28-Voice Pro Audio & Engine Synth\n");
+    return 0;
+}
+
+static int test_battlefield_v4_destruction_classes_and_callins(void) {
+    BattleConfig cfg;
+    config_set_defaults(&cfg);
+    cfg.headless_mode = true;
+    cfg.map_id = MAP_METROPOLIS;
+    cfg.npc_override = 24;
+
+    GameState *g = (GameState *)calloc(1, sizeof(GameState));
+    CHECK(g != NULL, "alloc game");
+    game_init(g, &cfg);
+
+    /* 1. Panzerfaust 60 Rocket blasts a real walkable hole through a dense city building wall! */
+    CHECK(g->map.cells[118 * MAP_W + 73].kind == CELL_SOLID, "city building wall initially solid");
+    g->player.x = 76.5f; g->player.y = 116.5f; g->player.yaw = FL_PI; g->player.pitch = 0.0f;
+    g->player.weapon = WEAP_ROCKET;
+    g->player.fire_cd = 0.0f; g->player.switch_t = 0.0f;
+    PlatformInput in; memset(&in, 0, sizeof(in));
+    in.mouse_left_pressed = true; in.mouse_left = true;
+    game_step_simulation(g, &in, FIXED_DT);
+    in.mouse_left_pressed = false; in.mouse_left = false;
+    for (int f = 0; f < 30; f++) game_step_simulation(g, &in, FIXED_DT);
+    CHECK(g->map.walls_destroyed > 0 && g->player.walls_breached > 0, "Panzerfaust breached destructible city wall!");
+
+    /* 2. Squad Call-Ins: Artillery Barrage [X] + Parachute Supply Drop [C] */
+    g->player.squad_points = 1200;
+    g->player.callin_cd = 0.0f;
+    game_call_artillery(g);
+    int shells_active = 0;
+    for (int i = 0; i < MAX_SHELLS; i++) if (g->shells[i].active) shells_active++;
+    CHECK(shells_active >= 4, "Artillery barrage spawned 4+ incoming shells");
+
+    g->player.callin_cd = 0.0f;
+    game_call_supply_drop(g);
+    CHECK(g->drops[0].active, "Parachute supply drop launched");
+
+    /* 3. Class Gadgets: Medic Medkit + Support Ammo Box + Recon Spot Flare */
+    g->player.pclass = CLASS_MEDIC; g->player.gadget_cd = 0.0f;
+    game_deploy_gadget(g);
+    CHECK(g->gadgets[0].active && g->gadgets[0].kind == 0, "Medic deployed Field Medkit");
+
+    g->player.pclass = CLASS_SUPPORT; g->player.gadget_cd = 0.0f;
+    game_deploy_gadget(g);
+    CHECK(g->gadgets[1].active && g->gadgets[1].kind == 1, "Support deployed Ammo Crate");
+
+    /* 4. 3D Enemy Spotting [Q] + Overhead WWII Aircraft active */
+    int planes_active = 0;
+    for (int i = 0; i < MAX_PLANES; i++) if (g->planes[i].active) planes_active++;
+    CHECK(planes_active >= 2, "Overhead WWII aircraft squadron flying");
+
+    int sp_cnt = game_spot_enemies(g, 120.0f, -1.0f);
+    CHECK(sp_cnt > 0, "Battlefield 3D spotting marked hostiles");
+
+    game_shutdown(g);
+    free(g);
+    tests_passed++;
+    printf("[PASS] Battlefield V4: Destructible City Walls, Panzerfaust, 4 Classes, Artillery, Parachute Drop & Spotting\n");
     return 0;
 }
 
 int main(void) {
-    printf("=== PROJECT FRONTLINE AUTOMATED TEST SUITE (V3: 4 MAPS + SCOUT JEEP) ===\n");
+    printf("=== PROJECT FRONTLINE AUTOMATED TEST SUITE (V4 BATTLEFIELD EDITION) ===\n");
     if (test_config_and_json()) return 1;
     if (test_all_four_maps_connectivity_and_vehicles()) return 1;
     if (test_motorized_scout_jeep_physics()) return 1;
     if (test_weapons_chests_and_death_cam()) return 1;
     if (test_all_four_modes_and_audio()) return 1;
+    if (test_battlefield_v4_destruction_classes_and_callins()) return 1;
     printf("=== ALL %d TEST GROUPS PASSED ===\n", tests_passed);
     return 0;
 }

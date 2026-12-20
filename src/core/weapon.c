@@ -61,6 +61,21 @@ static const WeaponDef WEAPON_DEFS[WEAP_COUNT] = {
         .start_reserve = 300,
         .automatic     = true,
         .sfx_id        = SFX_MINIGUN
+    },
+    [WEAP_ROCKET] = {
+        .name_attacker = "PANZERFAUST 60",
+        .name_defender = "PIAT LAUNCHER",
+        .damage        = 160.0f,
+        .fire_interval = 1.65f,
+        .reload_time   = 2.25f,
+        .spread_hip    = 0.012f,
+        .spread_ads    = 0.004f,
+        .recoil_kick   = 0.085f,
+        .range         = 65.0f,
+        .mag_size      = 1,
+        .start_reserve = 3,
+        .automatic     = false,
+        .sfx_id        = SFX_ROCKET_FIRE
     }
 };
 
