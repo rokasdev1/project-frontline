@@ -1082,6 +1082,185 @@ static void build_map_sunscorch(GameMap *m, uint32_t seed, int fortification) {
 }
 
 /* ============================================================================
+   MAP 4: KAUNAS IX FORT BUNKER & STEPPED STONE CITADEL (112x112 INDOOR NIGHT!)
+   Combines the Red-Lit Concrete WWII Underground Bunker Corridors (overhead
+   pipes, red emergency bulkhead lights, stacked wooden crates, blast doors)
+   with the Grand Vaulted DOOM Stepped Stone Halls & Roaring Torch Braziers!
+   ============================================================================ */
+static void carve_room(GameMap *m, int x0, int y0, int x1, int y1,
+                       TexId floor_t, uint8_t fh_q, bool indoor, uint8_t light) {
+    for (int y = y0; y <= y1; y++) {
+        for (int x = x0; x <= x1; x++) {
+            if (!map_in_world(m, x, y)) continue;
+            MapCell *c = cell_mut(m, x, y);
+            c->kind = CELL_OPEN;
+            c->floor_tex = (uint8_t)floor_t;
+            c->floor_h_q = fh_q;
+            c->height_q = 0;
+            c->flags = indoor ? CELL_FLAG_INDOOR : 0;
+            c->light = light;
+        }
+    }
+}
+
+static void build_map_fortress(GameMap *m, uint32_t seed, int fortification) {
+    (void)fortification;
+    m->id = MAP_FORTRESS;
+    m->width = 112;
+    m->height = 112;
+    m->obj_count = 5;
+
+    Rng rng;
+    rng_seed(&rng, seed ^ 0xF0871939u);
+    int W = 112, H = 112;
+
+    /* 1. Start with 100% solid reinforced concrete underground bedrock (height 2.5m..3.5m) */
+    for (int y = 0; y < H; y++) {
+        for (int x = 0; x < W; x++) {
+            MapCell *c = cell_mut(m, x, y);
+            c->kind = CELL_SOLID;
+            bool stone_zone = (x >= 38 && x <= 74 && y >= 42 && y <= 72) || (x >= 74 && x <= 102 && y >= 42 && y <= 72);
+            c->wall_tex  = (uint8_t)(stone_zone ? TEX_SOBORAS_STONE : TEX_BUNKER_CONC);
+            c->upper_tex = (uint8_t)(stone_zone ? TEX_BRICK_RED : TEX_BUNKER_CONC);
+            c->floor_tex = (uint8_t)TEX_LAISVES_PAVE;
+            c->roof_tex  = (uint8_t)TEX_BUNKER_CONC;
+            c->height_q  = stone_zone ? 104 : 76; /* 3.25m grand stone vaults / 2.38m tight concrete bunker corridors */
+            c->floor_h_q = 0;
+            c->flags     = CELL_FLAG_INDOOR;
+            c->light     = 175;
+            c->district  = (y > 74) ? 1 : ((y < 40) ? 5 : ((x < 38) ? 2 : ((x > 74) ? 4 : 3)));
+        }
+    }
+
+    /* 2. SOUTH: RED-LIT UNDERGROUND CONCRETE BUNKER CORRIDOR & ENTRANCE (EXACT REF #3!) */
+    carve_room(m, 53, 70, 59, 102, TEX_LAISVES_PAVE, 0, true, 165); /* Main concrete bunker corridor */
+    carve_room(m, 44, 92, 68, 102, TEX_LAISVES_PAVE, 0, true, 175); /* Entry staging hall */
+    /* Flanking concrete side rooms connected by blast doorways */
+    carve_room(m, 34, 78, 49, 88, TEX_LAISVES_PAVE, 0, true, 160);
+    carve_room(m, 63, 78, 78, 88, TEX_LAISVES_PAVE, 0, true, 160);
+    carve_room(m, 49, 82, 53, 84, TEX_LAISVES_PAVE, 0, true, 155); /* West corridor door */
+    carve_room(m, 59, 82, 63, 84, TEX_LAISVES_PAVE, 0, true, 155); /* East corridor door */
+    /* Flanking north-south bunker passages to West Armory & East Cloister */
+    carve_room(m, 24, 68, 29, 98, TEX_LAISVES_PAVE, 0, true, 158);
+    carve_room(m, 24, 94, 46, 98, TEX_LAISVES_PAVE, 0, true, 160);
+    carve_room(m, 83, 68, 88, 98, TEX_LAISVES_PAVE, 0, true, 158);
+    carve_room(m, 66, 94, 88, 98, TEX_LAISVES_PAVE, 0, true, 160);
+
+    /* Red Emergency Bulkhead Lights + Stacked Wooden Crates lining the South Bunker Corridor (like Ref #3!) */
+    for (int y = 96; y >= 74; y -= 7) {
+        add_prop(m, 59.3f, (float)y + 0.5f, PROP_LAMP, 1.0f);
+        if ((y & 1) == 0) add_prop(m, 53.7f, (float)y + 0.5f, PROP_LAMP, 1.0f);
+    }
+    add_prop(m, 58.6f, 89.2f, PROP_CRATE, 1.05f);
+    add_prop(m, 58.6f, 88.2f, PROP_CRATE, 1.05f);
+    add_prop(m, 58.0f, 88.7f, PROP_CRATE, 0.95f);
+    add_prop(m, 54.4f, 81.2f, PROP_CRATE, 1.05f);
+    add_prop(m, 54.4f, 80.2f, PROP_CRATE, 1.00f);
+    add_prop(m, 41.5f, 83.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 70.5f, 83.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 26.5f, 84.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 85.5f, 84.5f, PROP_LAMP, 1.0f);
+
+    /* 3. CENTER: GRAND VAULTED DOOM STEPPED STONE SANCTUM (EXACT REF #2!) */
+    carve_room(m, 40, 44, 72, 70, TEX_WET_COBBLE, 0, true, 178);
+    /* Wide symmetrical stepped stone staircases ascending left & right galleries (Ref #2!) */
+    for (int s = 0; s < 4; s++) {
+        uint8_t sh = (uint8_t)((s + 1) * 4);
+        carve_room(m, 40 + (3 - s), 48, 40 + (3 - s), 66, TEX_SOBORAS_STONE, sh, true, 186);
+        carve_room(m, 72 - (3 - s), 48, 72 - (3 - s), 66, TEX_SOBORAS_STONE, sh, true, 186);
+    }
+    /* Elevated side stone gallery walkways */
+    carve_room(m, 40, 48, 42, 66, TEX_SOBORAS_STONE, 16, true, 192);
+    carve_room(m, 70, 48, 72, 66, TEX_SOBORAS_STONE, 16, true, 192);
+    /* Massive mossy ashlar stone pillars framing the grand central doorway & sanctum */
+    const int pil[8][2] = {{51,69},{61,69},{51,45},{61,45},{48,57},{64,57},{48,51},{64,51}};
+    for (int p = 0; p < 8; p++) {
+        set_cell(m, pil[p][0], pil[p][1], CELL_SOLID, TEX_SOBORAS_STONE, TEX_BRICK_RED, TEX_WET_COBBLE, 104, CELL_FLAG_INDOOR);
+    }
+    /* Raised Central Command Altar flanked by 4 Roaring DOOM Stone Torch Braziers! */
+    carve_room(m, 53, 54, 59, 59, TEX_SOBORAS_STONE, 6, true, 210);
+    add_prop(m, 52.2f, 53.2f, PROP_BRAZIER, 1.15f);
+    add_prop(m, 60.8f, 53.2f, PROP_BRAZIER, 1.15f);
+    add_prop(m, 52.2f, 60.2f, PROP_BRAZIER, 1.15f);
+    add_prop(m, 60.8f, 60.2f, PROP_BRAZIER, 1.15f);
+    add_prop(m, 49.5f, 67.5f, PROP_BRAZIER, 1.05f);
+    add_prop(m, 63.5f, 67.5f, PROP_BRAZIER, 1.05f);
+
+    /* 4. WEST: RED-LIT CONCRETE ARMORY & GENERATOR VAULT */
+    carve_room(m, 14, 44, 34, 70, TEX_LAISVES_PAVE, 0, true, 162);
+    carve_room(m, 34, 54, 40, 60, TEX_LAISVES_PAVE, 0, true, 160); /* Wide tunnel into Sanctum */
+    for (int gy = 48; gy <= 66; gy += 6) {
+        set_cell(m, 20, gy, CELL_SOLID, TEX_BUNKER_CONC, TEX_BUNKER_CONC, TEX_LAISVES_PAVE, 76, CELL_FLAG_INDOOR);
+        set_cell(m, 28, gy, CELL_SOLID, TEX_BUNKER_CONC, TEX_BUNKER_CONC, TEX_LAISVES_PAVE, 76, CELL_FLAG_INDOOR);
+    }
+    add_prop(m, 16.5f, 57.0f, PROP_LAMP, 1.0f);
+    add_prop(m, 24.5f, 48.0f, PROP_LAMP, 1.0f);
+    add_prop(m, 24.5f, 66.0f, PROP_LAMP, 1.0f);
+    add_prop(m, 17.5f, 52.5f, PROP_CRATE, 1.1f);
+    add_prop(m, 17.5f, 62.5f, PROP_CRATE, 1.1f);
+    add_prop(m, 31.5f, 51.5f, PROP_BARREL, 1.05f);
+
+    /* 5. EAST: MOONLIT OPEN-SKY STONE CLOISTER (Like DOOM Ref #1 sky cutout!) */
+    carve_room(m, 78, 44, 98, 70, TEX_WET_COBBLE, 0, false, 185);
+    carve_room(m, 72, 54, 78, 60, TEX_WET_COBBLE, 0, true, 168); /* Arched stone passage from Sanctum */
+    add_prop(m, 88.5f, 57.5f, PROP_SMOKE_FIRE, 1.30f);
+    add_prop(m, 82.5f, 48.5f, PROP_BRAZIER, 1.10f);
+    add_prop(m, 94.5f, 48.5f, PROP_BRAZIER, 1.10f);
+    add_prop(m, 82.5f, 66.5f, PROP_BRAZIER, 1.10f);
+    add_prop(m, 94.5f, 66.5f, PROP_BRAZIER, 1.10f);
+    place_cover(m, 86, 52, TEX_SANDBAG, 12); place_cover(m, 87, 52, TEX_SANDBAG, 12);
+    place_cover(m, 89, 62, TEX_SANDBAG, 12); place_cover(m, 90, 62, TEX_SANDBAG, 12);
+
+    /* 6. NORTH: DEFENDER COMMAND CITADEL & RED-LIT WAR ROOM */
+    carve_room(m, 53, 30, 59, 44, TEX_LAISVES_PAVE, 0, true, 162); /* Central north bunker corridor */
+    carve_room(m, 24, 18, 29, 44, TEX_LAISVES_PAVE, 0, true, 158); /* West flank corridor */
+    carve_room(m, 83, 18, 88, 44, TEX_LAISVES_PAVE, 0, true, 158); /* East flank corridor */
+    carve_room(m, 24, 16, 88, 22, TEX_LAISVES_PAVE, 0, true, 165); /* North cross gallery */
+    carve_room(m, 40, 12, 72, 32, TEX_WET_COBBLE, 0, true, 174);   /* Grand Command War Room */
+    carve_room(m, 48, 12, 64, 18, TEX_SOBORAS_STONE, 8, true, 195); /* Raised War Room dais */
+    add_prop(m, 56.5f, 36.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 46.5f, 22.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 66.5f, 22.5f, PROP_LAMP, 1.0f);
+    add_prop(m, 50.5f, 19.5f, PROP_BRAZIER, 1.15f);
+    add_prop(m, 62.5f, 19.5f, PROP_BRAZIER, 1.15f);
+    add_prop(m, 43.5f, 26.5f, PROP_CRATE, 1.1f);
+    add_prop(m, 69.5f, 26.5f, PROP_CRATE, 1.1f);
+    place_cover(m, 54, 24, TEX_SANDBAG, 12); place_cover(m, 58, 24, TEX_SANDBAG, 12);
+
+    /* 5 Strategic Underground Objectives */
+    snprintf(m->objectives[0].name, sizeof(m->objectives[0].name), "BUNKER");
+    m->objectives[0].x = 56.5f; m->objectives[0].y = 88.5f; m->objectives[0].radius = 10.0f;
+    m->objectives[0].capture = -0.35f; m->objectives[0].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[1].name, sizeof(m->objectives[1].name), "ARMORY");
+    m->objectives[1].x = 24.5f; m->objectives[1].y = 57.5f; m->objectives[1].radius = 10.0f;
+    m->objectives[1].capture = -0.65f; m->objectives[1].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[2].name, sizeof(m->objectives[2].name), "SANCTUM");
+    m->objectives[2].x = 56.5f; m->objectives[2].y = 56.5f; m->objectives[2].radius = 11.0f;
+    m->objectives[2].capture = -0.75f; m->objectives[2].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[3].name, sizeof(m->objectives[3].name), "CLOISTER");
+    m->objectives[3].x = 88.5f; m->objectives[3].y = 57.5f; m->objectives[3].radius = 10.0f;
+    m->objectives[3].capture = -0.85f; m->objectives[3].owner = SIDE_DEFENDER;
+    snprintf(m->objectives[4].name, sizeof(m->objectives[4].name), "WAR ROOM");
+    m->objectives[4].x = 56.5f; m->objectives[4].y = 21.5f; m->objectives[4].radius = 11.0f;
+    m->objectives[4].capture = -1.0f;  m->objectives[4].owner = SIDE_DEFENDER;
+
+    const Vec2 atk_s[6] = {{56.5f,97.5f},{50.5f,96.5f},{62.5f,96.5f},{26.5f,95.5f},{85.5f,95.5f},{56.5f,94.5f}};
+    const Vec2 def_s[6] = {{56.5f,15.5f},{46.5f,18.5f},{66.5f,18.5f},{26.5f,20.5f},{85.5f,20.5f},{56.5f,27.5f}};
+    m->attacker_spawn_count = 6; m->defender_spawn_count = 6;
+    for (int i = 0; i < 6; i++) { m->attacker_spawns[i] = atk_s[i]; m->defender_spawns[i] = def_s[i]; }
+
+    /* 14 Tactical Loot Chests tucked across bunker alcoves, side rooms, Armory, Sanctum, Cloister & War Room */
+    const Vec2 chests[14] = {
+        {47.5f, 95.5f}, {65.5f, 95.5f}, {38.5f, 83.5f}, {74.5f, 83.5f},
+        {24.5f, 57.5f}, {16.5f, 47.5f}, {16.5f, 67.5f}, {41.5f, 57.5f},
+        {71.5f, 57.5f}, {56.5f, 56.5f}, {88.5f, 51.5f}, {88.5f, 63.5f},
+        {44.5f, 22.5f}, {68.5f, 22.5f}
+    };
+    m->chest_spawn_count = 14;
+    for (int i = 0; i < 14; i++) m->chest_spawns[i] = chests[i];
+}
+
+/* ============================================================================
    UNIFIED MAP BUILDER, AO BAKING, ELEVATION-AWARE BFS FLOWS & COLLISION
    ============================================================================ */
 /* Real-Time Raytraced Sunlight Shadows + Warm Radiosity Bounce Light Baker!
@@ -1156,6 +1335,7 @@ void map_build(GameMap *m, MapId map_id, uint32_t seed, int fortification) {
         case MAP_METROPOLIS: build_map_metropolis(m, seed, fortification); break;
         case MAP_ARDENNES:   build_map_ardennes(m, seed, fortification);   break;
         case MAP_SUNSCORCH:  build_map_sunscorch(m, seed, fortification);  break;
+        case MAP_FORTRESS:   build_map_fortress(m, seed, fortification);   break;
         default:             build_map_citadel(m, seed, fortification);    break;
     }
 

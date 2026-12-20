@@ -38,11 +38,11 @@ static int test_all_four_maps_connectivity_and_vehicles(void) {
 
     for (int mid = 0; mid < MAP_COUNT; mid++) {
         map_build(m, (MapId)mid, 19390901u, 2);
-        int expected_dim = (mid == MAP_CITADEL) ? 128 : 160;
+        int expected_dim = (mid == MAP_CITADEL) ? 128 : ((mid == MAP_FORTRESS) ? 112 : 160);
         int expected_objs = (mid == MAP_CITADEL) ? 3 : 5;
         CHECK(m->width == expected_dim && m->height == expected_dim, "map dimensions match");
         CHECK(m->obj_count == expected_objs, "map objective count matches");
-        CHECK(m->vehicle_spawn_count >= 6, "motorized scout jeeps placed");
+        if (mid != MAP_FORTRESS) CHECK(m->vehicle_spawn_count >= 6, "motorized scout jeeps placed");
         CHECK(m->chest_spawn_count >= 12, "loot chests distributed");
 
         /* Every attacker & defender spawn reaches EVERY objective across bridges, ramps & roads! */
@@ -393,9 +393,10 @@ static int test_v6_kaunas_tank_ragdoll_smoke_collapse_bosses(void) {
     game_spawn_smoke(g, 84.5f, 80.5f, 0.5f, 3.5f, 10.0f);
     CHECK(game_smoke_blocks_los(g, 80.0f, 80.5f, 90.0f, 80.5f), "volumetric smoke genuinely blocks AI line-of-sight");
 
-    /* 3. Dynamic Live Weather Cycle [N] + Boss Events (Stuka & Convoy) */
+    /* 3. Dynamic Live Weather Cycle [N] (defaults to Nighttime = 3, cycles cleanly!) + Boss Events */
+    int prev_w = g->weather_mode;
     in.keys_pressed[KEY_N] = true; game_step_simulation(g, &in, FIXED_DT); in.keys_pressed[KEY_N] = false;
-    CHECK(g->weather_mode == 1, "N key cycles weather mode cleanly");
+    CHECK(g->weather_mode == (prev_w + 1) % 4, "N key cycles weather mode cleanly");
     game_trigger_stuka(g, 84.5f, 80.5f);
     CHECK(g->stuka.active && g->convoy.active, "Stuka Dive-Bomber and Armored Patrol Convoy active");
 

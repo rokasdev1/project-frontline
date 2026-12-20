@@ -930,7 +930,8 @@ void game_start_battle(GameState *g) {
     memset(&g->convoy, 0, sizeof(g->convoy));
     g->ragdoll_cursor = 0; g->debris_cursor = 0; g->smoke_cursor = 0;
     g->boss_event_t = 22.0f;
-    g->weather_phase = 0.0f; g->rain_intensity = 0.0f; g->night_factor = 0.0f;
+    /* Default Nighttime Warfare across ALL maps ([N] still cycles Golden Hour / Storm / Night / Dynamic!) */
+    g->weather_mode = 3; g->weather_phase = 2.0f; g->rain_intensity = 0.0f; g->night_factor = 1.0f;
     g->lightning_t = 0.0f; g->lightning_cd = 6.0f; g->hitstop_t = 0.0f;
     g->dyn_light_count = 0;
     g->decal_cursor = 0; g->helmet_cursor = 0;
@@ -1008,7 +1009,9 @@ void game_start_battle(GameState *g) {
         game_spawn_ace_sniper(g);
         set_banner(g, config_map_name(g->cfg.map_id), 3.6f);
         game_push_feed(g, "[E]DRIVE TANK/JEEP  [N]WEATHER  [Q]INSPECT", fl_rgb(232, 206, 134));
-        game_push_feed(g, "KAUNAS LAISVES ALEJA: BLOW WALLS TO COLLAPSE!", fl_rgb(122, 198, 255));
+        game_push_feed(g, (g->map.id == MAP_FORTRESS)
+                       ? "IX FORT BUNKER: CLEAR THE RED CORRIDORS & SANCTUM!"
+                       : "KAUNAS MIDNIGHT: BLOW WALLS TO COLLAPSE BUILDINGS!", fl_rgb(255, 132, 98));
     }
 }
 
@@ -2535,19 +2538,61 @@ static void update_fx(GameState *g, float dt) {
         dl->x = g->rockets[i].x; dl->y = g->rockets[i].y; dl->z = g->rockets[i].z;
         dl->radius = 7.0f; dl->intensity = 0.95f; dl->color = fl_rgb(255, 186, 82);
     }
-    for (int i = 0; i < g->map.prop_count && g->dyn_light_count < MAX_DYN_LIGHTS; i++) {
-        uint8_t pk = g->map.props[i].kind;
-        if (pk != PROP_SMOKE_FIRE && !(pk == PROP_LAMP && g->night_factor > 0.15f)) continue;
-        float dx = g->map.props[i].x - g->player.x, dy = g->map.props[i].y - g->player.y;
-        if (dx * dx + dy * dy > 32.0f * 32.0f) continue;
-        DynamicLight *dl = &g->dyn_lights[g->dyn_light_count++];
-        dl->x = g->map.props[i].x; dl->y = g->map.props[i].y;
-        dl->z = (pk == PROP_LAMP) ? 2.2f : 0.7f;
-        dl->radius = (pk == PROP_LAMP) ? 9.5f : 7.5f;
-        dl->intensity = (pk == PROP_LAMP)
-                        ? (0.65f * g->night_factor)
-                        : (0.62f + 0.18f * sinf(g->battle_time * 15.0f + (float)i));
-        dl->color = (pk == PROP_LAMP) ? fl_rgb(255, 214, 138) : fl_rgb(255, 136, 44);
+    /* Pick the NEAREST glowing lights around the camera (Red Emergency Bulkheads, Stone Braziers, Bonfires, Street Lamps!) */
+    {
+        float ref_x = g->player.x, ref_y = g->player.y;
+        if (g->screen == SCREEN_MAIN_MENU && g->map.id == MAP_FORTRESS) { ref_x = 56.5f; ref_y = 95.5f; }
+        int best_idx[MAX_DYN_LIGHTS];
+        float best_d2[MAX_DYN_LIGHTS];
+        int cand = 0;
+        int slots = MAX_DYN_LIGHTS - g->dyn_light_count;
+        for (int i = 0; i < g->map.prop_count && slots > 0; i++) {
+            uint8_t pk = g->map.props[i].kind;
+            bool is_bunker_red = (g->map.id == MAP_FORTRESS && pk == PROP_LAMP);
+            if (pk != PROP_SMOKE_FIRE && pk != PROP_BRAZIER && !(pk == PROP_LAMP && (g->night_factor > 0.15f || is_bunker_red))) continue;
+            float dx = g->map.props[i].x - ref_x, dy = g->map.props[i].y - ref_y;
+            float d2 = dx * dx + dy * dy;
+            if (d2 > 38.0f * 38.0f) continue;
+            int ins = cand;
+            if (cand < slots) { cand++; }
+            else if (d2 < best_d2[cand - 1]) { ins = cand - 1; }
+            else continue;
+            while (ins > 0 && d2 < best_d2[ins - 1]) {
+                best_d2[ins] = best_d2[ins - 1]; best_idx[ins] = best_idx[ins - 1];
+                ins--;
+            }
+            best_d2[ins] = d2; best_idx[ins] = i;
+        }
+        for (int k = 0; k < cand && g->dyn_light_count < MAX_DYN_LIGHTS; k++) {
+            int i = best_idx[k];
+            uint8_t pk = g->map.props[i].kind;
+            bool is_bunker_red = (g->map.id == MAP_FORTRESS && pk == PROP_LAMP);
+            DynamicLight *dl = &g->dyn_lights[g->dyn_light_count++];
+            dl->x = g->map.props[i].x; dl->y = g->map.props[i].y;
+            if (is_bunker_red) {
+                /* Dramatic crimson-red emergency bulkhead light inside IX Fort Bunker corridors (Ref #3!) */
+                dl->z = 1.82f;
+                dl->radius = 10.5f;
+                dl->intensity = 1.05f + 0.08f * sinf(g->battle_time * 9.0f + (float)i);
+                dl->color = fl_rgb(255, 58, 32);
+            } else if (pk == PROP_BRAZIER) {
+                /* Roaring DOOM Stone Torch Brazier warm firelight (Ref #2!) */
+                dl->z = 1.48f;
+                dl->radius = 11.0f;
+                dl->intensity = 0.96f + 0.22f * sinf(g->battle_time * 13.0f + (float)i * 2.1f);
+                dl->color = fl_rgb(255, 148, 46);
+            } else if (pk == PROP_LAMP) {
+                dl->z = 2.15f;
+                dl->radius = 12.0f;
+                dl->intensity = 0.88f * fmaxf(0.45f, g->night_factor);
+                dl->color = fl_rgb(255, 206, 122);
+            } else {
+                dl->z = 0.78f;
+                dl->radius = 9.5f;
+                dl->intensity = 0.86f + 0.22f * sinf(g->battle_time * 15.0f + (float)i);
+                dl->color = fl_rgb(255, 134, 42);
+            }
+        }
     }
 
     for (int i = 0; i < MAX_FEED; i++) if (g->feed[i].timer > 0.0f) g->feed[i].timer -= dt;

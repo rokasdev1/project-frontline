@@ -191,8 +191,9 @@
         float doomDepth = clamp(1.0 / (1.0 + camDist * 0.018), 0.34, 1.0);
 
         float sunTerm = (faceShade + bump * 0.42) * vMeta.y * wallAO * doomDepth;
-        float nightDim = mix(1.0, 0.26, uNight) + uLightning * 0.85;
-        vec3 sunTint = mix(vec3(1.04, 1.00, 0.94), vec3(0.46, 0.56, 0.74), uNight);
+        /* Rich Readable Moody Nighttime Lighting (moonlit blue-slate shadows + blazing crimson/gold dynamic lights!) */
+        float nightDim = mix(1.0, 0.42, uNight) + uLightning * 0.85;
+        vec3 sunTint = mix(vec3(1.04, 1.00, 0.94), vec3(0.56, 0.64, 0.82), uNight);
         vec3 lit = base * sunTint * sunTerm * nightDim;
 
         /* Persistent tire tracks, tank treads & scorch craters */
@@ -203,10 +204,10 @@
           vec3 V = normalize(uCam - vPos);
           vec3 H = normalize(uSunDir + V);
           float sp = pow(max(dot(vNorm, H), 0.0), isWater ? 42.0 : 24.0);
-          lit += vec3(1.0, 0.96, 0.88) * sp * (isWater ? 0.55 : (uRain * 0.28 + 0.18)) * (1.0 - uNight * 0.65);
+          lit += vec3(1.0, 0.96, 0.88) * sp * (isWater ? 0.55 : (uRain * 0.28 + 0.18)) * (1.0 - uNight * 0.50);
         }
 
-        /* 16 Real-Time Dynamic Point Lights (Bonfires, Explosions, Headlights, Street Lamps, Muzzle Flash!) */
+        /* 16 Real-Time Dynamic Point Lights (Red Bunker Emergency Lights, Stone Braziers, Bonfires, Headlights, Explosions!) */
         for (int i = 0; i < 16; i++) {
           if (i >= uLightCount) break;
           vec3 d = uLights[i].xyz - vPos;
@@ -215,8 +216,8 @@
           if (dist < rad && rad > 0.1) {
             float att = 1.0 - dist / rad;
             att = att * att * uLightCol[i].w;
-            float ldot = max(dot(vNorm, normalize(d)), 0.30);
-            lit += base * uLightCol[i].rgb * att * ldot * 1.45;
+            float ldot = max(dot(vNorm, normalize(d)), 0.34);
+            lit += base * uLightCol[i].rgb * att * ldot * 1.90;
           }
         }
 
@@ -332,9 +333,9 @@
         if (hurt) col = mix(col, vec3(1.0, 0.28, 0.22), 0.45);
         float camDist = length(vPos - uCam);
         if (!fullbright) {
-          float doomDepth = clamp(1.0 / (1.0 + camDist * 0.016), 0.40, 1.0);
-          float nightDim = mix(1.0, 0.34, uNight) + uLightning * 0.80;
-          col *= vMat.y * doomDepth * nightDim * 1.12;
+          float doomDepth = clamp(1.0 / (1.0 + camDist * 0.015), 0.44, 1.0);
+          float nightDim = mix(1.0, 0.52, uNight) + uLightning * 0.75;
+          col *= vMat.y * doomDepth * nightDim * 1.15;
         } else {
           col *= 1.38; /* Bright DOOM fire / explosion HDR bloom! */
         }
@@ -372,6 +373,15 @@
         float sunVis = (1.0 - uNight * 0.92) * (1.0 - uRain * 0.72);
         col += vec3(1.0, 0.88, 0.62) * pow(sd, 12.0) * 0.55 * sunVis;
         col += vec3(1.8, 1.65, 1.30) * smoothstep(0.996, 0.9992, sd) * sunVis;
+        /* Glowing Moon & Crisp Starfield at Nighttime! */
+        if (uNight > 0.25 && elev > 0.04) {
+          vec2 sg = floor(vec2(az * 55.0, elev * 55.0));
+          float sh = fract(sin(dot(sg, vec2(127.1, 311.7))) * 43758.5453);
+          float star = step(0.992, sh) * (1.0 - cloud * 0.8) * (1.0 - uRain);
+          col += vec3(0.85, 0.90, 1.0) * star * uNight * 0.85;
+          col += vec3(0.76, 0.84, 1.0) * smoothstep(0.9955, 0.9985, sd) * uNight * (1.0 - uRain * 0.8) * 1.4;
+          col += vec3(0.32, 0.42, 0.62) * pow(sd, 10.0) * uNight * 0.35;
+        }
         /* Lightning flash across entire storm sky */
         col += vec3(0.85, 0.92, 1.0) * uLightning * 0.95;
         fragColor = vec4(col, 1.0);
@@ -562,9 +572,13 @@
           if (kind !== 1) {
             /* Walkable Floor / Water / Elevated Platform Deck */
             pushQ([x,y,fh],[x+1,y,fh],[x+1,y+1,fh],[x,y+1,fh], 0,0,1, 0,0,1,1, ftex, lt, sc, isWater);
-            /* Indoor Apartment Ceiling */
+            /* Real Solid Overhead Concrete/Vaulted Ceilings (Low 2.18m Bunker Corridors & 3.20m Grand Stone Sanctum!) */
             if ((flags & 1) && fh < 1.2) {
-              pushQ([x,y+1,1.85],[x+1,y+1,1.85],[x+1,y,1.85],[x,y,1.85], 0,0,-1, 0,0,1,1, 23, 0.72, 0, 0);
+              const isBunker = (W === 112 && H === 112);
+              const isSanctum = isBunker && ((x >= 38 && x <= 74 && y >= 42 && y <= 72) || (x >= 38 && x <= 74 && y <= 34));
+              const cz = isBunker ? (isSanctum ? 3.22 : 2.18) : 1.88;
+              const ctex = isBunker ? (isSanctum ? 2 : 7) : 23;
+              pushQ([x,y+1,cz],[x+1,y+1,cz],[x+1,y,cz],[x,y,cz], 0,0,-1, 0,0,1,1, ctex, isBunker ? 0.78 : 0.72, 0, 0);
             }
             /* Elevated Platform / Staircase Risers */
             if (fh > 0.01) {
@@ -1018,7 +1032,7 @@
 
   async function boot() {
     try {
-      const resp = await fetch('frontline_v2.wasm?v=10', { cache: 'no-cache' });
+      const resp = await fetch('frontline_v2.wasm?v=11', { cache: 'no-cache' });
       if (!resp.ok) throw new Error('HTTP ' + resp.status);
       const bytes = await resp.arrayBuffer();
 
@@ -1043,7 +1057,7 @@
         glBtn.textContent = 'SW MODE';
       }
 
-      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · 48x128px DOOM PIXEL ART · KAUNAS 1:1 · ${useGL2 ? '4K GL2' : 'SW'}`;
+      metaEl.textContent = `WASM ${(bytes.byteLength / 1024).toFixed(0)} KB · 80x128px DOOM NIGHT · 5 MAPS · ${useGL2 ? '4K GL2' : 'SW'}`;
       loading.style.display = 'none';
       lastT = performance.now();
       requestAnimationFrame(frame);

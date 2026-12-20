@@ -79,7 +79,43 @@ typedef enum {
     TEX_SPR_FLASH = 46,
     TEX_SPR_SMOKE = 47,
 
-    TEX_COUNT = 48,
+    /* Sheet 4 (48..63): 8-Directional DOOM Soldiers (Side/BackDiag/Back/Fire) & Pixel-Art Props! */
+    TEX_SPR_GER_SIDE = 48,
+    TEX_SPR_GER_BACKDIAG = 49,
+    TEX_SPR_GER_BACK = 50,
+    TEX_SPR_GER_FIRE = 51,
+    TEX_SPR_POL_SIDE = 52,
+    TEX_SPR_POL_BACKDIAG = 53,
+    TEX_SPR_POL_BACK = 54,
+    TEX_SPR_POL_FIRE = 55,
+    TEX_SPR_BOMB_SIDE = 56,
+    TEX_SPR_BOMB_BACKDIAG = 57,
+    TEX_SPR_BOMB_BACK = 58,
+    TEX_SPR_BRAZIER0 = 59,
+    TEX_SPR_BRAZIER1 = 60,
+    TEX_SPR_TREE = 61,
+    TEX_SPR_LAMP = 62,
+    TEX_SPR_FOUNTAIN = 63,
+
+    /* Sheet 5 (64..79): Hand-Drawn Classic DOOM First-Person Weapon Sprites (All 7 Guns + Heavy Tank 88mm!) */
+    TEX_WP_RIFLE = 64,
+    TEX_WP_RIFLE_F = 65,
+    TEX_WP_SMG = 66,
+    TEX_WP_SMG_F = 67,
+    TEX_WP_PISTOL = 68,
+    TEX_WP_PISTOL_F = 69,
+    TEX_WP_MINIGUN = 70,
+    TEX_WP_MINIGUN_F = 71,
+    TEX_WP_RPG = 72,
+    TEX_WP_RPG_F = 73,
+    TEX_WP_SHOTGUN = 74,
+    TEX_WP_SHOTGUN_F = 75,
+    TEX_WP_STG44 = 76,
+    TEX_WP_STG44_F = 77,
+    TEX_WP_TANK88 = 78,
+    TEX_WP_TANK88_F = 79,
+
+    TEX_COUNT = 80,
 
     /* Unified semantic aliases -> 100% cohesive DOOM pixel-art across all 4 maps! */
     TEX_PLASTER_OCHRE   = TEX_THEATRE_OCHRE,
@@ -151,6 +187,7 @@ typedef enum {
     PROP_PALM,
     PROP_FOUNTAIN,
     PROP_BENCH,
+    PROP_BRAZIER,
     PROP_COUNT
 } PropKind;
 
