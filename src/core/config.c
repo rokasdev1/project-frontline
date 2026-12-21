@@ -6,20 +6,19 @@
 
 const char *config_map_name(MapId id) {
     switch (id) {
-        case MAP_CITADEL:    return "OPERATION CITADEL (NIGHT)";
-        case MAP_METROPOLIS: return "KAUNAS - LAISVES ALEJA (MIDNIGHT)";
-        case MAP_ARDENNES:   return "ARDENNES WOODS (NIGHT)";
-        case MAP_SUNSCORCH:  return "SUNSCORCH HARBOR (NIGHT)";
-        case MAP_FORTRESS:   return "IX FORT BUNKER (INDOOR NIGHT)";
-        default:             return "IX FORT BUNKER (INDOOR NIGHT)";
+        case MAP_CITADEL:    return "OPERATION CITADEL (CLASSIC)";
+        case MAP_METROPOLIS: return "KAUNAS - LAISVES ALEJA (1:1 CITY)";
+        case MAP_ARDENNES:   return "ARDENNES WOODS (FOREST)";
+        case MAP_SUNSCORCH:  return "SUNSCORCH HARBOR (KASBAH)";
+        default:             return "KAUNAS - LAISVES ALEJA (1:1 CITY)";
     }
 }
 
 void config_set_defaults(BattleConfig *cfg) {
     memset(cfg, 0, sizeof(*cfg));
     snprintf(cfg->battle_id, sizeof(cfg->battle_id), "warsaw_1939_001");
-    snprintf(cfg->map, sizeof(cfg->map), "fortress");
-    cfg->map_id = MAP_FORTRESS; /* Launch straight into the Red-Lit Indoor WWII Bunker & Stepped DOOM Stone Citadel! */
+    snprintf(cfg->map, sizeof(cfg->map), "citadel");
+    cfg->map_id = MAP_METROPOLIS; /* Launch straight onto the massive 900m city by default (all 4 selectable!) */
     cfg->seed = 19390901u;
     cfg->player_side = SIDE_ATTACKER;
     cfg->mode = MODE_CONQUEST;

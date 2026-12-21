@@ -1647,113 +1647,6 @@ static void draw_menu_overlay(Renderer *r, const GameState *g) {
     }
 }
 
-/* Authentic Hand-Drawn 128x128 DOOM First-Person Weapon Sprite Renderer (with Bob, Recoil, Firing Blaze, Reload & [Q] Inspect!) */
-static void draw_doom_weapon_sprite(Renderer *r, const GameState *g, uint32_t ambient_shade) {
-    const Player *pl = &g->player;
-    if (!pl->alive) return;
-
-    TexId tid = TEX_WP_RIFLE;
-    bool firing = (pl->flash_t > 0.0f);
-    bool in_tank = (pl->vehicle_idx >= 0 && pl->vehicle_idx < g->vehicle_count &&
-                    g->vehicles[pl->vehicle_idx].kind == VEH_TANK);
-    if (in_tank) {
-        firing = (g->vehicles[pl->vehicle_idx].mg_flash_t > 0.0f);
-        tid = firing ? TEX_WP_TANK88_F : TEX_WP_TANK88;
-    } else {
-        switch (pl->weapon) {
-            case WEAP_RIFLE:   tid = firing ? TEX_WP_RIFLE_F   : TEX_WP_RIFLE;   break;
-            case WEAP_SMG:     tid = firing ? TEX_WP_SMG_F     : TEX_WP_SMG;     break;
-            case WEAP_PISTOL:  tid = firing ? TEX_WP_PISTOL_F  : TEX_WP_PISTOL;  break;
-            case WEAP_MINIGUN: tid = firing ? TEX_WP_MINIGUN_F : TEX_WP_MINIGUN; break;
-            case WEAP_ROCKET:  tid = firing ? TEX_WP_RPG_F     : TEX_WP_RPG;     break;
-            case WEAP_SHOTGUN: tid = firing ? TEX_WP_SHOTGUN_F : TEX_WP_SHOTGUN; break;
-            case WEAP_STG44:   tid = firing ? TEX_WP_STG44_F   : TEX_WP_STG44;   break;
-            default:           tid = firing ? TEX_WP_SMG_F     : TEX_WP_SMG;     break;
-        }
-    }
-
-    int W = r->width, H = r->height;
-    int sc_hud = (W >= 560) ? 2 : 1;
-    int bar_h = (sc_hud == 2) ? 62 : 48;
-    float base_sz = (float)H * (in_tank ? 0.62f : 0.56f);
-
-    /* Classic DOOM Figure-8 Walk Bob + Recoil + Reload Drop + Weapon Switch + ADS + [Q] Inspect! */
-    float bob_x = sinf(pl->bob_phase) * 14.0f * pl->bob_amp;
-    float bob_y = fabsf(cosf(pl->bob_phase)) * 10.0f * pl->bob_amp;
-    float recoil_y = fabsf(pl->recoil_pitch) * 140.0f + (firing ? 12.0f : 0.0f);
-    float drop_y = 0.0f;
-    if (pl->reload_t > 0.0f) {
-        float rt = sinf(fl_clampf(pl->reload_t * 2.2f, 0.0f, FL_PI));
-        drop_y += rt * (base_sz * 0.48f);
-    }
-    if (pl->switch_t > 0.0f) {
-        drop_y += (pl->switch_t / 0.26f) * (base_sz * 0.65f);
-    }
-    if (pl->melee_t > 0.0f) {
-        float mt = sinf((pl->melee_t / 0.24f) * FL_PI);
-        bob_x -= mt * 55.0f;
-        drop_y -= mt * 28.0f;
-    }
-
-    float rot = 0.0f;
-    float scale = 1.0f;
-    float off_x = bob_x;
-    float off_y = bob_y + recoil_y + drop_y;
-
-    if (pl->aiming && !in_tank) {
-        scale = 1.12f;
-        off_x *= 0.25f;
-        off_y = off_y * 0.35f - 14.0f;
-    }
-    if (pl->inspect_t > 0.0f && !in_tank) {
-        float u = 1.0f - fl_clampf(pl->inspect_t / 2.60f, 0.0f, 1.0f);
-        float env = sinf(u * FL_PI);
-        rot = sinf(u * FL_TAU) * 0.28f * env + 0.16f * env;
-        off_x += sinf(u * FL_PI) * 28.0f;
-        off_y -= env * 22.0f;
-        scale = 1.0f + env * 0.12f;
-    }
-
-    float sz = base_sz * scale;
-    float cx = (float)W * 0.5f + off_x;
-    float cy = (float)(H - bar_h) - sz * 0.45f + off_y;
-
-    const uint32_t *tex = g->assets.textures[tid];
-    /* Dynamic lighting: blazing bright when firing, rich moody shade at night */
-    uint32_t sh = firing ? 256u : (uint32_t)fl_clampi((int)((float)ambient_shade * (1.0f - g->night_factor * 0.22f)), 135, 256);
-    float cr = cosf(-rot), sr = sinf(-rot);
-    float inv_sz = (float)TEX_SIZE / sz;
-
-    int x0 = fl_clampi((int)(cx - sz * 0.72f), 0, W - 1);
-    int x1 = fl_clampi((int)(cx + sz * 0.72f), 0, W - 1);
-    int y0 = fl_clampi((int)(cy - sz * 0.72f), 0, H - 1);
-    int y1 = fl_clampi((int)(cy + sz * 0.72f), 0, H - 1);
-    int hud_cut = H - bar_h - 4;
-    if (y1 > hud_cut) y1 = hud_cut;
-
-    for (int py = y0; py <= y1; py++) {
-        float dy = (float)py - cy;
-        uint32_t *row = &r->fb[py * W];
-        for (int px = x0; px <= x1; px++) {
-            float dx = (float)px - cx;
-            float rx = dx * cr - dy * sr;
-            float ry = dx * sr + dy * cr;
-            int tx = (int)((rx * inv_sz) + (float)(TEX_SIZE / 2));
-            int ty = (int)((ry * inv_sz) + (float)(TEX_SIZE / 2));
-            if ((unsigned)tx >= (unsigned)TEX_SIZE || (unsigned)ty >= (unsigned)TEX_SIZE) continue;
-            uint32_t c = tex[ty * TEX_SIZE + tx];
-            if ((c >> 24) < 128u) continue;
-            uint32_t rr = (c >> 16) & 255u, gg = (c >> 8) & 255u, bb = c & 255u;
-            /* Extra safety magenta fringe rejection */
-            uint32_t mn = (rr < bb) ? rr : bb;
-            if (mn > gg + 32u) continue;
-            /* Keep bright yellow/orange muzzle flash pixels 100% fullbright! */
-            bool is_flash = (firing && rr > 200u && gg > 110u && bb < 150u);
-            row[px] = is_flash ? c : fl_shade(c, sh);
-        }
-    }
-}
-
 void renderer_draw_frame(Renderer *r, const GameState *g) {
     float cam_x = g->player.x;
     float cam_y = g->player.y;
@@ -1766,11 +1659,8 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
     }
 
     if (g->screen == SCREEN_MAIN_MENU) {
-        /* Bespoke sweeping live-preview vista camera! */
-        if (g->map.id == MAP_FORTRESS) {
-            cam_x = 56.5f; cam_y = 95.5f; cam_z = 0.85f; /* Looking straight North down the red-lit concrete bunker corridor! */
-            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.20f) * 0.12f;
-        } else if (g->map.id == MAP_METROPOLIS) {
+        /* Bespoke sweeping live-preview vista camera down Kaunas Laisves Aleja! */
+        if (g->map.id == MAP_METROPOLIS) {
             cam_x = 64.5f; cam_y = 80.5f; cam_z = 1.35f; /* Looking straight East down Laisves Aleja -> Fountain -> Soboras! */
             cam_yaw = 0.0f + sinf(g->battle_time * 0.22f) * 0.16f;
         } else if (g->map.id == MAP_ARDENNES) {
@@ -2047,8 +1937,7 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
     const MapCell *pmc = map_at(&g->map, (int)g->player.x, (int)g->player.y);
     uint32_t vm_shade = (g->player.flash_t > 0.0f) ? 256u : (uint32_t)fl_clampi(pmc->light + 24, 150, 256);
     if (g->screen == SCREEN_PLAYING) {
-        if (g->player.vehicle_idx >= 0 && g->player.vehicle_idx < g->vehicle_count &&
-            g->vehicles[g->player.vehicle_idx].kind != VEH_TANK) {
+        if (g->player.vehicle_idx >= 0 && g->player.vehicle_idx < g->vehicle_count) {
             mesh3d_draw_vehicle_cockpit(&v3d, g, &g->vehicles[g->player.vehicle_idx], vm_shade);
         } else if (recon_scope) {
             /* Crisp 3.5x WWII Optical Sniper Scope Vignette + Fine Mil-Dot Crosshair! */
@@ -2074,16 +1963,15 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
             }
             ui_text_centered(r, cy + rad - 14, 1, fl_rgb(232, 206, 118), "ZF-39 3.5X OPTICS");
         } else {
-            draw_doom_weapon_sprite(r, g, vm_shade);
+            mesh3d_draw_viewmodel(&v3d, g, vm_shade);
         }
         draw_hud(r, g);
     } else {
         if (g->screen == SCREEN_PAUSED) {
-            if (g->player.vehicle_idx >= 0 && g->player.vehicle_idx < g->vehicle_count &&
-                g->vehicles[g->player.vehicle_idx].kind != VEH_TANK) {
+            if (g->player.vehicle_idx >= 0 && g->player.vehicle_idx < g->vehicle_count) {
                 mesh3d_draw_vehicle_cockpit(&v3d, g, &g->vehicles[g->player.vehicle_idx], vm_shade);
             } else {
-                draw_doom_weapon_sprite(r, g, vm_shade);
+                mesh3d_draw_viewmodel(&v3d, g, vm_shade);
             }
         }
         draw_menu_overlay(r, g);
@@ -2114,17 +2002,16 @@ void renderer_draw_hud_only(Renderer *r, const GameState *g) {
             ui_rect(r, cx, cy - rad, 1, rad * 2, fl_rgb(16, 18, 16));
             ui_text_centered(r, cy + rad - 14, 1, fl_rgb(232, 206, 118), "ZF-39 3.5X OPTICS");
         } else {
+            View3D v3d = {
+                .w = r->width, .h = r->height, .fb = r->fb, .zbuf = r->zbuf,
+                .assets = &g->assets, .fog_col = 0, .time = g->battle_time
+            };
             const MapCell *pmc = map_at(&g->map, (int)g->player.x, (int)g->player.y);
             uint32_t vm_shade = (g->player.flash_t > 0.0f) ? 256u : (uint32_t)fl_clampi(pmc->light + 24, 150, 256);
-            if (g->player.vehicle_idx >= 0 && g->player.vehicle_idx < g->vehicle_count &&
-                g->vehicles[g->player.vehicle_idx].kind != VEH_TANK) {
-                View3D v3d = {
-                    .w = r->width, .h = r->height, .fb = r->fb, .zbuf = r->zbuf,
-                    .assets = &g->assets, .fog_col = 0, .time = g->battle_time
-                };
+            if (g->player.vehicle_idx >= 0 && g->player.vehicle_idx < g->vehicle_count) {
                 mesh3d_draw_vehicle_cockpit(&v3d, g, &g->vehicles[g->player.vehicle_idx], vm_shade);
             } else {
-                draw_doom_weapon_sprite(r, g, vm_shade);
+                mesh3d_draw_viewmodel(&v3d, g, vm_shade);
             }
         }
         draw_hud(r, g);

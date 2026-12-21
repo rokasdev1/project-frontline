@@ -22,11 +22,10 @@ typedef enum {
 
 typedef enum {
     MAP_CITADEL = 0,     /* Original 6-Zone Operation Citadel (128x128) */
-    MAP_METROPOLIS = 1,  /* Kaunas Laisves Aleja 1:1 Midnight City (160x160) */
-    MAP_ARDENNES = 2,    /* Deep Pine Forest, Ridges & River (160x160) */
-    MAP_SUNSCORCH = 3,   /* Desert Canyon, Oasis Kasbah & Harbor (160x160) */
-    MAP_FORTRESS = 4,    /* Indoor Stone Citadel / Kaunas IX Fort (DOOM Ref #2 Halls!) */
-    MAP_COUNT = 5
+    MAP_METROPOLIS = 1,  /* Massive Full European City (256x256, ~900m x 900m) */
+    MAP_ARDENNES = 2,    /* Massive Deep Pine Forest, Ridges & River (256x256, ~900m) */
+    MAP_SUNSCORCH = 3,   /* Massive Desert Canyon, Oasis Kasbah & Harbor (256x256, ~900m) */
+    MAP_COUNT = 4
 } MapId;
 
 typedef struct {
