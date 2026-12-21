@@ -21,9 +21,11 @@ typedef enum {
 } GameMode;
 
 typedef enum {
-    MAP_SIGNALS=0, MAP_COLD=1, MAP_RAIL=2, MAP_REACTOR=3, MAP_FORTRESS=4,
-    /* Internal compatibility aliases; all five IDs now build indoor bases. */
-    MAP_CITADEL=MAP_SIGNALS, MAP_METROPOLIS=MAP_COLD, MAP_ARDENNES=MAP_RAIL, MAP_SUNSCORCH=MAP_REACTOR,
+    MAP_CITADEL = 0,     /* Original 6-Zone Operation Citadel (128x128) */
+    MAP_METROPOLIS = 1,  /* Kaunas Laisves Aleja 1:1 Midnight City (160x160) */
+    MAP_ARDENNES = 2,    /* Deep Pine Forest, Ridges & River (160x160) */
+    MAP_SUNSCORCH = 3,   /* Desert Canyon, Oasis Kasbah & Harbor (160x160) */
+    MAP_FORTRESS = 4,    /* Indoor Stone Citadel / Kaunas IX Fort (DOOM Ref #2 Halls!) */
     MAP_COUNT = 5
 } MapId;
 

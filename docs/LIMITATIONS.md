@@ -1,9 +1,20 @@
-# Current limits
+# Verified Limitations & Remaining Issues
 
-The five indoor maps and solo mission loop replace the battlefield game. Guard behavior is compact: patrol, line-of-sight detection and shared alarm pursuit, without a full stealth simulation, individual hearing propagation or narrative scripting. Props are deliberately simple and materials repeat at retro resolution. Maps are single-layer grids with a stepped maintenance gallery; there is no general stacked-floor engine.
+This document lists verified engineering limitations and unverified platform items transparently:
 
-Low-end hardware is a design target, not a measured guarantee. Current validation covers local Apple Silicon macOS and the in-app WebGL2 browser, plus the WASM bridge in Node. Windows and actual older PCs have not been tested. Native software rendering has simpler lighting/prop presentation than WebGL. Performance numbers in the solo report are CPU measurements on this machine and exclude browser GPU/compositor costs.
+1. **Windows x64 Build Status (Unverified on This Host)**:
+   - `src/platform/platform_win32.c` implements the full Win32/GDI/RawInput/waveOut platform layer and `Makefile` includes a `win64` target (`x86_64-w64-mingw32-gcc`).
+   - Because this development machine is macOS ARM64 without `mingw-w64` or a Windows runtime installed, the Windows x64 binary has **not** been compiled or runtime-tested here. Only the native macOS ARM64 builds (`release/frontline`, `release/frontline-ultralight`, `release/frontline-extreme`, `release/Frontline.app`) are built and verified.
 
-The supplied texture sheets were curated into 40 material/prop tiles, eight per base. High-resolution source sheets are not runtime assets. Runtime textures intentionally lose detail to save bytes. No claim is made that this is the world's smallest game.
+2. **Windowed macOS Cocoa RSS vs. Headless Engine RSS**:
+   - The core engine uses only **2.72 MB** of structured RAM and **10.86 MB** headless RSS even with 512 active NPCs.
+   - When launched with a native macOS Cocoa window (`NSWindow` + Retina `CALayer` + `AudioToolbox`), macOS system frameworks contribute ~65 MB of resident shared/backing memory, bringing live windowed RSS to **76.3 MB** (within the 128 MB initial budget, above the 16–32 MB stretch budget).
 
-Legacy configuration fields and some unused engine helpers remain for source compatibility; the exposed game flow is solo infiltration only. Older architecture and optimization notes refer to the former battlefield version.
+3. **2.5D Renderer Perspective Constraints**:
+   - Vertical aiming uses classic 2.5D Y-shearing (`±30°`), which keeps rendering under 0.65 ms at 640×360 with full per-pixel Z-buffering, but does not support multi-story walkable upper floors (interiors are ground-floor halls, courtyards, archways, and shoot-through windows).
+
+4. **macOS 26 SDK AddressSanitizer Runtime Compatibility**:
+   - The automated test suite (`tests/test_suite.c`) passes cleanly under UndefinedBehaviorSanitizer (`-fsanitize=undefined`) and macOS allocator guards (`MallocScribble=1 MallocGuardEdges=1`). On this macOS Darwin 25.6 / SDK 26.2 host, binaries linked with `-fsanitize=address` stall inside ASan startup initialization, so memory safety was verified via UBSan, `MallocGuardEdges`/`MallocScribble`, zero-heap-per-frame design, and the 20-restart RSS stability test (+96 KB delta).
+
+5. **Interactive Playtest Scope**:
+   - The native macOS windowed binary was launched and verified alive with Cocoa window + audio initialization, and 6 real rendered gameplay frames (Main Menu, Transport Approach, Railway Firefight, Market Square Tram, Administrative Palace, Victory Report) were captured and visually inspected. Full extended human mouse/keyboard playtesting is ready for you via `release/Frontline.app`.

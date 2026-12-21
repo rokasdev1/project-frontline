@@ -7,7 +7,3 @@ battle_result.json
 
 # Native macOS release binaries (rebuild via `make all`)
 release/
-
-# Python bytecode caches
-__pycache__/
-*.pyc

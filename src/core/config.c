@@ -6,18 +6,13 @@
 
 const char *config_map_name(MapId id) {
     switch (id) {
-        case MAP_CITADEL:    return "SIGNALS HEADQUARTERS";
-        case MAP_METROPOLIS: return "COLD STORAGE";
-        case MAP_ARDENNES:   return "UNDERGROUND RAIL DEPOT";
-        case MAP_SUNSCORCH:  return "REACTOR VAULT";
-        case MAP_FORTRESS:   return "MAINTENANCE BUNKER (INDOOR)";
-        default:             return "MAINTENANCE BUNKER (INDOOR)";
+        case MAP_CITADEL:    return "OPERATION CITADEL (NIGHT)";
+        case MAP_METROPOLIS: return "KAUNAS - LAISVES ALEJA (MIDNIGHT)";
+        case MAP_ARDENNES:   return "ARDENNES WOODS (NIGHT)";
+        case MAP_SUNSCORCH:  return "SUNSCORCH HARBOR (NIGHT)";
+        case MAP_FORTRESS:   return "IX FORT BUNKER (INDOOR NIGHT)";
+        default:             return "IX FORT BUNKER (INDOOR NIGHT)";
     }
-}
-
-static MapId parse_indoor_map(const char*s){
- if(!strcmp(s,"signals"))return MAP_SIGNALS;if(!strcmp(s,"cold")||!strcmp(s,"cold-storage"))return MAP_COLD;
- if(!strcmp(s,"rail")||!strcmp(s,"rail-depot"))return MAP_RAIL;if(!strcmp(s,"reactor"))return MAP_REACTOR;return MAP_FORTRESS;
 }
 
 void config_set_defaults(BattleConfig *cfg) {
@@ -51,7 +46,7 @@ void config_set_defaults(BattleConfig *cfg) {
     cfg->benchmark_mode = false;
     cfg->benchmark_duration = 30.0f;
     cfg->headless_mode = false;
-    cfg->res_preset = 0;
+    cfg->res_preset = 1;
     snprintf(cfg->result_path, sizeof(cfg->result_path), "battle_result.json");
 }
 
@@ -61,17 +56,17 @@ void settings_set_defaults(UserSettings *s) {
     s->audio_volume = 0.50f;
     s->music_volume = 0.50f;
     s->fov_deg = 78.0f;
-    s->res_preset = 0;
-    s->smooth_textures = false;
-    s->show_minimap = false;
+    s->res_preset = 1;
+    s->smooth_textures = true;
+    s->show_minimap = true;
     s->show_fps = false;
 }
 
 void config_res_dims(int preset, int *out_w, int *out_h) {
     switch (preset) {
-        case 0:  *out_w = 480; *out_h = 270; break;
+        case 0:  *out_w = 640; *out_h = 360; break;
         case 2:  *out_w = 960; *out_h = 540; break;
-        default: *out_w = 640; *out_h = 360; break;
+        default: *out_w = 800; *out_h = 450; break;
     }
 }
 
@@ -170,7 +165,10 @@ bool config_load_json(BattleConfig *cfg, const char *path) {
     const char *end = buf + rd;
     extract_string(buf, end, "battle_id", cfg->battle_id, sizeof(cfg->battle_id));
     if (extract_string(buf, end, "map", cfg->map, sizeof(cfg->map))) {
-        cfg->map_id=parse_indoor_map(cfg->map);
+        if (strcmp(cfg->map, "metropolis") == 0 || strcmp(cfg->map, "kaunas") == 0) cfg->map_id = MAP_METROPOLIS;
+        else if (strcmp(cfg->map, "ardennes") == 0 || strcmp(cfg->map, "forest") == 0) cfg->map_id = MAP_ARDENNES;
+        else if (strcmp(cfg->map, "sunscorch") == 0 || strcmp(cfg->map, "desert") == 0) cfg->map_id = MAP_SUNSCORCH;
+        else cfg->map_id = MAP_CITADEL;
     }
 
     int seed_i = 0;
@@ -252,7 +250,10 @@ bool config_parse_cli(BattleConfig *cfg, int argc, char **argv) {
             snprintf(cfg->result_path, sizeof(cfg->result_path), "%s", argv[++i]);
         } else if (strcmp(a, "--map") == 0 && i + 1 < argc) {
             const char *m = argv[++i];
-            cfg->map_id=parse_indoor_map(m);
+            if (strcmp(m, "metropolis") == 0 || strcmp(m, "kaunas") == 0 || strcmp(m, "city") == 0) cfg->map_id = MAP_METROPOLIS;
+            else if (strcmp(m, "ardennes") == 0 || strcmp(m, "forest") == 0) cfg->map_id = MAP_ARDENNES;
+            else if (strcmp(m, "sunscorch") == 0 || strcmp(m, "desert") == 0) cfg->map_id = MAP_SUNSCORCH;
+            else cfg->map_id = MAP_CITADEL;
         } else if (strcmp(a, "--seed") == 0 && i + 1 < argc) {
             cfg->seed = (uint32_t)strtoul(argv[++i], NULL, 10);
         } else if (strcmp(a, "--side") == 0 && i + 1 < argc) {
@@ -278,15 +279,15 @@ bool config_parse_cli(BattleConfig *cfg, int argc, char **argv) {
             else if (strcmp(r, "640") == 0 || strcmp(r, "high") == 0) cfg->res_preset = 2;
             else cfg->res_preset = 1;
         } else if (strcmp(a, "--help") == 0 || strcmp(a, "-h") == 0) {
-            printf("KILL AREA — Ultra-Compact Solo Infiltration\n"
+            printf("PROJECT FRONTLINE — Ultra-Compact WWII Tactical FPS\n"
                    "Usage: frontline [options]\n"
-                   "  --map maintenance|signals|cold|rail|reactor\n"
+                   "  --map citadel|metropolis|ardennes|sunscorch\n"
                    "  --config <path.json>     Load HOI4-compatible battle config\n"
                    "  --result <path.json>     Output battle result JSON path\n"
                    "  --seed <uint>            Deterministic random seed\n"
                    "  --side attacker|defender Choose player side\n"
-                   "  --npc-count <N>          Override guard count (2..64)\n"
-                   "  --res low|med|high       Internal resolution (480|640|960)\n"
+                   "  --npc-count <N>          Override active NPC count (2..512)\n"
+                   "  --res low|med|high       Internal resolution (640|800|960)\n"
                    "  --benchmark              Run deterministic headless benchmark\n"
                    "  --duration <sec>         Benchmark duration in seconds\n"
                    "  --screenshot <dir>       Render showcase screenshots (PPM)\n");

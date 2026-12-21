@@ -77,13 +77,13 @@ int run_benchmark(const BattleConfig *cfg, double startup_ms) {
     double p99_ms  = frame_ms[(int)(total_frames * 0.99)];
     double max_ms  = frame_ms[total_frames - 1];
 
-    printf("=== KILL AREA BENCHMARK (%s, %dx%d) ===\n",
+    printf("=== PROJECT FRONTLINE BENCHMARK (%s, %dx%d) ===\n",
            config_map_name(g->map.id), g->map.width, g->map.height);
     printf("Platform       : %s\n", platform_os_name());
     printf("Resolution     : %dx%d\n", fb_w, fb_h);
     printf("Seed           : %u\n", cfg->seed);
     printf("Target NPCs    : %d (alive end: %d, casualties: %d)\n",
-           g->mission_guards,
+           g->target_active_per_side * 2,
            g->attacker_alive + g->defender_alive,
            g->attacker_casualties + g->defender_casualties);
     printf("Frames         : %d (%.1fs simulated)\n", total_frames, cfg->benchmark_duration);

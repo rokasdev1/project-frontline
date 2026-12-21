@@ -438,12 +438,6 @@ typedef struct GameState {
     char         banner_text[64];
     float        banner_timer;
 
-    bool alarm;
-    float alarm_t;
-    float interaction_t;
-    int objectives_done;
-    int mission_guards;
-    Vec2 extraction;
     /* Live telemetry */
     float        fps_smooth;
     double       last_sim_ms;

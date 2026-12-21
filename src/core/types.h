@@ -11,8 +11,8 @@
 #define FL_HALF_PI 1.57079632679489661923f
 
 /* Maximum map grid dimensions: 256x256 (~900m x 900m massive multi-district worlds!) */
-#define MAP_W 128
-#define MAP_H 128
+#define MAP_W 256
+#define MAP_H 256
 #define MAP_CELLS (MAP_W * MAP_H)
 
 /* 1 tile = 3.5 meters -> 256x256 = 896m x 896m sprawling theater! */
@@ -21,11 +21,11 @@
 #define MAX_FB_W 960
 #define MAX_FB_H 540
 
-#define MAX_NPCS 64
+#define MAX_NPCS 512
 #define MAX_OBJECTIVES 5
-#define MAX_PARTICLES 192
+#define MAX_PARTICLES 512
 #define MAX_TRACERS 128
-#define MAX_PROPS 256
+#define MAX_PROPS 1024
 #define MAX_VEHICLES 12
 
 #define FIXED_DT (1.0f / 60.0f)

@@ -368,17 +368,14 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
     }
 
     /* Indoor ceiling pass */
-    int ceiling_layers = (g->map.id == MAP_FORTRESS) ? 2 : 1;
-    for (int layer = 0; layer < ceiling_layers; layer++) {
-    float ceiling_z = layer ? 4.125f : 2.375f;
-    float ceil_dz = ceiling_z - cam_z;
+    float ceil_dz = 1.65f - cam_z;
     if (ceil_dz > 0.05f) {
         int y_end = fl_clampi(horizon_y, 0, H);
-        const uint32_t *ceil_tex = g->assets.textures[map_theme_base(g->map.id)+2];
+        const uint32_t *ceil_tex = g->assets.textures[TEX_PLASTER_CEIL];
         for (int y = 0; y < y_end; y++) {
             int p = horizon_y - y;
             float row_dist = (ceil_dz * proj_scale) / (float)p;
-            if (row_dist > MAX_RAY_DIST) continue;
+            if (row_dist > 24.0f) continue;
 
             uint32_t fog_t = 0;
             if (row_dist > 11.0f) {
@@ -399,9 +396,7 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
                 int cy = fy >> 16;
                 if ((unsigned)cx < MAP_W && (unsigned)cy < MAP_H) {
                     const MapCell *mc = &g->map.cells[cy * MAP_W + cx];
-                    if ((mc->flags & CELL_FLAG_INDOOR) &&
-                        fabsf(map_ceiling_height(&g->map, cx, cy) - ceiling_z) < 0.01f &&
-                        zq < zrow[x]) {
+                    if ((mc->flags & CELL_FLAG_INDOOR) && mc->kind != CELL_SOLID) {
                         int tx = (fx >> 9) & TEX_MASK;
                         int ty = (fy >> 9) & TEX_MASK;
                         uint32_t lit = fl_shade(ceil_tex[ty * TEX_SIZE + tx], 156);
@@ -413,7 +408,6 @@ static void draw_sky_and_planes(Renderer *r, const GameState *g,
                 fy += step_y;
             }
         }
-    }
     }
 }
 
@@ -494,11 +488,7 @@ static void draw_wall_span(Renderer *r, const GameState *g, int x, int horizon_y
             if (world_z < z_lo + 0.28f) s = (s * (uint32_t)(176 + (int)((world_z - z_lo) * 285.0f))) >> 8;
             else if (world_z > z_hi - 0.10f && z_hi > 0.85f) s = (s < 236u) ? s + 20u : 256u;
             uint32_t lit = fl_shade(col, s);
-            if (warm_boost) {
-                // Preserve concrete texture instead of washing it into a flat orange plane.
-                if (g->map.id == MAP_FORTRESS) lit = fl_lerp_rgb(lit,col,warm_boost > 220u ? 220u : warm_boost);
-                else lit = add_warm_light(lit, warm_boost);
-            }
+            if (warm_boost) lit = add_warm_light(lit, warm_boost);
             r->fb[idx] = fog_t ? fl_lerp_rgb(lit, fog_col, fog_t) : lit;
             r->zbuf[idx] = zq;
         }
@@ -552,6 +542,7 @@ static void draw_walls(Renderer *r, const GameState *g,
     int start_my = (int)floorf(cam_y);
     const MapCell *start_mc = map_at(&g->map, start_mx, start_my);
     float start_fh = map_floor_height(start_mc);
+
     for (int x = 0; x < W; x++) {
         float cam_u = 2.0f * (float)x / (float)W - 1.0f;
         float rdx = dir_x + plane_x * cam_u;
@@ -593,16 +584,6 @@ static void draw_walls(Renderer *r, const GameState *g,
 
             const MapCell *mc = &g->map.cells[my * MAP_W + mx];
             float fh = map_floor_height(mc);
-
-            if (g->map.id == MAP_FORTRESS) {
-                int px = mx - (side == 0 ? stepx : 0), py = my - (side == 1 ? stepy : 0);
-                float c0 = map_ceiling_height(&g->map, px, py), c1 = map_ceiling_height(&g->map, mx, my);
-                if (fabsf(c0 - c1) > 0.01f) {
-                    float wx = (side == 0) ? (cam_y + dist * rdy) : (cam_x + dist * rdx);
-                    draw_wall_span(r,g,x,horizon_y,proj_scale,cam_z,fmaxf(dist,0.08f),encode_z(dist),
-                                   fminf(c0,c1),fmaxf(c0,c1),wx-floorf(wx),TEX_MAINT_WALL,TEX_MAINT_WALL,160,0,fog_col);
-                }
-            }
 
             if (mc->kind == CELL_OPEN && fh <= 0.001f) {
                 prev_fh = 0.0f;
@@ -671,12 +652,10 @@ static void draw_walls(Renderer *r, const GameState *g,
                     if (highest_solid_top <= 0) break;
                 }
             } else if (mc->kind == CELL_DOORWAY) {
-                float opening = (g->map.id == MAP_FORTRESS) ? 2.08f : 0.82f;
-                if (h > fh + opening) {
+                if (h > fh + 0.82f) {
                     draw_wall_span(r, g, x, horizon_y, proj_scale, cam_z, dist, zq,
-                                   fh + opening, h, wall_x, mc->wall_tex, mc->upper_tex, shade, warm_boost, fog_col);
+                                   fh + 0.82f, h, wall_x, mc->wall_tex, mc->upper_tex, shade, warm_boost, fog_col);
                 }
-
             } else if (mc->kind == CELL_WINDOW) {
                 if (wall_x < 0.14f || wall_x > 0.86f) {
                     draw_wall_span(r, g, x, horizon_y, proj_scale, cam_z, dist, zq,
@@ -1006,160 +985,742 @@ static void ui_doom_portrait(Renderer *r, const GameState *g, int x, int y, int 
     }
 }
 
-static void draw_hud(Renderer*r,const GameState*g){
- int W=r->width,H=r->height;const Player*p=&g->player;char b[128];
- uint32_t gold=fl_rgb(222,198,134),pale=fl_rgb(205,211,194),red=fl_rgb(234,87,62);
- ui_rect_alpha(r,0,0,W,22,fl_rgb(10,12,10),220);
- snprintf(b,sizeof(b),"%s  %d/3",config_map_name(g->map.id),g->objectives_done);ui_text_shadow(r,7,7,1,gold,b);
- ui_text_shadow(r,W-77,7,1,g->alarm?red:pale,g->alarm?"! ALERT !":"UNDETECTED");
- int next=-1;float best=1e9f;
- for(int o=0;o<g->map.obj_count;o++)if(g->map.objectives[o].owner!=SIDE_ATTACKER){const Objective*q=&g->map.objectives[o];float dx=q->x-p->x,dy=q->y-p->y,d=dx*dx+dy*dy;if(d<best){best=d;next=o;}}
- if(next>=0){const Objective*q=&g->map.objectives[next];snprintf(b,sizeof(b),"%s  %.0fM",q->name,sqrtf(best)*TILE_METERS);ui_text_shadow(r,7,29,1,pale,b);
-  if(best<q->radius*q->radius&&!map_raycast(&g->map,p->x,p->y,q->x,q->y,false,NULL,NULL,NULL,NULL)){
-   ui_text_centered(r,H/2+21,1,gold,"HOLD [E] SABOTAGE");int x=W/2-50,y=H/2+34;ui_rect(r,x,y,100,4,fl_rgb(25,28,24));ui_rect(r,x,y,(int)(100*g->interaction_t/1.8f),4,gold);
-  }
- }else{float dx=p->x-g->extraction.x,dy=p->y-g->extraction.y;snprintf(b,sizeof(b),"EXTRACT AT INSERTION  %.0fM",sqrtf(dx*dx+dy*dy)*TILE_METERS);ui_text_shadow(r,7,29,1,gold,b);}
- int cx=W/2,cy=H/2;uint32_t cross=p->hit_marker_t>0?red:pale;
- ui_rect(r,cx-7,cy,4,1,cross);ui_rect(r,cx+4,cy,4,1,cross);ui_rect(r,cx,cy-7,1,4,cross);ui_rect(r,cx,cy+4,1,4,cross);
- int bh=W>=560?62:48,by=H-bh;
- ui_doom_plate(r,g,2,by,W-4,bh-2);
- snprintf(b,sizeof(b),"%d%%",(int)p->hp);ui_text_shadow(r,12,by+9,2,p->hp<30?red:pale,b);ui_text(r,12,by+29,1,gold,"HEALTH");
- snprintf(b,sizeof(b),"%d / %d",p->ammo_mag[p->weapon],p->ammo_res[p->weapon]);ui_text_shadow(r,W-133,by+9,2,pale,b);ui_text(r,W-133,by+31,1,gold,weapon_name_for_side(p->weapon,SIDE_ATTACKER));
- snprintf(b,sizeof(b),"KILLS %d  FRAGS %d",p->kills,p->grenades);ui_text_centered(r,by+10,1,gold,b);
- ui_text_centered(r,by+25,1,pale,p->reload_t>0?"RELOADING":(p->gadget_cd>0?"MEDKIT RECHARGING":"[F] FIELD MEDKIT"));
- if(g->banner_timer>0)ui_text_centered(r,52,1,gold,g->banner_text);
- if(p->kill_popup_t>0)ui_text_centered(r,H/2+50,1,gold,p->kill_popup);
- if(p->hurt_flash>0){uint32_t a=(uint32_t)(fl_clampf(p->hurt_flash,0,1)*90);ui_rect_alpha(r,0,22,5,H-22,red,a);ui_rect_alpha(r,W-5,22,5,H-22,red,a);}
- if(g->settings.show_minimap)draw_minimap(r,g);
- if(g->settings.show_fps){snprintf(b,sizeof(b),"%.0f FPS",g->fps_smooth);ui_text(r,7,40,1,pale,b);}
-}
-static void draw_menu_overlay(Renderer*r,const GameState*g){
- int W=r->width,H=r->height;uint32_t gold=fl_rgb(222,198,134),txt=fl_rgb(210,213,195);char line[128];
- ui_rect_alpha(r,0,0,W,H,fl_rgb(7,10,9),g->screen==SCREEN_MAIN_MENU?155:205);
- if(g->screen==SCREEN_MAIN_MENU){
-  ui_text_centered(r,H/5,4,gold,"KILL AREA");ui_text_centered(r,H/5+38,1,txt,"ONE OPERATIVE. FIVE BURIED BASES.");
-  const char*items[4]={"INFILTRATE",line,"SETTINGS","QUIT"};snprintf(line,sizeof(line),"< %s >",config_map_name(g->cfg.map_id));
-  for(int i=0;i<4;i++){int y=(int)((.48f+i*.065f)*H);if(g->menu_sel==i){ui_rect_alpha(r,W/2-174,y-4,348,17,fl_rgb(75,54,30),220);ui_box_border(r,W/2-174,y-4,348,17,gold);}ui_text_centered(r,y,1,g->menu_sel==i?gold:txt,items[i]);}
-  ui_text_centered(r,H-25,1,txt,"WASD MOVE  RMB AIM  E SABOTAGE / LOOT  R RELOAD");
- }else if(g->screen==SCREEN_SETTINGS){
-  const UserSettings*t=&g->settings;char v[9][64];snprintf(v[0],64,"MOUSE SENSITIVITY %.2f",t->mouse_sensitivity);snprintf(v[1],64,"INVERT Y %s",t->invert_y?"ON":"OFF");snprintf(v[2],64,"SOUND %.0f%%",t->audio_volume*100);snprintf(v[3],64,"AMBIENT SCORE %.0f%%",t->music_volume*100);snprintf(v[4],64,"FIELD OF VIEW %.0f",t->fov_deg);snprintf(v[5],64,"SOFTWARE DETAIL %d",t->res_preset+1);snprintf(v[6],64,"SMOOTH TEXTURES %s",t->smooth_textures?"ON":"OFF");snprintf(v[7],64,"SHOW FPS %s",t->show_fps?"ON":"OFF");snprintf(v[8],64,"BACK");
-  ui_text_centered(r,H/2-102,2,gold,"SETTINGS");for(int i=0;i<9;i++)ui_text_centered(r,H/2-67+i*18,1,g->menu_sel==i?gold:txt,v[i]);
- }else{
-  const char*title=g->screen==SCREEN_VICTORY?"EXTRACTION COMPLETE":(g->screen==SCREEN_DEFEAT?"OPERATIVE LOST":"MISSION PAUSED");ui_text_centered(r,H/2-64,2,gold,title);
-  const char*pause[4]={"RESUME","RESTART MISSION","SETTINGS","EXIT TO MENU"};const char*end[2]={g->screen==SCREEN_VICTORY?"NEXT BASE":"RETRY MISSION","EXIT TO MENU"};int n=g->screen==SCREEN_PAUSED?4:2;
-  if(n==2){snprintf(line,sizeof(line),"%d GUARDS NEUTRALIZED   %d/3 TARGETS",g->player.kills,g->objectives_done);ui_text_centered(r,H/2-33,1,txt,line);}
-  for(int i=0;i<n;i++)ui_text_centered(r,H/2+i*19,1,g->menu_sel==i?gold:txt,n==4?pause[i]:end[i]);
- }
+static void draw_hud(Renderer *r, const GameState *g) {
+    int W = r->width, H = r->height;
+    const Player *pl = &g->player;
+    int sc = (W >= 560) ? 2 : 1;
+
+    uint32_t bg_col   = fl_rgb(20, 22, 18);
+    uint32_t bdr_col  = fl_rgb(134, 126, 102);
+    uint32_t txt_col  = fl_rgb(224, 218, 196);
+    uint32_t gold_col = fl_rgb(232, 200, 108);
+    uint32_t fr_col   = fl_rgb(138, 198, 128);
+    uint32_t en_col   = fl_rgb(226, 82, 74);
+
+    if (pl->suppression > 0.08f) {
+        uint32_t sa = (uint32_t)(pl->suppression * 125.0f);
+        ui_rect_alpha(r, 0, 0, W, 14, fl_rgb(12, 12, 14), sa);
+        ui_rect_alpha(r, 0, H - 14, W, 14, fl_rgb(12, 12, 14), sa);
+        ui_rect_alpha(r, 0, 0, 14, H, fl_rgb(12, 12, 14), sa);
+        ui_rect_alpha(r, W - 14, 0, 14, H, fl_rgb(12, 12, 14), sa);
+    }
+
+    if (pl->hurt_flash > 0.0f) {
+        uint32_t a = (uint32_t)(fl_clampf(pl->hurt_flash, 0.0f, 0.6f) * 200.0f);
+        ui_rect_alpha(r, 0, 0, W, 6, fl_rgb(168, 22, 18), a);
+        ui_rect_alpha(r, 0, H - 6, W, 6, fl_rgb(168, 22, 18), a);
+        ui_rect_alpha(r, 0, 0, 6, H, fl_rgb(168, 22, 18), a);
+        ui_rect_alpha(r, W - 6, 0, 6, H, fl_rgb(168, 22, 18), a);
+
+        if (pl->alive) {
+            float rel = fl_wrap_angle(pl->hurt_dir - pl->yaw);
+            int cx = W / 2, cy = H / 2;
+            int ix = cx + (int)(sinf(rel) * 38.0f);
+            int iy = cy - (int)(cosf(rel) * 38.0f);
+            ui_rect(r, ix - 4, iy - 4, 9, 9, fl_rgb(242, 46, 38));
+        }
+    }
+
+    /* Crosshair & Proximity Loot Chest Prompt */
+    if (pl->alive) {
+        int cx = W / 2, cy = H / 2;
+        int gap = pl->aiming ? 2 : (pl->crouching ? 4 : 6);
+        int arm = pl->aiming ? 3 : 5;
+        uint32_t cc = fl_rgb(232, 226, 196);
+        ui_rect(r, cx - gap - arm, cy, arm, 1, cc);
+        ui_rect(r, cx + gap + 1,   cy, arm, 1, cc);
+        ui_rect(r, cx, cy - gap - arm, 1, arm, cc);
+        ui_rect(r, cx, cy + gap + 1,   1, arm, cc);
+
+        if (pl->kill_marker_t > 0.0f) {
+            uint32_t kc = fl_rgb(248, 66, 56);
+            for (int k = 3; k <= 8; k++) {
+                ui_rect(r, cx - k, cy - k, 2, 2, kc);
+                ui_rect(r, cx + k - 1, cy - k, 2, 2, kc);
+                ui_rect(r, cx - k, cy + k - 1, 2, 2, kc);
+                ui_rect(r, cx + k - 1, cy + k - 1, 2, 2, kc);
+            }
+        } else if (pl->hit_marker_t > 0.0f) {
+            uint32_t hc = fl_rgb(255, 212, 86);
+            for (int k = 2; k <= 5; k++) {
+                ui_rect(r, cx - k, cy - k, 1, 1, hc);
+                ui_rect(r, cx + k, cy - k, 1, 1, hc);
+                ui_rect(r, cx - k, cy + k, 1, 1, hc);
+                ui_rect(r, cx + k, cy + k, 1, 1, hc);
+            }
+        }
+        if (pl->kill_popup_t > 0.0f) ui_text_centered(r, cy + 16, 1, fl_rgb(255, 198, 92), pl->kill_popup);
+        if (pl->score_popup_t > 0.0f) ui_text_centered(r, cy + 28, 1, fl_rgb(168, 232, 152), pl->score_popup);
+
+        /* Aimable Precision Grenade Throw Power Gauge (HOLD G -> RELEASE!) */
+        if (pl->grenade_cooking) {
+            int gw = 152, gh = 20;
+            int gx = cx - gw / 2, gy = cy + 22;
+            ui_rect_alpha(r, gx, gy, gw, gh, fl_rgb(16, 18, 14), 220);
+            ui_box_border(r, gx, gy, gw, gh, gold_col);
+            int fill_w = (int)(fl_clampf(pl->grenade_charge, 0.0f, 1.0f) * (float)(gw - 8));
+            uint32_t gc = (pl->grenade_charge > 0.78f) ? fl_rgb(255, 92, 54) :
+                          ((pl->grenade_charge > 0.48f) ? fl_rgb(255, 206, 62) : fl_rgb(122, 224, 118));
+            if (fill_w > 0) ui_rect(r, gx + 4, gy + 12, fill_w, 5, gc);
+            ui_text_centered(r, gy + 3, 1, txt_col, "THROW POWER (RELEASE G)");
+        }
+        if (pl->grenade_warn && (((int)(g->battle_time * 10.0f)) & 1)) {
+            ui_rect_alpha(r, cx - 50, cy + 40, 100, 14, fl_rgb(138, 22, 18), 215);
+            ui_box_border(r, cx - 50, cy + 40, 100, 14, fl_rgb(255, 206, 82));
+            ui_text_centered(r, cy + 44, 1, fl_rgb(255, 236, 148), "! GRENADE !");
+        }
+
+        /* Show crisp [E] OPEN LOOT CHEST or [E] DRIVE HEAVY TANK / SCOUT JEEP prompt */
+        if (pl->vehicle_idx < 0) {
+            bool near_chest = false;
+            int near_veh = -1;
+            for (int i = 0; i < MAX_CRATES; i++) {
+                if (!g->crates[i].active || g->crates[i].opened) continue;
+                float dx = g->crates[i].x - pl->x, dy = g->crates[i].y - pl->y;
+                if (dx * dx + dy * dy < 3.2f * 3.2f) { near_chest = true; break; }
+            }
+            if (!near_chest) {
+                for (int i = 0; i < g->vehicle_count; i++) {
+                    if (!g->vehicles[i].active || g->vehicles[i].occupied) continue;
+                    float dx = g->vehicles[i].x - pl->x, dy = g->vehicles[i].y - pl->y;
+                    if (dx * dx + dy * dy < 3.8f * 3.8f) { near_veh = i; break; }
+                }
+            }
+            if (near_chest) {
+                ui_rect_alpha(r, cx - 76, cy + 56, 152, 16, fl_rgb(26, 22, 12), 215);
+                ui_box_border(r, cx - 76, cy + 56, 152, 16, fl_rgb(255, 206, 62));
+                ui_text_centered(r, cy + 60, 1, fl_rgb(255, 232, 128), "[E] OPEN LOOT CHEST");
+            } else if (near_veh >= 0) {
+                bool is_tk = (g->vehicles[near_veh].kind == VEH_TANK);
+                ui_rect_alpha(r, cx - 86, cy + 56, 172, 16, fl_rgb(14, 24, 28), 215);
+                ui_box_border(r, cx - 86, cy + 56, 172, 16, is_tk ? gold_col : fl_rgb(76, 224, 255));
+                ui_text_centered(r, cy + 60, 1, is_tk ? fl_rgb(255, 232, 138) : fl_rgb(172, 242, 255),
+                                 is_tk ? "[E] DRIVE HEAVY TANK" : "[E] DRIVE SCOUT JEEP");
+            }
+        }
+    }
+
+    /* Animated Fortnite Loot Roll Reveal Card! */
+    if (pl->loot_anim_t > 0.0f) {
+        float t_in = fl_clampf((3.4f - pl->loot_anim_t) * 5.0f, 0.0f, 1.0f);
+        float t_out = fl_clampf(pl->loot_anim_t * 2.5f, 0.0f, 1.0f);
+        float slide = t_in * t_out;
+        int cw = 264, ch = 40;
+        int cx = (W - cw) / 2;
+        int cy = (int)fl_lerpf(12.0f, 46.0f, slide);
+        uint32_t rc = game_rarity_color(pl->loot_rarity);
+        ui_rect_alpha(r, cx, cy, cw, ch, fl_rgb(14, 16, 20), 232);
+        ui_rect(r, cx, cy, cw, 3, rc);
+        ui_rect(r, cx, cy + ch - 2, cw, 2, rc);
+        ui_box_border(r, cx, cy, cw, ch, rc);
+        ui_text_centered(r, cy + 8,  1, rc,      pl->loot_title);
+        ui_text_centered(r, cy + 23, 1, txt_col, pl->loot_sub);
+    }
+
+    /* Tactical Compass Tape */
+    {
+        int comp_w = 180;
+        int comp_x = (W - comp_w) / 2;
+        int comp_y = 23;
+        ui_rect_alpha(r, comp_x, comp_y, comp_w, 11, bg_col, 165);
+        ui_rect(r, W / 2, comp_y, 1, 11, gold_col);
+
+        static const char *DIRS[8] = {"E", "SE", "S", "SW", "W", "NW", "N", "NE"};
+        for (int d = 0; d < 8; d++) {
+            float dang = (float)d * (FL_PI * 0.25f);
+            float rel = fl_wrap_angle(dang - pl->yaw);
+            if (fabsf(rel) < 1.15f) {
+                int sx = W / 2 + (int)(rel * ((float)comp_w * 0.42f));
+                ui_text(r, sx - 3, comp_y + 2, 1, txt_col, DIRS[d]);
+            }
+        }
+        if (g->cfg.mode == MODE_CONQUEST) {
+            for (int o = 0; o < g->map.obj_count; o++) {
+                float oang = atan2f(g->map.objectives[o].y - pl->y, g->map.objectives[o].x - pl->x);
+                float rel = fl_wrap_angle(oang - pl->yaw);
+                if (fabsf(rel) < 1.15f) {
+                    int sx = W / 2 + (int)(rel * ((float)comp_w * 0.42f));
+                    uint32_t oc = (g->map.objectives[o].owner == g->cfg.player_side) ? fr_col : en_col;
+                    char tag[2] = {(char)('1' + o), '\0'};
+                    ui_rect(r, sx - 4, comp_y + 1, 9, 9, oc);
+                    ui_text(r, sx - 2, comp_y + 2, 1, fl_rgb(16, 16, 14), tag);
+                }
+            }
+        }
+    }
+
+    /* Mode-Specific Top Tactical Strip (DOOM Chiseled Riveted-Steel Bar!) */
+    char buf[96];
+    ui_doom_plate(r, g, 0, 0, W, 22);
+
+    if (g->cfg.mode == MODE_BATTLE_ROYALE) {
+        float sd = sqrtf((pl->x - g->storm_cx) * (pl->x - g->storm_cx) + (pl->y - g->storm_cy) * (pl->y - g->storm_cy));
+        bool outside = sd > g->storm_r;
+        snprintf(buf, sizeof(buf), "BATTLE ROYALE   ALIVE: %d / %d   KILLS: %d",
+                 g->br_alive_count, g->br_total_players, pl->kills);
+        ui_text_shadow(r, W / 2 - (int)strlen(buf) * 3, 7, 1, gold_col, buf);
+        snprintf(buf, sizeof(buf), outside ? "! IN STORM !" : "SAFE ZONE: %.0fM", (g->storm_r - sd) * 3.5f);
+        ui_text_shadow(r, 8, 7, 1, outside ? en_col : fr_col, buf);
+    } else if (g->cfg.mode == MODE_TDM) {
+        snprintf(buf, sizeof(buf), "TEAM DEATHMATCH (50)    %s %d  -  %d %s",
+                 g->cfg.attacker.country, g->tdm_atk_kills, g->tdm_def_kills, g->cfg.defender.country);
+        ui_text_shadow(r, W / 2 - (int)strlen(buf) * 3, 7, 1, gold_col, buf);
+    } else if (g->cfg.mode == MODE_LAST_STAND) {
+        Side eside = (g->cfg.player_side == SIDE_ATTACKER) ? SIDE_DEFENDER : SIDE_ATTACKER;
+        int e_rem = (eside == SIDE_ATTACKER) ? g->attacker_alive : g->defender_alive;
+        int f_rem = (g->cfg.player_side == SIDE_ATTACKER) ? g->attacker_alive : g->defender_alive;
+        snprintf(buf, sizeof(buf), "WAVE SURVIVAL   WAVE %d / 5   HOSTILES: %d   SQUAD: %d",
+                 g->wave_num, e_rem, f_rem);
+        ui_text_shadow(r, W / 2 - (int)strlen(buf) * 3, 7, 1, gold_col, buf);
+    } else {
+        int oc = g->map.obj_count;
+        int obj_w = (W >= 640) ? 74 : ((oc >= 5) ? 58 : 64);
+        int obj_start_x = (W - (obj_w * oc + (oc - 1) * 5)) / 2;
+        for (int i = 0; i < oc; i++) {
+            const Objective *ob = &g->map.objectives[i];
+            int bx = obj_start_x + i * (obj_w + 5);
+            bool fr = (ob->owner == g->cfg.player_side);
+            ui_doom_inset(r, bx, 4, obj_w, 14);
+            float norm = (ob->capture + 1.0f) * 0.5f;
+            if (g->cfg.player_side == SIDE_DEFENDER) norm = 1.0f - norm;
+            int fw = (int)(norm * (float)(obj_w - 4));
+            ui_rect(r, bx + 2, 14, fw, 2, fr ? fr_col : en_col);
+            char lbl[16];
+            snprintf(lbl, sizeof(lbl), (W >= 640) ? "%d %.8s" : "%d %.6s", i + 1, ob->name);
+            ui_text_shadow(r, bx + 4, 6, 1, fr ? fl_rgb(176, 236, 168) : fl_rgb(246, 212, 198), lbl);
+        }
+        snprintf(buf, sizeof(buf), "%s:%d+%d", g->cfg.attacker.country, g->attacker_alive, g->attacker_manpower_rem);
+        ui_doom_inset(r, 6, 4, 78, 14);
+        ui_text_shadow(r, 10, 7, 1, (g->cfg.player_side == SIDE_ATTACKER) ? fr_col : en_col, buf);
+        snprintf(buf, sizeof(buf), "%s:%d+%d", g->cfg.defender.country, g->defender_alive, g->defender_manpower_rem);
+        ui_doom_inset(r, W - 84, 4, 78, 14);
+        ui_text_shadow(r, W - 80, 7, 1, (g->cfg.player_side == SIDE_DEFENDER) ? fr_col : en_col, buf);
+    }
+
+    if (g->settings.show_minimap) draw_minimap(r, g);
+
+    if (g->settings.show_fps) {
+        snprintf(buf, sizeof(buf), "FPS:%d SIM:%.1fMS RND:%.1fMS NPC:%d",
+                 (int)g->fps_smooth, g->last_sim_ms, g->last_render_ms,
+                 g->attacker_alive + g->defender_alive);
+        ui_text_shadow(r, 6, 24, 1, gold_col, buf);
+    }
+
+    int fy = g->settings.show_fps ? 36 : 26;
+    for (int i = 0; i < MAX_FEED; i++) {
+        if (g->feed[i].timer <= 0.0f) continue;
+        ui_text_shadow(r, 6, fy, 1, g->feed[i].color, g->feed[i].text);
+        fy += 10;
+    }
+
+    if (g->banner_timer > 0.0f && pl->loot_anim_t <= 0.0f) {
+        ui_rect_alpha(r, W / 2 - 140, 36, 280, 18, bg_col, 196);
+        ui_box_border(r, W / 2 - 140, 36, 280, 18, gold_col);
+        ui_text_centered(r, 42, 1, gold_col, g->banner_text);
+    }
+
+    /* DOOM-Style Chiseled Brushed-Steel Bottom Status Panels (EXACT Same Layout Positions!) */
+    if (pl->alive) {
+        uint32_t doom_red = fl_rgb(218, 34, 24);
+        uint32_t doom_wht = fl_rgb(236, 236, 228);
+        uint32_t doom_lbl = fl_rgb(198, 198, 188);
+        int bar_h = (sc == 2) ? 62 : 48;
+        int by = H - bar_h - 4;
+        int nsc = (sc == 2) ? 3 : 2;
+
+        /* 1. BOTTOM-LEFT PLATE: DOOM HEALTH % + ARMOR % + CLASS / STAMINA */
+        int bl_w = (sc == 2) ? 236 : 164;
+        ui_doom_plate(r, g, 6, by, bl_w, bar_h);
+        /* Health numeral block */
+        snprintf(buf, sizeof(buf), "%3d%%", (int)pl->hp);
+        ui_doom_big_num(r, 14, by + 10, nsc, (pl->hp > 35.0f) ? doom_red : fl_rgb(255, 76, 54), buf);
+        ui_text_shadow(r, 26, by + bar_h - 21, 1, doom_lbl, "HEALTH");
+        /* Armor/Shield numeral block */
+        snprintf(buf, sizeof(buf), "%3d%%", (int)pl->shield);
+        ui_doom_big_num(r, (sc == 2) ? 126 : 90, by + 10, nsc, (pl->shield > 0.0f) ? doom_wht : fl_rgb(136, 140, 134), buf);
+        ui_text_shadow(r, (sc == 2) ? 142 : 98, by + bar_h - 21, 1, doom_lbl, "ARMOR");
+        /* Compact class + stamina strip cleanly tucked at bottom of left plate */
+        const char *g_lbl = (pl->pclass == CLASS_ASSAULT) ? "RPG[5]" :
+                            (pl->pclass == CLASS_MEDIC)   ? "MED[F]" :
+                            (pl->pclass == CLASS_SUPPORT) ? "AMO[F]" : "FLR[F]";
+        snprintf(buf, sizeof(buf), "%s %s", game_class_name(pl->pclass), g_lbl);
+        ui_text_shadow(r, 14, by + bar_h - 11, 1, gold_col, buf);
+        int st_x = (sc == 2) ? 126 : 92, st_max = bl_w - st_x - 6;
+        int st_w = (int)(fl_clampf(pl->stamina * 0.01f, 0.0f, 1.0f) * (float)st_max);
+        ui_doom_inset(r, st_x, by + bar_h - 11, st_max, 6);
+        if (st_w > 2) ui_rect(r, st_x + 1, by + bar_h - 10, st_w - 2, 4, gold_col);
+
+        /* 2. BOTTOM-CENTER PLATE: DOOM ARMS [1-7] + LIVE WWII SOLDIER FACE PORTRAIT + SCORE/PTS */
+        int bc_w = (sc == 2) ? 248 : 168;
+        int bc_x = (W - bc_w) / 2;
+        ui_doom_plate(r, g, bc_x, by, bc_w, bar_h);
+        /* Left side of center plate: Classic DOOM ARMS 1..7 grid */
+        int ax = bc_x + 8;
+        ui_doom_inset(r, ax, by + 6, (sc == 2) ? 74 : 52, bar_h - 20);
+        for (int w = 0; w < 7; w++) {
+            int col_i = w % 4, row_i = w / 4;
+            int wx = ax + 6 + col_i * ((sc == 2) ? 17 : 12);
+            int wy = by + 11 + row_i * ((sc == 2) ? 16 : 12);
+            bool unlocked = pl->weapon_unlocked[w];
+            bool active = (pl->weapon == (WeaponId)w);
+            uint32_t wc = active ? fl_rgb(255, 224, 68) : (unlocked ? fl_rgb(192, 166, 98) : fl_rgb(76, 78, 74));
+            char num[2] = {(char)('1' + w), '\0'};
+            if (active) ui_rect(r, wx - 2, wy - 2, (sc == 2) ? 12 : 9, (sc == 2) ? 13 : 10, fl_rgb(72, 54, 24));
+            ui_text_shadow(r, wx, wy, 1, wc, num);
+        }
+        ui_text_shadow(r, ax + ((sc == 2) ? 22 : 12), by + bar_h - 11, 1, doom_lbl, "ARMS");
+
+        /* Dead center: LIVE ANIMATED DOOM WWII SOLDIER FACE PORTRAIT! */
+        int p_sz = bar_h - 10;
+        int px = bc_x + (bc_w - p_sz) / 2;
+        ui_doom_portrait(r, g, px, by + 5, p_sz);
+
+        /* Right side of center plate: Squad Points, Kills & Score */
+        int rx = px + p_sz + 8;
+        int rw = (bc_x + bc_w - 6) - rx;
+        if (rw >= 46) {
+            ui_doom_inset(r, rx, by + 6, rw, bar_h - 12);
+            snprintf(buf, sizeof(buf), "KILLS:%-3d", pl->kills);
+            ui_text_shadow(r, rx + 4, by + 11, 1, fl_rgb(255, 212, 82), buf);
+            snprintf(buf, sizeof(buf), "PTS :%-4d", pl->squad_points);
+            ui_text_shadow(r, rx + 4, by + 23, 1, (pl->squad_points >= 350) ? fl_rgb(112, 234, 255) : doom_wht, buf);
+            snprintf(buf, sizeof(buf), "SCR :%-4d", pl->score);
+            ui_text_shadow(r, rx + 4, by + 35, 1, fl_rgb(168, 228, 148), buf);
+            if (sc == 2) ui_text_shadow(r, rx + 4, by + 46, 1, fl_rgb(154, 158, 148), "X:ART C:DRP");
+        }
+
+        /* 3. BOTTOM-RIGHT PLATE: DOOM BIG AMMO / RESERVE / WEAPON (OR TANK 88MM READOUT!) */
+        int br_w = (sc == 2) ? 236 : 168;
+        int br_x = W - br_w - 6;
+        ui_doom_plate(r, g, br_x, by, br_w, bar_h);
+        if (pl->vehicle_idx >= 0 && pl->vehicle_idx < g->vehicle_count) {
+            const Vehicle *veh = &g->vehicles[pl->vehicle_idx];
+            bool is_tk = (veh->kind == VEH_TANK);
+            int kmh = (int)(fabsf(veh->speed) * 7.0f + 0.5f);
+            snprintf(buf, sizeof(buf), "%3d", kmh);
+            ui_doom_big_num(r, br_x + 12, by + 10, nsc, gold_col, buf);
+            ui_text_shadow(r, br_x + 22, by + bar_h - 21, 1, doom_lbl, "KM/H");
+            ui_doom_inset(r, br_x + ((sc == 2) ? 98 : 74), by + 8, br_w - ((sc == 2) ? 106 : 82), bar_h - 22);
+            ui_text_shadow(r, br_x + ((sc == 2) ? 104 : 78), by + 14, 1, is_tk ? gold_col : fl_rgb(118, 232, 255),
+                           is_tk ? "HEAVY TANK" : "SCOUT JEEP");
+            ui_text_shadow(r, br_x + ((sc == 2) ? 104 : 78), by + 26, 1, (veh->cannon_cd <= 0.0f) ? fr_col : en_col,
+                           is_tk ? ((veh->cannon_cd <= 0.0f) ? "88MM READY" : "LOADING...") : ".30 MG READY");
+            ui_text_shadow(r, br_x + 10, by + bar_h - 11, 1, doom_lbl,
+                           is_tk ? "LMB:88MM RMB:MG E:EXIT" : "WASD:DRV LMB:MG E:EXIT");
+        } else {
+            uint8_t wrar = pl->weapon_rarity[pl->weapon];
+            uint32_t rar_col = game_rarity_color(wrar);
+            if (pl->reload_t > 0.0f) {
+                ui_doom_big_num(r, br_x + 12, by + 14, 2, gold_col, "RLD");
+            } else {
+                snprintf(buf, sizeof(buf), "%3d", pl->ammo_mag[pl->weapon]);
+                ui_doom_big_num(r, br_x + 12, by + 10, nsc, doom_red, buf);
+            }
+            ui_text_shadow(r, br_x + 22, by + bar_h - 21, 1, doom_lbl, "AMMO");
+
+            /* Right-side DOOM dark inset table: Reserve, Grenades & Weapon Name */
+            int tx = br_x + ((sc == 2) ? 96 : 70);
+            int tw = (br_x + br_w - 8) - tx;
+            ui_doom_inset(r, tx, by + 6, tw, bar_h - 20);
+            snprintf(buf, sizeof(buf), "RES %3d", pl->ammo_res[pl->weapon]);
+            ui_text_shadow(r, tx + 6, by + 11, 1, fl_rgb(255, 224, 92), buf);
+            snprintf(buf, sizeof(buf), "GRN %3d", pl->grenades);
+            ui_text_shadow(r, tx + 6, by + 23, 1, fl_rgb(162, 232, 148), buf);
+            if (wrar > 0) {
+                ui_text_shadow(r, tx + 6, by + 34, 1, rar_col, game_rarity_name(wrar));
+            } else {
+                ui_text_shadow(r, tx + 6, by + 34, 1, fl_rgb(162, 166, 158), "Q:INSPECT");
+            }
+            const char *wname = weapon_name_for_side(pl->weapon, g->cfg.player_side);
+            ui_text_shadow(r, br_x + 12, by + bar_h - 11, 1, (wrar > 0) ? rar_col : gold_col, wname);
+        }
+    }
+
+    /* TAB Scoreboard */
+    if (g->show_scoreboard) {
+        int sw = 330, sh = 178;
+        int sx = (W - sw) / 2, sy = (H - sh) / 2;
+        ui_rect_alpha(r, sx, sy, sw, sh, fl_rgb(14, 16, 13), 232);
+        ui_box_border(r, sx, sy, sw, sh, gold_col);
+        ui_rect(r, sx + 1, sy + 20, sw - 2, 1, bdr_col);
+
+        int mins = (int)g->battle_time / 60;
+        int secs = (int)g->battle_time % 60;
+        snprintf(buf, sizeof(buf), "OPERATION CITADEL -- %s (%02d:%02d)", game_mode_name(g->cfg.mode), mins, secs);
+        ui_text_centered(r, sy + 7, 1, gold_col, buf);
+
+        int y = sy + 28;
+        int acc = (pl->shots_fired > 0) ? (pl->shots_hit * 100 / pl->shots_fired) : 0;
+        snprintf(buf, sizeof(buf), "YOUR COMBAT RECORD   SCORE: %d", pl->score);
+        ui_text(r, sx + 14, y, 1, gold_col, buf); y += 12;
+        snprintf(buf, sizeof(buf), "KILLS:%-3d  HEADSHOTS:%-2d  DEATHS:%-2d",
+                 pl->kills, pl->headshots, pl->deaths);
+        ui_text(r, sx + 14, y, 1, txt_col, buf); y += 12;
+        snprintf(buf, sizeof(buf), "SHOTS:%-3d  HITS:%-3d  ACCURACY:%d%%",
+                 pl->shots_fired, pl->shots_hit, acc);
+        ui_text(r, sx + 14, y, 1, txt_col, buf); y += 18;
+
+        ui_rect(r, sx + 10, y - 5, sw - 20, 1, fl_rgb(76, 74, 62));
+        ui_text(r, sx + 14, y, 1, gold_col, "FORCE STRENGTH       ALIVE  RESERVE  LOSSES  ORG"); y += 12;
+        snprintf(buf, sizeof(buf), "ATTACKER (%-3s)       %-4d   %-5d    %-5d   %d%%",
+                 g->cfg.attacker.country, g->attacker_alive, g->attacker_manpower_rem,
+                 g->attacker_casualties, (int)g->attacker_org);
+        ui_text(r, sx + 14, y, 1, (g->cfg.player_side == SIDE_ATTACKER) ? fr_col : en_col, buf); y += 12;
+        snprintf(buf, sizeof(buf), "DEFENDER (%-3s)       %-4d   %-5d    %-5d   %d%%",
+                 g->cfg.defender.country, g->defender_alive, g->defender_manpower_rem,
+                 g->defender_casualties, (int)g->defender_org);
+        ui_text(r, sx + 14, y, 1, (g->cfg.player_side == SIDE_DEFENDER) ? fr_col : en_col, buf); y += 18;
+
+        ui_rect(r, sx + 10, y - 5, sw - 20, 1, fl_rgb(76, 74, 62));
+        ui_text(r, sx + 14, y, 1, gold_col, "BATTLEFIELD SECTORS"); y += 12;
+        for (int i = 0; i < g->map.obj_count; i++) {
+            const Objective *ob = &g->map.objectives[i];
+            const char *own = (ob->owner == SIDE_ATTACKER) ? g->cfg.attacker.country : g->cfg.defender.country;
+            snprintf(buf, sizeof(buf), "%d. %-22s  [%s]", i + 1, ob->name, own);
+            ui_text(r, sx + 14, y, 1, (ob->owner == g->cfg.player_side) ? fr_col : en_col, buf);
+            y += 10;
+        }
+    }
+
+    /* Dramatic Cinematic Death Screen Overlay */
+    if (!pl->alive) {
+        /* Subtle bottom crimson letterbox bar while kill-cam tilts & pans toward killer */
+        ui_rect_alpha(r, 0, H - 24, W, 24, fl_rgb(18, 6, 6), 210);
+
+        int kw = 340, kh = 166;
+        int kx = (W - kw) / 2, ky = (H - kh) / 2;
+        ui_rect_alpha(r, kx, ky, kw, kh, fl_rgb(20, 10, 10), 232);
+        ui_rect(r, kx, ky, kw, 3, en_col);
+        ui_box_border(r, kx, ky, kw, kh, en_col);
+
+        ui_text_centered(r, ky + 10, sc, en_col,
+                         (g->cfg.mode == MODE_BATTLE_ROYALE) ? "ELIMINATED" : "KILLED IN ACTION");
+
+        snprintf(buf, sizeof(buf), "BY %s  (%.0fM AWAY)", pl->killer_name, pl->killer_dist);
+        ui_text_centered(r, ky + 32, 1, gold_col, buf);
+
+        if (g->cfg.mode == MODE_BATTLE_ROYALE) {
+            snprintf(buf, sizeof(buf), "PLACEMENT: #%d / %d", pl->br_placement, g->br_total_players);
+            ui_text_centered(r, ky + 56, sc, fl_rgb(255, 214, 78), buf);
+            snprintf(buf, sizeof(buf), "ELIMINATIONS: %d   HEADSHOTS: %d   SCORE: %d",
+                     pl->kills, pl->headshots, pl->score);
+            ui_text_centered(r, ky + 84, 1, txt_col, buf);
+            ui_text_centered(r, ky + kh - 24, 1, fr_col, "PRESS [R] OR [SPACE] TO DROP AGAIN  /  [ESC] MENU");
+        } else if (g->cfg.mode == MODE_LAST_STAND) {
+            snprintf(buf, sizeof(buf), "SURVIVED TO WAVE %d / 5", g->wave_num);
+            ui_text_centered(r, ky + 56, sc, gold_col, buf);
+            snprintf(buf, sizeof(buf), "KILLS: %d   HEADSHOTS: %d   SCORE: %d",
+                     pl->kills, pl->headshots, pl->score);
+            ui_text_centered(r, ky + 84, 1, txt_col, buf);
+            ui_text_centered(r, ky + kh - 24, 1, fr_col, "PRESS [R] OR [SPACE] TO RETRY  /  [ESC] MENU");
+        } else {
+            int mp_rem = (g->cfg.player_side == SIDE_ATTACKER) ? g->attacker_manpower_rem : g->defender_manpower_rem;
+            if (g->cfg.mode == MODE_TDM || mp_rem > 0) {
+                ui_text_centered(r, ky + 48, 1, txt_col, "SELECT DEPLOY POINT [1-5] OR [V] TACTICAL MAP:");
+                for (int sp = 0; sp < 4; sp++) {
+                    float dx, dy, dyaw;
+                    bool avail = game_spawn_point_available(g, sp, &dx, &dy, &dyaw);
+                    int sy = ky + 62 + sp * 15;
+                    bool sel = (pl->selected_spawn == sp);
+                    if (sel) ui_rect(r, kx + 18, sy - 2, kw - 36, 12, fl_rgb(64, 48, 34));
+                    char sp_lbl[32];
+                    if (sp == 0) snprintf(sp_lbl, sizeof(sp_lbl), "[1] FORWARD HQ");
+                    else if (sp <= g->map.obj_count) snprintf(sp_lbl, sizeof(sp_lbl), "[%d] %.18s", sp + 1, g->map.objectives[sp - 1].name);
+                    else snprintf(sp_lbl, sizeof(sp_lbl), "[%d] SQUAD", sp + 1);
+                    snprintf(buf, sizeof(buf), "%-26s %s", sp_lbl, avail ? "[READY]" : "[LOCKED]");
+                    ui_text(r, kx + 24, sy, 1, avail ? (sel ? gold_col : fr_col) : fl_rgb(112, 106, 98), buf);
+                }
+                ui_text_centered(r, ky + kh - 18, 1, fr_col, "[SPACE/R] DEPLOY  |  [V] CHANGE CLASS & MAP");
+            } else {
+                ui_text_centered(r, ky + 72, 1, txt_col, "NO REINFORCEMENTS REMAINING...");
+            }
+        }
+    }
 }
 
-/* Authentic Hand-Drawn 128x128 DOOM First-Person Weapon Sprite Renderer:
-   - Bold, properly scaled gloved hands grounded FLUSH onto the HUD bar (ZERO hovering!)
-   - Dead-center barrel alignment under the crosshair on EVERY weapon (Kar98k, MP40, Shotgun, etc.)
-   - Snappy semi-transparent muzzle flash that NEVER obstructs your aim! */
+/* ============================================================================
+   6. MENUS (MAIN WITH 4-MODE SELECTOR, PAUSE, SETTINGS, VICTORY / DEFEAT)
+   ============================================================================ */
+static void draw_menu_overlay(Renderer *r, const GameState *g) {
+    int W = r->width, H = r->height;
+    int sc = (W >= 560) ? 2 : 1;
+    uint32_t bg   = fl_rgb(16, 18, 15);
+    uint32_t bdr  = fl_rgb(146, 138, 108);
+    uint32_t txt  = fl_rgb(222, 216, 194);
+    uint32_t gold = fl_rgb(232, 198, 108);
+    uint32_t hi   = fl_rgb(252, 240, 174);
+    uint32_t dim  = fl_rgb(148, 144, 128);
+
+    ui_rect_alpha(r, 0, 0, W, H, bg, (g->screen == SCREEN_MAIN_MENU) ? 142 : 196);
+
+    if (g->screen == SCREEN_DEPLOY) {
+        /* FULL BATTLEFIELD TACTICAL OVERHEAD DEPLOY MAP & 4-CLASS LOADOUT SELECTOR! */
+        int pw = (W >= 720) ? 580 : 480;
+        int ph = (H >= 400) ? 310 : 260;
+        int px = (W - pw) / 2, py = (H - ph) / 2;
+        ui_rect_alpha(r, px, py, pw, ph, fl_rgb(14, 18, 15), 242);
+        ui_box_border(r, px, py, pw, ph, gold);
+        ui_rect(r, px, py, pw, 22, fl_rgb(26, 30, 24));
+        ui_text_centered(r, py + 7, 1, gold, "BATTLEFIELD TACTICAL DEPLOY -- CHOOSE CLASS & SPAWN SECTOR");
+
+        /* Left Side: Live High-Detail Overhead Tactical City/Terrain Map */
+        int msz = ph - 58;
+        int mx0 = px + 14, my0 = py + 30;
+        ui_rect(r, mx0, my0, msz, msz, fl_rgb(20, 24, 20));
+        int mw = g->map.width, mh = g->map.height;
+        for (int my = 0; my < msz; my++) {
+            int wy = (my * mh) / msz;
+            uint32_t *row = &r->fb[(my0 + my) * W + mx0];
+            for (int mx = 0; mx < msz; mx++) {
+                int wx = (mx * mw) / msz;
+                const MapCell *mc = &g->map.cells[wy * MAP_W + wx];
+                if (mc->flags & CELL_FLAG_WATER)      row[mx] = fl_rgb(38, 108, 152);
+                else if (mc->kind == CELL_SOLID)      row[mx] = (mc->flags & CELL_FLAG_DESTRUCTIBLE) ? fl_rgb(96, 86, 76) : fl_rgb(66, 68, 70);
+                else if (mc->kind == CELL_LOW_COVER)  row[mx] = fl_rgb(112, 102, 78);
+                else if (mc->floor_h_q > 0)           row[mx] = fl_rgb(76, 80, 68);
+                else                                  row[mx] = fl_rgb(34, 40, 34);
+            }
+        }
+        ui_box_border(r, mx0, my0, msz, msz, bdr);
+        for (int i = 0; i < g->npcs.count; i++) {
+            if (!g->npcs.active[i] || g->npcs.state[i] == AI_DEAD) continue;
+            int ux = mx0 + (int)(g->npcs.x[i] * (float)msz / (float)mw);
+            int uy = my0 + (int)(g->npcs.y[i] * (float)msz / (float)mh);
+            if (ux > mx0 && ux < mx0 + msz - 1 && uy > my0 && uy < my0 + msz - 1) {
+                bool fr = (g->npcs.side[i] == (uint8_t)g->cfg.player_side);
+                ui_rect(r, ux, uy, 2, 2, fr ? fl_rgb(118, 224, 128) : fl_rgb(232, 76, 68));
+            }
+        }
+        for (int i = 0; i < g->vehicle_count; i++) {
+            if (!g->vehicles[i].active) continue;
+            int vx = mx0 + (int)(g->vehicles[i].x * (float)msz / (float)mw);
+            int vy = my0 + (int)(g->vehicles[i].y * (float)msz / (float)mh);
+            ui_rect(r, vx - 2, vy - 2, 4, 4, fl_rgb(76, 224, 255));
+        }
+        /* Draw Spawn Flags + pulsing gold ring around selected spawn */
+        int max_slots = g->map.obj_count + 2;
+        for (int s = 0; s < max_slots; s++) {
+            float sx, sy, syaw;
+            bool avail = game_spawn_point_available(g, s, &sx, &sy, &syaw);
+            if (!avail && s >= 1 && s <= g->map.obj_count) {
+                sx = g->map.objectives[s - 1].x; sy = g->map.objectives[s - 1].y;
+            } else if (!avail) continue;
+            int ux = mx0 + (int)(sx * (float)msz / (float)mw);
+            int uy = my0 + (int)(sy * (float)msz / (float)mh);
+            ui_rect(r, ux - 4, uy - 4, 9, 9, avail ? fl_rgb(92, 206, 112) : fl_rgb(196, 68, 62));
+            if (g->player.selected_spawn == s) {
+                ui_box_border(r, ux - 8, uy - 8, 17, 17, hi);
+                ui_box_border(r, ux - 7, uy - 7, 15, 15, gold);
+            }
+        }
+
+        /* Right Side: 4 Battlefield Classes */
+        int rx = mx0 + msz + 14;
+        int rw = px + pw - rx - 14;
+        ui_text(r, rx, my0 + 2, 1, gold, "SELECT CLASS [1-4 / UP-DOWN]:");
+        for (int c = 0; c < CLASS_COUNT; c++) {
+            int cy = my0 + 18 + c * 46;
+            bool sel = ((int)g->player.pclass == c);
+            ui_rect(r, rx, cy, rw, 40, sel ? fl_rgb(48, 56, 40) : fl_rgb(24, 26, 22));
+            ui_box_border(r, rx, cy, rw, 40, sel ? gold : fl_rgb(76, 76, 66));
+            char hdr[48];
+            snprintf(hdr, sizeof(hdr), "[%d] %s%s", c + 1, game_class_name((PlayerClass)c), sel ? "  <SELECTED>" : "");
+            ui_text(r, rx + 8, cy + 6, 1, sel ? hi : txt, hdr);
+            ui_text(r, rx + 8, cy + 20, 1, sel ? fl_rgb(172, 228, 166) : dim, game_class_desc((PlayerClass)c));
+        }
+
+        /* Selected Spawn Summary + Deploy CTA */
+        char sp_info[72];
+        float sx, sy, syaw;
+        bool sp_ok = game_spawn_point_available(g, g->player.selected_spawn, &sx, &sy, &syaw);
+        const char *sp_nm = (g->player.selected_spawn == 0) ? "FORWARD HQ" :
+                            (g->player.selected_spawn <= g->map.obj_count ? g->map.objectives[g->player.selected_spawn - 1].name : "FORWARD SQUAD");
+        snprintf(sp_info, sizeof(sp_info), "SPAWN [LEFT/RIGHT]: %s (%s)", sp_nm, sp_ok ? "READY" : "FALLBACK HQ");
+        ui_text(r, rx, my0 + msz - 34, 1, sp_ok ? fl_rgb(138, 224, 148) : gold, sp_info);
+
+        ui_rect(r, rx, my0 + msz - 20, rw, 20, fl_rgb(66, 86, 48));
+        ui_box_border(r, rx, my0 + msz - 20, rw, 20, gold);
+        ui_text(r, rx + 14, my0 + msz - 14, 1, hi, "[ENTER / SPACE / CLICK] DEPLOY NOW");
+        return;
+    }
+
+    if (g->screen == SCREEN_MAIN_MENU) {
+        ui_text_centered(r, H / 10, sc + 1, gold, "PROJECT FRONTLINE");
+        ui_text_centered(r, H / 10 + (sc + 1) * 9 + 4, 1, txt,
+                         "BATTLEFIELD EDITION -- DENSE CITIES -- DESTRUCTIBLE WALLS -- 4 CLASSES");
+
+        int pw = 324, ph = 166;
+        int px = (W - pw) / 2, py = H / 2 - 46;
+        ui_rect_alpha(r, px, py, pw, ph, bg, 232);
+        ui_box_border(r, px, py, pw, ph, bdr);
+
+        char map_line[56], mode_line[48], cls_line[48];
+        snprintf(map_line,  sizeof(map_line),  "< MAP: %s >", config_map_name(g->cfg.map_id));
+        snprintf(mode_line, sizeof(mode_line), "< MODE: %s >", game_mode_name(g->cfg.mode));
+        snprintf(cls_line,  sizeof(cls_line),  "< CLASS: %s >", game_class_name(g->player.pclass));
+        const char *items[6] = {"BEGIN BATTLE", map_line, mode_line, cls_line, "SETTINGS", "QUIT"};
+        for (int i = 0; i < 6; i++) {
+            int iy = py + 12 + i * 24;
+            if (g->menu_sel == i) {
+                ui_rect(r, px + 10, iy - 4, pw - 20, 16, fl_rgb(56, 62, 48));
+                ui_box_border(r, px + 10, iy - 4, pw - 20, 16, gold);
+            }
+            uint32_t col = (g->menu_sel == i) ? hi : ((i >= 1 && i <= 3) ? gold : txt);
+            ui_text_centered(r, iy, 1, col, items[i]);
+        }
+        ui_text_centered(r, py + ph + 8, 1, fl_rgb(168, 224, 162), game_class_desc(g->player.pclass));
+        ui_text_centered(r, H - 16, 1, dim,
+                         "DOUBLE-W SPRINT  Q INSPECT  HOLD G THROW  E TANK/CHEST  1-7 GUNS  V DEPLOY");
+    } else if (g->screen == SCREEN_PAUSED) {
+        int pw = 180, ph = 112;
+        int px = (W - pw) / 2, py = (H - ph) / 2;
+        ui_rect(r, px, py, pw, ph, bg);
+        ui_box_border(r, px, py, pw, ph, bdr);
+        ui_text_centered(r, py + 10, 1, gold, "BATTLE PAUSED");
+        const char *items[4] = {"RESUME", "RESTART BATTLE", "SETTINGS", "EXIT TO MENU"};
+        for (int i = 0; i < 4; i++) {
+            int iy = py + 30 + i * 19;
+            if (g->menu_sel == i) ui_rect(r, px + 12, iy - 3, pw - 24, 14, fl_rgb(56, 62, 48));
+            ui_text_centered(r, iy, 1, (g->menu_sel == i) ? hi : txt, items[i]);
+        }
+    } else if (g->screen == SCREEN_SETTINGS) {
+        int pw = 276, ph = 202;
+        int px = (W - pw) / 2, py = (H - ph) / 2;
+        ui_rect(r, px, py, pw, ph, bg);
+        ui_box_border(r, px, py, pw, ph, bdr);
+        ui_text_centered(r, py + 10, 1, gold, "SETTINGS (LEFT/RIGHT TO ADJUST)");
+
+        char lines[9][48];
+        const char *res_names[3] = {"640X360", "800X450", "960X540"};
+        snprintf(lines[0], sizeof(lines[0]), "MOUSE SENSITIVITY : %.2f", g->settings.mouse_sensitivity);
+        snprintf(lines[1], sizeof(lines[1]), "INVERT MOUSE Y    : %s", g->settings.invert_y ? "ON" : "OFF");
+        snprintf(lines[2], sizeof(lines[2]), "SFX VOLUME        : %d%%", (int)(g->settings.audio_volume * 100.0f + 0.5f));
+        snprintf(lines[3], sizeof(lines[3]), "BG MUSIC VOLUME   : %d%%", (int)(g->settings.music_volume * 100.0f + 0.5f));
+        snprintf(lines[4], sizeof(lines[4]), "FIELD OF VIEW     : %d DEG", (int)(g->settings.fov_deg + 0.5f));
+        snprintf(lines[5], sizeof(lines[5]), "INTERNAL RES      : %s", res_names[g->settings.res_preset]);
+        snprintf(lines[6], sizeof(lines[6]), "SMOOTH TEXTURES   : %s", g->settings.smooth_textures ? "ON (SMOOTH)" : "OFF (RETRO)");
+        snprintf(lines[7], sizeof(lines[7]), "SHOW FPS COUNTER  : %s", g->settings.show_fps ? "ON" : "OFF");
+        snprintf(lines[8], sizeof(lines[8]), "BACK");
+
+        for (int i = 0; i < 9; i++) {
+            int iy = py + 28 + i * 18;
+            if (g->menu_sel == i) ui_rect(r, px + 10, iy - 3, pw - 20, 14, fl_rgb(56, 62, 48));
+            ui_text(r, px + 18, iy, 1, (g->menu_sel == i) ? hi : txt, lines[i]);
+        }
+    } else if (g->screen == SCREEN_VICTORY || g->screen == SCREEN_DEFEAT) {
+        BattleResult res;
+        game_build_result(g, &res);
+
+        int pw = 290, ph = 172;
+        int px = (W - pw) / 2, py = (H - ph) / 2;
+        ui_rect(r, px, py, pw, ph, bg);
+        bool win = (g->screen == SCREEN_VICTORY);
+        ui_box_border(r, px, py, pw, ph, win ? fl_rgb(142, 206, 132) : fl_rgb(218, 86, 74));
+
+        const char *title = win
+            ? (g->cfg.mode == MODE_BATTLE_ROYALE ? "VICTORY ROYALE (#1)" : "VICTORY AT CITADEL")
+            : "DEFEAT AT CITADEL";
+        ui_text_centered(r, py + 10, sc, win ? fl_rgb(154, 224, 142) : fl_rgb(232, 92, 82), title);
+
+        char line[64];
+        int ly = py + 34;
+        snprintf(line, sizeof(line), "MODE               : %s", game_mode_name(g->cfg.mode));
+        ui_text(r, px + 16, ly, 1, gold, line); ly += 13;
+        snprintf(line, sizeof(line), "BATTLE DURATION    : %dM %02dS", res.duration_seconds / 60, res.duration_seconds % 60);
+        ui_text(r, px + 16, ly, 1, txt, line); ly += 13;
+        snprintf(line, sizeof(line), "ATTACKER LOSSES    : %d  (ORG %d%%)", res.attacker_casualties, res.attacker_organisation_remaining);
+        ui_text(r, px + 16, ly, 1, txt, line); ly += 13;
+        snprintf(line, sizeof(line), "DEFENDER LOSSES    : %d  (ORG %d%%)", res.defender_casualties, res.defender_organisation_remaining);
+        ui_text(r, px + 16, ly, 1, txt, line); ly += 13;
+        int acc = (res.player_shots_fired > 0) ? (res.player_shots_hit * 100 / res.player_shots_fired) : 0;
+        snprintf(line, sizeof(line), "YOUR PERFORMANCE   : %d KILLS  (%d%% ACC)", res.player_kills, acc);
+        ui_text(r, px + 16, ly, 1, gold, line); ly += 14;
+        snprintf(line, sizeof(line), "SCORE              : %d   HEADSHOTS: %d", g->player.score, g->player.headshots);
+        ui_text(r, px + 16, ly, 1, dim, line);
+
+        const char *opts[2] = {"PLAY AGAIN", "RETURN TO MAIN MENU"};
+        for (int i = 0; i < 2; i++) {
+            int iy = py + ph - 38 + i * 16;
+            if (g->menu_sel == i) ui_rect(r, px + 40, iy - 3, pw - 80, 13, fl_rgb(56, 62, 48));
+            ui_text_centered(r, iy, 1, (g->menu_sel == i) ? hi : txt, opts[i]);
+        }
+    }
+}
+
+/* Authentic Hand-Drawn 128x128 DOOM First-Person Weapon Sprite Renderer (with Bob, Recoil, Firing Blaze, Reload & [Q] Inspect!) */
 static void draw_doom_weapon_sprite(Renderer *r, const GameState *g, uint32_t ambient_shade) {
     const Player *pl = &g->player;
     if (!pl->alive) return;
 
-    TexId tid = TEX_WP_KAR_C;
-    /* Ultra-snappy 0.042s visual muzzle flash strobe so gun fire NEVER blinds or blocks your view! */
-    bool firing = (pl->flash_t > 0.028f);
+    TexId tid = TEX_WP_RIFLE;
+    bool firing = (pl->flash_t > 0.0f);
     bool in_tank = (pl->vehicle_idx >= 0 && pl->vehicle_idx < g->vehicle_count &&
                     g->vehicles[pl->vehicle_idx].kind == VEH_TANK);
-    float x_cal = 0.0f;   /* Per-weapon dead-center barrel calibration */
-    float sc_cal = 1.0f;  /* Per-weapon bold hand scale */
-
     if (in_tank) {
-        firing = (g->vehicles[pl->vehicle_idx].mg_flash_t > 0.05f);
+        firing = (g->vehicles[pl->vehicle_idx].mg_flash_t > 0.0f);
         tid = firing ? TEX_WP_TANK88_F : TEX_WP_TANK88;
-        sc_cal = 1.12f;
     } else {
         switch (pl->weapon) {
-            case WEAP_RIFLE:   tid = firing ? TEX_WP_KAR_CF    : TEX_WP_KAR_C;    sc_cal = 1.18f; x_cal =  0.0f; break;
-            case WEAP_SMG:     tid = firing ? TEX_WP_MP40_CF   : TEX_WP_MP40_C;   sc_cal = 1.18f; x_cal =  0.0f; break;
-            case WEAP_PISTOL:  tid = firing ? TEX_WP_PISTOL_F  : TEX_WP_PISTOL;   sc_cal = 1.14f; x_cal =  0.0f; break;
-            case WEAP_MINIGUN: tid = firing ? TEX_WP_MINIGUN_F : TEX_WP_MINIGUN;  sc_cal = 1.15f; x_cal =  0.0f; break;
-            case WEAP_ROCKET:  tid = firing ? TEX_WP_RPG_F     : TEX_WP_RPG;      sc_cal = 1.12f; x_cal = 14.0f; break;
-            case WEAP_SHOTGUN: tid = firing ? TEX_WP_SHOTGUN_F : TEX_WP_SHOTGUN;  sc_cal = 1.18f; x_cal = 24.0f; break;
-            case WEAP_STG44:   tid = firing ? TEX_WP_STG44_F   : TEX_WP_STG44;    sc_cal = 1.14f; x_cal =  0.0f; break;
-            default:           tid = firing ? TEX_WP_MP40_CF   : TEX_WP_MP40_C;   sc_cal = 1.18f; x_cal =  0.0f; break;
+            case WEAP_RIFLE:   tid = firing ? TEX_WP_RIFLE_F   : TEX_WP_RIFLE;   break;
+            case WEAP_SMG:     tid = firing ? TEX_WP_SMG_F     : TEX_WP_SMG;     break;
+            case WEAP_PISTOL:  tid = firing ? TEX_WP_PISTOL_F  : TEX_WP_PISTOL;  break;
+            case WEAP_MINIGUN: tid = firing ? TEX_WP_MINIGUN_F : TEX_WP_MINIGUN; break;
+            case WEAP_ROCKET:  tid = firing ? TEX_WP_RPG_F     : TEX_WP_RPG;     break;
+            case WEAP_SHOTGUN: tid = firing ? TEX_WP_SHOTGUN_F : TEX_WP_SHOTGUN; break;
+            case WEAP_STG44:   tid = firing ? TEX_WP_STG44_F   : TEX_WP_STG44;   break;
+            default:           tid = firing ? TEX_WP_SMG_F     : TEX_WP_SMG;     break;
         }
     }
 
     int W = r->width, H = r->height;
     int sc_hud = (W >= 560) ? 2 : 1;
     int bar_h = (sc_hud == 2) ? 62 : 48;
-    float base_sz = (float)H * 0.44f * sc_cal;
+    float base_sz = (float)H * (in_tank ? 0.62f : 0.56f);
 
-    /* Find the exact bottommost opaque row of this weapon sprite -> GUARANTEES ZERO HOVERING! */
-    const uint32_t *tex = g->assets.textures[tid];
-    /* Use the union of idle/fire bounds so flashing never changes weapon scale. */
-    int top_row = TEX_SIZE - 1, bot_row = 0;
-    int idle_tid = ((int)tid) & ~1;
-    for (int frame = 0; frame < 2; frame++) {
-        const uint32_t *bounds_tex = g->assets.textures[idle_tid + frame];
-        for (int ty = 0; ty < TEX_SIZE; ty++) {
-            for (int tx = 0; tx < TEX_SIZE; tx++) {
-                if ((bounds_tex[ty * TEX_SIZE + tx] >> 24) < 128u) continue;
-                if (ty < top_row) top_row = ty;
-                if (ty > bot_row) bot_row = ty;
-                break;
-            }
-        }
-    }
-
-    /* Classic DOOM Figure-8 Walk Bob + Snappy Recoil + Reload Drop + Weapon Switch + ADS + [Q] Inspect! */
+    /* Classic DOOM Figure-8 Walk Bob + Recoil + Reload Drop + Weapon Switch + ADS + [Q] Inspect! */
     float bob_x = sinf(pl->bob_phase) * 14.0f * pl->bob_amp;
-    float bob_y = fabsf(cosf(pl->bob_phase)) * 8.0f * pl->bob_amp;
-    float recoil_y = fabsf(pl->recoil_pitch) * 115.0f + (firing ? 16.0f : 0.0f);
+    float bob_y = fabsf(cosf(pl->bob_phase)) * 10.0f * pl->bob_amp;
+    float recoil_y = fabsf(pl->recoil_pitch) * 140.0f + (firing ? 12.0f : 0.0f);
     float drop_y = 0.0f;
     if (pl->reload_t > 0.0f) {
         float rt = sinf(fl_clampf(pl->reload_t * 2.2f, 0.0f, FL_PI));
-        drop_y += rt * (base_sz * 0.45f);
+        drop_y += rt * (base_sz * 0.48f);
     }
     if (pl->switch_t > 0.0f) {
-        drop_y += (pl->switch_t / 0.26f) * (base_sz * 0.60f);
+        drop_y += (pl->switch_t / 0.26f) * (base_sz * 0.65f);
     }
     if (pl->melee_t > 0.0f) {
         float mt = sinf((pl->melee_t / 0.24f) * FL_PI);
         bob_x -= mt * 55.0f;
-        drop_y -= mt * 24.0f;
+        drop_y -= mt * 28.0f;
     }
 
     float rot = 0.0f;
     float scale = 1.0f;
-    float off_x = bob_x + x_cal;
+    float off_x = bob_x;
     float off_y = bob_y + recoil_y + drop_y;
 
     if (pl->aiming && !in_tank) {
-        scale = 1.09f;
-        off_x = x_cal * 1.09f + bob_x * 0.2f;
-        off_y = off_y * 0.35f - 8.0f;
+        scale = 1.12f;
+        off_x *= 0.25f;
+        off_y = off_y * 0.35f - 14.0f;
     }
     if (pl->inspect_t > 0.0f && !in_tank) {
         float u = 1.0f - fl_clampf(pl->inspect_t / 2.60f, 0.0f, 1.0f);
         float env = sinf(u * FL_PI);
         rot = sinf(u * FL_TAU) * 0.28f * env + 0.16f * env;
         off_x += sinf(u * FL_PI) * 28.0f;
-        off_y -= env * 18.0f;
-        scale = 1.0f + env * 0.10f;
+        off_y -= env * 22.0f;
+        scale = 1.0f + env * 0.12f;
     }
 
-    /* Keep opaque artwork below the sight line at every HUD resolution. */
-    float safe_top = (float)H * (pl->aiming ? 0.53f : 0.57f);
-    float max_sz = ((float)(H - bar_h + 3) - safe_top) * TEX_SIZE / (float)(bot_row - top_row + 1);
-    float sz = fminf(base_sz * scale, max_sz);
+    float sz = base_sz * scale;
     float cx = (float)W * 0.5f + off_x;
-    /* Anchor bottom opaque wrist row FLUSH below the top edge of the HUD bar (zero hovering gap!) */
-    int hud_cut = H - bar_h - 3;
-    float bot_frac = ((float)bot_row - (float)(TEX_SIZE / 2)) / (float)TEX_SIZE;
-    float cy = (float)(hud_cut + 6) - bot_frac * sz + off_y;
+    float cy = (float)(H - bar_h) - sz * 0.45f + off_y;
 
-    if (pl->inspect_t <= 0.0f && pl->melee_t <= 0.0f) {
-        float tip_y = cy + ((float)top_row / TEX_SIZE - 0.5f) * sz;
-        if (tip_y < safe_top) cy += safe_top - tip_y;
-    }
-
-    uint32_t sh = firing ? 256u : (uint32_t)fl_clampi((int)((float)ambient_shade * (1.0f - g->night_factor * 0.18f)), 148, 256);
+    const uint32_t *tex = g->assets.textures[tid];
+    /* Dynamic lighting: blazing bright when firing, rich moody shade at night */
+    uint32_t sh = firing ? 256u : (uint32_t)fl_clampi((int)((float)ambient_shade * (1.0f - g->night_factor * 0.22f)), 135, 256);
     float cr = cosf(-rot), sr = sinf(-rot);
     float inv_sz = (float)TEX_SIZE / sz;
 
@@ -1167,6 +1728,7 @@ static void draw_doom_weapon_sprite(Renderer *r, const GameState *g, uint32_t am
     int x1 = fl_clampi((int)(cx + sz * 0.72f), 0, W - 1);
     int y0 = fl_clampi((int)(cy - sz * 0.72f), 0, H - 1);
     int y1 = fl_clampi((int)(cy + sz * 0.72f), 0, H - 1);
+    int hud_cut = H - bar_h - 4;
     if (y1 > hud_cut) y1 = hud_cut;
 
     for (int py = y0; py <= y1; py++) {
@@ -1182,15 +1744,12 @@ static void draw_doom_weapon_sprite(Renderer *r, const GameState *g, uint32_t am
             uint32_t c = tex[ty * TEX_SIZE + tx];
             if ((c >> 24) < 128u) continue;
             uint32_t rr = (c >> 16) & 255u, gg = (c >> 8) & 255u, bb = c & 255u;
+            /* Extra safety magenta fringe rejection */
             uint32_t mn = (rr < bb) ? rr : bb;
             if (mn > gg + 32u) continue;
-            /* Keep gunfire flashes translucent & crisp so they NEVER obscure the crosshair or enemy! */
-            bool is_flash = (firing && rr > 195u && gg > 95u && bb < 170u && ty < 68);
-            if (is_flash) {
-                row[px] = (row[px] >> 24) ? fl_lerp_rgb(row[px], c, 152) : (0x98000000u | (c & 0x00FFFFFFu)); /* 60% translucent bright flash over WebGL2/SW! */
-            } else {
-                row[px] = fl_shade(c, sh);
-            }
+            /* Keep bright yellow/orange muzzle flash pixels 100% fullbright! */
+            bool is_flash = (firing && rr > 200u && gg > 110u && bb < 150u);
+            row[px] = is_flash ? c : fl_shade(c, sh);
         }
     }
 }
@@ -1206,7 +1765,26 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
         cam_pitch += cosf(g->battle_time * 61.0f) * g->player.cam_shake * 0.75f;
     }
 
-    if(g->screen==SCREEN_MAIN_MENU){cam_x=g->map.attacker_spawns[0].x;cam_y=g->map.attacker_spawns[0].y;cam_z=.7f;cam_yaw=-FL_HALF_PI+sinf(g->battle_time*.13f)*.1f;cam_pitch=.02f;}
+    if (g->screen == SCREEN_MAIN_MENU) {
+        /* Bespoke sweeping live-preview vista camera! */
+        if (g->map.id == MAP_FORTRESS) {
+            cam_x = 56.5f; cam_y = 95.5f; cam_z = 0.85f; /* Looking straight North down the red-lit concrete bunker corridor! */
+            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.20f) * 0.12f;
+        } else if (g->map.id == MAP_METROPOLIS) {
+            cam_x = 64.5f; cam_y = 80.5f; cam_z = 1.35f; /* Looking straight East down Laisves Aleja -> Fountain -> Soboras! */
+            cam_yaw = 0.0f + sinf(g->battle_time * 0.22f) * 0.16f;
+        } else if (g->map.id == MAP_ARDENNES) {
+            cam_x = 80.5f; cam_y = 112.0f; cam_z = 1.20f;
+            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.22f;
+        } else if (g->map.id == MAP_SUNSCORCH) {
+            cam_x = 80.5f; cam_y = 102.0f; cam_z = 1.35f;
+            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.22f;
+        } else {
+            cam_x = 63.5f; cam_y = 82.0f;  cam_z = 1.15f;
+            cam_yaw = -FL_HALF_PI + sinf(g->battle_time * 0.25f) * 0.22f;
+        }
+        cam_pitch = 0.04f;
+    }
 
     bool recon_scope = (g->screen == SCREEN_PLAYING && g->player.alive && g->player.vehicle_idx < 0 &&
                         g->player.pclass == CLASS_RECON && g->player.weapon == WEAP_RIFLE && g->player.aiming);
@@ -1363,7 +1941,7 @@ void renderer_draw_frame(Renderer *r, const GameState *g) {
                                inv_det, horizon_y, proj_scale, fog_col);
 
     /* 5A-0. #6 Slanted 3D Storm Rain Streaks + #9 Enemy Ace Sniper Scope Glint! */
-    if (g->rain_intensity > 0.12f && !(map_at(&g->map,(int)cam_x,(int)cam_y)->flags & CELL_FLAG_INDOOR)) {
+    if (g->rain_intensity > 0.12f) {
         int drops = (int)(g->rain_intensity * 140.0f);
         uint32_t rcol = fl_rgb(176, 194, 214);
         uint32_t seed_r = (uint32_t)(g->battle_time * 60.0f) * 2654435761u;
